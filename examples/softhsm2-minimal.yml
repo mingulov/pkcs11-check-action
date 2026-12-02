@@ -1,0 +1,34 @@
+name: pkcs11-check (SoftHSM2 smoke)
+
+# Minimal consumer example: install SoftHSM2, init a token, run the action.
+# Copy this file into your repo's .github/workflows/ and adjust the module path.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  pkcs11-check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install SoftHSM2
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y softhsm2
+
+      - name: Init token
+        run: |
+          mkdir -p /tmp/tokens
+          printf 'directories.tokendir = /tmp/tokens\nobjectstore.backend = file\n' > /tmp/softhsm2.conf
+          SOFTHSM2_CONF=/tmp/softhsm2.conf softhsm2-util \
+            --init-token --slot 0 --label ci --so-pin 87654321 --pin 1234
+          echo "SOFTHSM2_CONF=/tmp/softhsm2.conf" >> "$GITHUB_ENV"
+
+      - name: Run pkcs11-check
+        uses: mingulov/pkcs11-check-action@v1
+        with:
+          module: /usr/lib/softhsm/libsofthsm2.so

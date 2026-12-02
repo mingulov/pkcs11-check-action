@@ -1,0 +1,94 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  validate:
+    name: Validate action metadata
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Parse action.yml and workflows as YAML
+        run: |
+          pip install --quiet pyyaml
+          python -c "
+          import glob, yaml
+          for f in ['action.yml'] + glob.glob('.github/workflows/*.yml') + glob.glob('examples/*.yml'):
+              yaml.safe_load(open(f))
+              print('OK', f)
+          "
+      - name: Shell syntax check for helper scripts
+        run: bash -n scripts/create-test-mirror.sh
+
+  self-test:
+    name: Self-test against SoftHSM2
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install SoftHSM2
+        run: |
+          attempt=0
+          until sudo apt-get update -qq && sudo apt-get install -y softhsm2; do
+            attempt=$((attempt + 1))
+            if [ "$attempt" -ge 5 ]; then exit 1; fi
+            sleep 30
+          done
+
+      - name: Init token
+        run: |
+          mkdir -p /tmp/tokens
+          printf 'directories.tokendir = /tmp/tokens\nobjectstore.backend = file\n' > /tmp/softhsm2.conf
+          SOFTHSM2_CONF=/tmp/softhsm2.conf softhsm2-util \
+            --init-token --slot 0 --label ci --so-pin 87654321 --pin 1234
+          echo "SOFTHSM2_CONF=/tmp/softhsm2.conf" >> "$GITHUB_ENV"
+
+      - name: Run this action (smoke, findings allowed)
+        id: check
+        uses: ./
+        with:
+          module: /usr/lib/softhsm/libsofthsm2.so
+          fail-on-findings: false
+          artifact-name: self-test-results
+
+      - name: Assert outputs and report files
+        env:
+          RESULT: "${{ steps.check.outputs.result }}"
+          EXIT_CODE: "${{ steps.check.outputs.exit-code }}"
+          REPORT_DIR: "${{ steps.check.outputs.report-dir }}"
+          TOTAL: "${{ steps.check.outputs.total }}"
+        run: |
+          test -n "$RESULT" || { echo "result output is empty"; exit 1; }
+          test -n "$EXIT_CODE" || { echo "exit-code output is empty"; exit 1; }
+          test -f "$REPORT_DIR/results.json" || { echo "results.json missing"; exit 1; }
+          test -f "$REPORT_DIR/report.jsonl" || { echo "report.jsonl missing"; exit 1; }
+          python -c "import json,os; d=json.load(open(os.environ['REPORT_DIR']+'/results.json')); assert d['tool']=='pkcs11-check', d.get('tool'); print('summary:', d['summary'])"
+          echo "result=$RESULT exit-code=$EXIT_CODE total=$TOTAL"
+
+  fail-fast:
+    name: Setup errors fail the step
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Run against a nonexistent module (must fail)
+        id: check
+        continue-on-error: true
+        uses: ./
+        with:
+          module: /does/not/exist.so
+          upload-artifacts: false
+
+      - name: Assert the step failed with result=error
+        env:
+          OUTCOME: "${{ steps.check.outcome }}"
+          RESULT: "${{ steps.check.outputs.result }}"
+        run: |
+          test "$OUTCOME" = "failure" || { echo "expected failure, got $OUTCOME"; exit 1; }
+          test "$RESULT" = "error" || { echo "expected result=error, got '$RESULT'"; exit 1; }
+          echo "fail-fast path works: outcome=$OUTCOME result=$RESULT"

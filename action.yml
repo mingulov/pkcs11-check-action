@@ -1,0 +1,291 @@
+name: pkcs11-check
+description: Run pkcs11-check (broad, vendor-neutral PKCS#11 behavioral test client) against a PKCS#11 module and upload the machine-readable report
+author: Denis Mingulov
+branding:
+  icon: shield
+  color: blue
+
+inputs:
+  module:
+    description: Path to the PKCS#11 module under test (.so / .dylib / .dll)
+    required: true
+  pkcs11-check-version:
+    description: pkcs11-check version from PyPI (https://pypi.org/project/pkcs11-check/), or "latest"
+    required: false
+    default: "0.3.2"
+  python-version:
+    description: Python version to run pkcs11-check with (needs >= 3.12)
+    required: false
+    default: "3.12"
+  slot:
+    description: 0-based index into the token-present slots (NOT the provider's slot ID)
+    required: false
+    default: "0"
+  pin:
+    description: User PIN for the token (prefer passing secrets via this input; exported as P11TEST_PIN, never as a CLI flag)
+    required: false
+    default: "1234"
+  so-pin:
+    description: SO PIN for CKU_SO tests (exported as P11TEST_SO_PIN). Empty means "no distinct SO PIN".
+    required: false
+    default: ""
+  marker:
+    description: Pytest marker expression selecting the run profile, e.g. "smoke" or "not (wycheproof or acvp or cctv or stress or fuzz or slow)". Empty runs the full collection.
+    required: false
+    default: "smoke"
+  match:
+    description: Test name pattern (--match). Empty disables.
+    required: false
+    default: ""
+  category:
+    description: Test categories (--category). Empty disables.
+    required: false
+    default: ""
+  skip-slow:
+    description: Fast profile - skip long-running tests (--skip-slow)
+    required: false
+    default: "false"
+  timeout:
+    description: Per-test timeout in seconds
+    required: false
+    default: "180"
+  isolation:
+    description: Isolation mode - auto, file, test, none (auto is default; none is fastest but unsafe)
+    required: false
+    default: "auto"
+  interface:
+    description: PKCS#11 interface version negotiation - auto, v3.2, v3.1, v3.0, v2.40
+    required: false
+    default: "auto"
+  destructive:
+    description: Enable destructive (token-mutating) tests (--destructive)
+    required: false
+    default: "false"
+  ckr-strict:
+    description: Strict CKR compliance - spec deviations are failures, not notes (--ckr-strict)
+    required: false
+    default: "false"
+  fetch-data:
+    description: Vector corpora to download before the run (fetch-data SOURCE, e.g. "all" or "wycheproof"). Empty skips the download; KAT/Wycheproof/ACVP suites are then skipped.
+    required: false
+    default: ""
+  data-dir:
+    description: Vector data directory (exported as PKCS11_CHECK_DATA_DIR). Empty uses the tool default (~/.local/share/pkcs11-check/data).
+    required: false
+    default: ""
+  run-doctor:
+    description: Run "pkcs11-check doctor" first and fail fast when the module/slot/PIN/token setup is broken
+    required: false
+    default: "true"
+  args:
+    description: Extra arguments appended verbatim to "pkcs11-check test" (simple space-separated words; use first-class inputs for values containing spaces)
+    required: false
+    default: ""
+  fail-on-findings:
+    description: Fail the step when the run completes with test failures/crashes/timeouts (tool exit 1). Setup/usage errors (exit 2/3) always fail.
+    required: false
+    default: "true"
+  upload-artifacts:
+    description: Upload the report directory as a workflow artifact
+    required: false
+    default: "true"
+  artifact-name:
+    description: Workflow artifact name for the uploaded report directory
+    required: false
+    default: "pkcs11-check-results"
+  artifact-retention-days:
+    description: Artifact retention in days (upload-artifact default applies when empty)
+    required: false
+    default: "30"
+
+outputs:
+  exit-code:
+    description: "pkcs11-check test exit code per its integration contract: 0 ran clean, 1 completed with findings, 2 usage/harness error, 3 module not loadable"
+    value: "${{ steps.test.outputs.exit-code }}"
+  result:
+    description: "Overall verdict: pass (exit 0), findings (exit 1), error (exit 2/3 or the run never started)"
+    value: "${{ steps.parse.outputs.result }}"
+  report-dir:
+    description: Absolute path of the directory holding results.json, report.jsonl, quality.json (and coverage.json when collected)
+    value: "${{ steps.prepare.outputs.report-dir }}"
+  passed:
+    description: Passed test count from results.json summary
+    value: "${{ steps.parse.outputs.passed }}"
+  failed:
+    description: Failed test count from results.json summary
+    value: "${{ steps.parse.outputs.failed }}"
+  crashed:
+    description: Crashed unit count from results.json summary
+    value: "${{ steps.parse.outputs.crashed }}"
+  timeout:
+    description: Timed-out unit count from results.json summary
+    value: "${{ steps.parse.outputs.timeout }}"
+  xfailed:
+    description: Expected-failure count from results.json summary (a recorded difference, not a defect)
+    value: "${{ steps.parse.outputs.xfailed }}"
+  skipped:
+    description: Skipped test count from results.json summary
+    value: "${{ steps.parse.outputs.skipped }}"
+  total:
+    description: Total test count from results.json summary
+    value: "${{ steps.parse.outputs.total }}"
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v7
+      with:
+        python-version: "${{ inputs.python-version }}"
+
+    - name: Prepare report directory
+      id: prepare
+      shell: bash
+      run: |
+        REPORT_DIR="${{ github.workspace }}/pkcs11-check-results"
+        mkdir -p "$REPORT_DIR"
+        echo "report-dir=$REPORT_DIR" >> "$GITHUB_OUTPUT"
+        if [ -n "${{ inputs.data-dir }}" ]; then
+          echo "PKCS11_CHECK_DATA_DIR=${{ inputs.data-dir }}" >> "$GITHUB_ENV"
+        fi
+
+    - name: Install pkcs11-check
+      shell: bash
+      run: |
+        if [ "${{ inputs.pkcs11-check-version }}" = "latest" ]; then
+          SPEC="pkcs11-check"
+        else
+          SPEC="pkcs11-check==${{ inputs.pkcs11-check-version }}"
+        fi
+        python -m pip install --upgrade pip
+        python -m pip install "$SPEC"
+        pkcs11-check version
+
+    - name: Fetch test vector data
+      if: inputs.fetch-data != ''
+      shell: bash
+      run: pkcs11-check fetch-data "${{ inputs.fetch-data }}"
+
+    - name: Diagnose the setup (doctor)
+      if: inputs.run-doctor == 'true'
+      shell: bash
+      env:
+        P11TEST_PIN: "${{ inputs.pin }}"
+        P11TEST_SO_PIN: "${{ inputs.so-pin }}"
+      run: |
+        pkcs11-check doctor \
+          --module "${{ inputs.module }}" \
+          --slot "${{ inputs.slot }}" \
+          --interface "${{ inputs.interface }}"
+
+    - name: Run pkcs11-check
+      id: test
+      shell: bash
+      env:
+        P11TEST_PIN: "${{ inputs.pin }}"
+        P11TEST_SO_PIN: "${{ inputs.so-pin }}"
+      run: |
+        REPORT_DIR="${{ steps.prepare.outputs.report-dir }}"
+        ARGS=(
+          test
+          --module "${{ inputs.module }}"
+          --slot "${{ inputs.slot }}"
+          --interface "${{ inputs.interface }}"
+          --timeout "${{ inputs.timeout }}"
+          --isolation "${{ inputs.isolation }}"
+          --output json
+          --output-file "$REPORT_DIR/results.json"
+          --state-file "$REPORT_DIR/.pkcs11-check-isolation-state.json"
+          --policy-file "$REPORT_DIR/.pkcs11-check-isolation-policy.json"
+        )
+        if [ -n "${{ inputs.marker }}" ]; then ARGS+=(--marker "${{ inputs.marker }}"); fi
+        if [ -n "${{ inputs.match }}" ]; then ARGS+=(--match "${{ inputs.match }}"); fi
+        if [ -n "${{ inputs.category }}" ]; then ARGS+=(--category "${{ inputs.category }}"); fi
+        if [ "${{ inputs.skip-slow }}" = "true" ]; then ARGS+=(--skip-slow); fi
+        if [ "${{ inputs.destructive }}" = "true" ]; then ARGS+=(--destructive); fi
+        if [ "${{ inputs.ckr-strict }}" = "true" ]; then ARGS+=(--ckr-strict); fi
+        # shellcheck disable=SC2086 - intentional word splitting of the passthrough input
+        if [ -n "${{ inputs.args }}" ]; then ARGS+=(${{ inputs.args }}); fi
+        set +e
+        pkcs11-check "${ARGS[@]}"
+        echo "exit-code=$?" >> "$GITHUB_OUTPUT"
+
+    - name: Parse results
+      id: parse
+      shell: python
+      run: |
+        import json
+        import os
+        from pathlib import Path
+
+        report_dir = Path(r"${{ steps.prepare.outputs.report-dir }}")
+        results_path = report_dir / "results.json"
+        out_path = Path(os.environ["GITHUB_OUTPUT"])
+        summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+
+        counts = {
+            "passed": 0, "failed": 0, "crashed": 0, "timeout": 0,
+            "xfailed": 0, "skipped": 0, "total": 0,
+        }
+        exit_code = r"${{ steps.test.outputs.exit-code }}".strip()
+
+        summary = None
+        if results_path.is_file():
+            try:
+                summary = json.loads(results_path.read_text(encoding="utf-8"))["summary"]
+            except (ValueError, KeyError, OSError):
+                summary = None
+        if isinstance(summary, dict):
+            for key in counts:
+                value = summary.get(key, 0)
+                counts[key] = value if isinstance(value, int) else 0
+
+        if exit_code == "0":
+            result = "pass"
+        elif exit_code == "1":
+            result = "findings"
+        else:
+            result = "error"
+
+        with out_path.open("a", encoding="utf-8") as fh:
+            for key, value in counts.items():
+                fh.write(f"{key}={value}\n")
+            fh.write(f"result={result}\n")
+
+        if summary_path:
+            rows = "\n".join(f"| {k} | {v} |" for k, v in counts.items())
+            text = (
+                f"## pkcs11-check: {result} (exit {exit_code or 'n/a'})\n\n"
+                f"| outcome | count |\n|---|---|\n{rows}\n"
+            )
+            with open(summary_path, "a", encoding="utf-8") as fh:
+                fh.write(text + "\n")
+
+    - name: Upload report
+      if: always() && inputs.upload-artifacts == 'true'
+      uses: actions/upload-artifact@v7
+      with:
+        name: "${{ inputs.artifact-name }}"
+        path: "${{ steps.prepare.outputs.report-dir }}"
+        retention-days: "${{ inputs.artifact-retention-days }}"
+        if-no-files-found: warn
+
+    - name: Apply failure policy
+      if: always()
+      shell: bash
+      run: |
+        CODE="${{ steps.test.outputs.exit-code }}"
+        if [ "$CODE" = "0" ]; then
+          echo "pkcs11-check ran clean."
+          exit 0
+        fi
+        if [ "$CODE" = "1" ] && [ "${{ inputs.fail-on-findings }}" != "true" ]; then
+          echo "Run completed with findings, but fail-on-findings is false - passing."
+          exit 0
+        fi
+        if [ -z "$CODE" ]; then
+          echo "::error::pkcs11-check did not run (a previous step failed)."
+          exit 1
+        fi
+        echo "::error::pkcs11-check exited with code $CODE."
+        exit "$CODE"
