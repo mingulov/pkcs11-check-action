@@ -212,6 +212,9 @@ runs:
 
     - name: Parse results
       id: parse
+      # Always run so `result`/`exit-code` outputs are set even when doctor
+      # fails or the run never starts (missing results.json -> zeros + error).
+      if: always()
       shell: python
       run: |
         import json
