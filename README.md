@@ -175,7 +175,7 @@ action on every push against:
 |---|---|
 | `softhsm2-apt` | Action sanity baseline on system SoftHSM2 |
 | `softhsm2-fork` | [mingulov/SoftHSMv2](https://github.com/mingulov/SoftHSMv2) builds from source and serves a token |
-| `kryoptic-fork` | [mingulov/kryoptic](https://github.com/mingulov/kryoptic) builds (`--features pqc`) and serves a token |
+| `kryoptic-fork` | [mingulov/kryoptic](https://github.com/mingulov/kryoptic) builds (OpenSSL 3.0 feature set from its own CI) and serves a token |
 
 Matrix jobs run with `fail-on-findings: false` and assert only that the run
 completed with evidence (`results.json` + `total > 0`): green means the
