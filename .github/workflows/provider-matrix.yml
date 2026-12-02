@@ -1,0 +1,148 @@
+name: Provider matrix
+
+# Dogfood the action against real providers AND prove the forks under test
+# are usable: each entry builds the provider (apt baseline or a mingulov/*
+# fork), creates a token, runs this action, and asserts the run produced
+# evidence. Findings do NOT fail these jobs (fail-on-findings: false):
+# green means "the action works and the fork builds and runs"; the
+# behavioral evidence itself is in the uploaded artifact + job summary.
+#
+# To add a provider: new matrix.provider entry, one setup step guarded by
+# `if: matrix.provider == '<id>'` that exports MODULE_UNDER_TEST (absolute
+# path) plus any provider env (e.g. SOFTHSM2_CONF) via $GITHUB_ENV.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "23 4 * * 1" # weekly Monday - fork-health signal
+  workflow_dispatch:
+
+jobs:
+  provider:
+    name: ${{ matrix.provider }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        provider: [softhsm2-apt, softhsm2-fork, kryoptic-fork]
+    steps:
+      - uses: actions/checkout@v7
+
+      # --- softhsm2-apt: system SoftHSM2, action sanity baseline ---
+      - name: Setup SoftHSM2 (apt)
+        if: matrix.provider == 'softhsm2-apt'
+        run: |
+          attempt=0
+          until sudo apt-get update -qq && sudo apt-get install -y softhsm2; do
+            attempt=$((attempt + 1))
+            if [ "$attempt" -ge 5 ]; then exit 1; fi
+            sleep 30
+          done
+          mkdir -p /tmp/tokens
+          printf 'directories.tokendir = /tmp/tokens\nobjectstore.backend = file\n' > /tmp/softhsm2.conf
+          SOFTHSM2_CONF=/tmp/softhsm2.conf softhsm2-util \
+            --init-token --slot 0 --label ci --so-pin 87654321 --pin 1234
+          echo "SOFTHSM2_CONF=/tmp/softhsm2.conf" >> "$GITHUB_ENV"
+          echo "MODULE_UNDER_TEST=/usr/lib/softhsm/libsofthsm2.so" >> "$GITHUB_ENV"
+
+      # --- softhsm2-fork: build mingulov/SoftHSMv2 from source ---
+      - name: Checkout SoftHSMv2 fork
+        if: matrix.provider == 'softhsm2-fork'
+        uses: actions/checkout@v7
+        with:
+          repository: mingulov/SoftHSMv2
+          path: fork-src
+
+      - name: Setup SoftHSM2 (fork build)
+        if: matrix.provider == 'softhsm2-fork'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y automake autoconf autoconf-archive libtool \
+            pkg-config libssl-dev libsqlite3-dev g++ make
+          PREFIX="$HOME/softhsm2-fork"
+          cd fork-src
+          sh autogen.sh
+          ./configure --prefix="$PREFIX" \
+            --with-crypto-backend=openssl --disable-gost \
+            --disable-dependency-tracking
+          make -j"$(nproc)"
+          make install
+          MOD="$(find "$PREFIX" -name libsofthsm2.so | head -n 1)"
+          UTIL="$(find "$PREFIX" -name softhsm2-util -type f | head -n 1)"
+          test -n "$MOD" && test -n "$UTIL" || { echo "build outputs not found"; exit 1; }
+          mkdir -p /tmp/tokens-fork
+          printf 'directories.tokendir = /tmp/tokens-fork\nobjectstore.backend = file\n' > /tmp/softhsm2-fork.conf
+          SOFTHSM2_CONF=/tmp/softhsm2-fork.conf "$UTIL" \
+            --init-token --slot 0 --label ci --so-pin 87654321 --pin 1234
+          echo "SOFTHSM2_CONF=/tmp/softhsm2-fork.conf" >> "$GITHUB_ENV"
+          echo "MODULE_UNDER_TEST=$MOD" >> "$GITHUB_ENV"
+
+      # --- kryoptic-fork: build mingulov/kryoptic from source ---
+      - name: Checkout kryoptic fork
+        if: matrix.provider == 'kryoptic-fork'
+        uses: actions/checkout@v7
+        with:
+          repository: mingulov/kryoptic
+          path: fork-src
+
+      - name: Install Rust
+        if: matrix.provider == 'kryoptic-fork'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        if: matrix.provider == 'kryoptic-fork'
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            fork-src/target
+          key: kryoptic-fork-cargo-${{ hashFiles('fork-src/Cargo.lock') }}
+          restore-keys: kryoptic-fork-cargo-
+
+      - name: Setup kryoptic (fork build)
+        if: matrix.provider == 'kryoptic-fork'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y pkg-config libssl-dev opensc
+          cd fork-src
+          cargo build --release --features pqc --jobs "$(nproc)"
+          MOD="$PWD/target/release/libkryoptic_pkcs11.so"
+          test -f "$MOD" || { echo "libkryoptic_pkcs11.so not built"; exit 1; }
+          mkdir -p /tmp/kryoptic
+          printf '[[slots]]\nslot = 1\ndbtype = "sqlite"\ndbargs = "/tmp/kryoptic/token.sql"\n' > /tmp/kryoptic.conf
+          export KRYOPTIC_CONF=/tmp/kryoptic.conf
+          pkcs11-tool --module "$MOD" --init-token --label ci --so-pin 87654321
+          pkcs11-tool --module "$MOD" --init-pin --pin 1234 --so-pin 87654321
+          echo "KRYOPTIC_CONF=/tmp/kryoptic.conf" >> "$GITHUB_ENV"
+          echo "MODULE_UNDER_TEST=$MOD" >> "$GITHUB_ENV"
+
+      # --- shared: run this action, assert evidence was produced ---
+      - name: Run this action (smoke)
+        id: check
+        uses: ./
+        with:
+          module: ${{ env.MODULE_UNDER_TEST }}
+          fail-on-findings: false
+          artifact-name: matrix-${{ matrix.provider }}
+
+      - name: Assert evidence was produced
+        env:
+          PROVIDER: "${{ matrix.provider }}"
+          RESULT: "${{ steps.check.outputs.result }}"
+          EXIT_CODE: "${{ steps.check.outputs.exit-code }}"
+          REPORT_DIR: "${{ steps.check.outputs.report-dir }}"
+          TOTAL: "${{ steps.check.outputs.total }}"
+        run: |
+          test -n "$RESULT" || { echo "result output is empty"; exit 1; }
+          case "$EXIT_CODE" in
+            0|1) : ;; # ran clean / ran with findings - both prove usability
+            *) echo "run produced no evidence (exit $EXIT_CODE)"; exit 1 ;;
+          esac
+          test -f "$REPORT_DIR/results.json" || { echo "results.json missing"; exit 1; }
+          test -f "$REPORT_DIR/report.jsonl" || { echo "report.jsonl missing"; exit 1; }
+          test "${TOTAL:-0}" -gt 0 || { echo "no tests ran (total=$TOTAL)"; exit 1; }
+          echo "$PROVIDER usable: result=$RESULT exit-code=$EXIT_CODE total=$TOTAL"

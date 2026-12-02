@@ -166,6 +166,26 @@ variables, and GitHub masks secret values in logs.
     fail-on-findings: false
 ```
 
+## Provider matrix (this repo's own CI)
+
+[provider-matrix.yml](.github/workflows/provider-matrix.yml) dogfoods the
+action on every push against:
+
+| Entry | What it proves |
+|---|---|
+| `softhsm2-apt` | Action sanity baseline on system SoftHSM2 |
+| `softhsm2-fork` | [mingulov/SoftHSMv2](https://github.com/mingulov/SoftHSMv2) builds from source and serves a token |
+| `kryoptic-fork` | [mingulov/kryoptic](https://github.com/mingulov/kryoptic) builds (`--features pqc`) and serves a token |
+
+Matrix jobs run with `fail-on-findings: false` and assert only that the run
+completed with evidence (`results.json` + `total > 0`): green means the
+action works and the fork is usable, while the behavioral evidence itself
+stays in the uploaded artifact and job summary. The matrix also runs weekly
+on a schedule plus on demand (`workflow_dispatch`) as a fork-health signal.
+Next candidates: `opencryptoki` (soft token via `pkcsslotd`) and
+`wolfPKCS11` (needs a wolfSSL build first) — see the setup recipes in
+[docker/](https://github.com/mingulov/pkcs11-check-ws/tree/main/docker).
+
 ## Versioning
 
 This action follows the `vX` major-tag convention: pin consumer workflows to
