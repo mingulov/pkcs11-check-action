@@ -1,0 +1,136 @@
+"""Storing a report on a GitHub Release (scripts/attach.py, attach sub-action)."""
+
+from __future__ import annotations
+
+import json
+import zipfile
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+import attach
+
+REPO = "o/r"
+IDENT = "build-linux-x64-0123abcd"
+NAME = f"pkcs11-check-{IDENT}.zip"
+
+
+class FakeApi:
+    """Answers release lookups, asset deletes and uploads; records every request."""
+
+    def __init__(self, release: dict | None):
+        self.release = release
+        self.calls: list[tuple[str, str, dict[str, str], bytes]] = []
+
+    def __call__(self, method: str, url: str, headers: dict[str, str], body: bytes | None):
+        self.calls.append((method, url, dict(headers), body or b""))
+        path = urlsplit(url).path
+        if method == "GET" and path == f"/repos/{REPO}/releases/tags/v1.0.0":
+            if self.release is None:
+                return 404, {}, b'{"message": "Not Found"}'
+            return 200, {}, json.dumps(self.release).encode()
+        if method == "DELETE" and path.startswith(f"/repos/{REPO}/releases/assets/"):
+            return 204, {}, b""
+        if method == "POST" and url.startswith("https://uploads.github.com/"):
+            name = parse_qs(urlsplit(url).query)["name"][0]
+            doc = {
+                "browser_download_url": f"https://github.com/{REPO}/releases/download/v1.0.0/{name}"
+            }
+            return 201, {}, json.dumps(doc).encode()
+        return 404, {}, b"{}"
+
+
+def release(assets=()) -> dict:
+    return {
+        "id": 42,
+        "upload_url": f"https://uploads.github.com/repos/{REPO}/releases/42/assets{{?name,label}}",
+        "assets": [{"id": i, "name": n} for i, n in assets],
+    }
+
+
+def report_dir(tmp_path: Path) -> Path:
+    d = tmp_path / "report"
+    (d / "sub").mkdir(parents=True)
+    (d / "results.json").write_text('{"summary": {}, "units": []}', encoding="utf-8")
+    (d / "sub" / "report.jsonl").write_text("", encoding="utf-8")
+    (d / "state.lock").write_text("", encoding="utf-8")
+    return d
+
+
+def env_for(tmp_path: Path, **extra: str) -> dict[str, str]:
+    out = tmp_path / "out.txt"
+    out.write_text("", encoding="utf-8")
+    (tmp_path / "rt").mkdir(exist_ok=True)
+    return {
+        "P11CA_REPORT_DIR": str(report_dir(tmp_path)),
+        "P11CA_IDENTITY": IDENT,
+        "P11CA_TAG": "",
+        "P11CA_TOKEN": "tok",
+        "GITHUB_REPOSITORY": REPO,
+        "GITHUB_REF_TYPE": "tag",
+        "GITHUB_REF_NAME": "v1.0.0",
+        "GITHUB_API_URL": "https://api.github.com",
+        "GITHUB_OUTPUT": str(out),
+        "RUNNER_TEMP": str(tmp_path / "rt"),
+    } | extra
+
+
+def test_asset_name():
+    assert attach.asset_name(IDENT) == NAME
+
+
+def test_zip_report_contents(tmp_path):
+    out = tmp_path / "r.zip"
+    attach.zip_report(report_dir(tmp_path), out)
+    with zipfile.ZipFile(out) as zf:
+        assert sorted(zf.namelist()) == ["results.json", "sub/report.jsonl"]
+
+
+def test_attach_uploads_to_the_current_tag(tmp_path):
+    env = env_for(tmp_path)
+    fake = FakeApi(release())
+    assert attach.main(env=env, request=fake) == 0
+    post = [c for c in fake.calls if c[0] == "POST"]
+    assert len(post) == 1
+    _, url, headers, body = post[0]
+    assert url == f"https://uploads.github.com/repos/{REPO}/releases/42/assets?name={NAME}"
+    assert headers["Content-Type"] == "application/zip"
+    assert headers["Authorization"] == "Bearer tok"
+    assert body.startswith(b"PK")
+    out = Path(env["GITHUB_OUTPUT"]).read_text(encoding="utf-8")
+    assert f"asset-url=https://github.com/{REPO}/releases/download/v1.0.0/{NAME}" in out
+
+
+def test_attach_replaces_an_existing_asset(tmp_path):
+    fake = FakeApi(release(assets=[(5, NAME), (6, "other.zip")]))
+    assert attach.main(env=env_for(tmp_path), request=fake) == 0
+    methods = [(m, urlsplit(u).path) for m, u, _, _ in fake.calls]
+    assert ("DELETE", f"/repos/{REPO}/releases/assets/5") in methods
+    assert ("DELETE", f"/repos/{REPO}/releases/assets/6") not in methods
+    assert methods.index(("DELETE", f"/repos/{REPO}/releases/assets/5")) < [
+        m for m, _ in methods
+    ].index("POST")
+
+
+def test_attach_explicit_tag_off_a_tag_ref(tmp_path):
+    env = env_for(tmp_path, P11CA_TAG="v1.0.0", GITHUB_REF_TYPE="branch", GITHUB_REF_NAME="main")
+    assert attach.main(env=env, request=FakeApi(release())) == 0
+
+
+def test_attach_missing_release_fails(tmp_path, capsys):
+    assert attach.main(env=env_for(tmp_path), request=FakeApi(None)) == 2
+    assert "no GitHub Release for tag v1.0.0" in capsys.readouterr().out
+
+
+def test_attach_needs_a_tag(tmp_path, capsys):
+    env = env_for(tmp_path, GITHUB_REF_TYPE="branch", GITHUB_REF_NAME="main")
+    fake = FakeApi(release())
+    assert attach.main(env=env, request=fake) == 2
+    assert "::error title=pkcs11-check attach::attach needs a tag" in capsys.readouterr().out
+    assert fake.calls == []
+
+
+def test_attach_needs_results_json(tmp_path, capsys):
+    env = env_for(tmp_path)
+    (Path(env["P11CA_REPORT_DIR"]) / "results.json").unlink()
+    assert attach.main(env=env, request=FakeApi(release())) == 2
+    assert "results.json" in capsys.readouterr().out

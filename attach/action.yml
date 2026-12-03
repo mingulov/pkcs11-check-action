@@ -1,0 +1,43 @@
+name: pkcs11-check attach
+description: Store a pkcs11-check report on a GitHub Release, so later runs can compare with it (baseline release)
+author: Denis Mingulov
+
+# Needs `permissions: contents: write` in the calling job. The release must exist.
+
+inputs:
+  report-dir:
+    description: The report directory to store (the main action's `report-dir` output).
+    required: true
+  identity:
+    description: The check's identity (the main action's `identity` output); names the asset pkcs11-check-<identity>.zip.
+    required: true
+  tag:
+    description: Release tag to attach to. Empty means the tag being built (the workflow must run for a tag).
+    required: false
+    default: ""
+
+outputs:
+  asset-url:
+    description: Download URL of the stored report.
+    value: ${{ steps.attach.outputs.asset-url }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Python (private, caller's python untouched)
+      id: py
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: "3.13"
+        update-environment: false
+
+    - name: Attach the report to the release
+      id: attach
+      shell: bash
+      env:
+        P11CA_PY: ${{ steps.py.outputs.python-path }}
+        P11CA_REPORT_DIR: ${{ inputs.report-dir }}
+        P11CA_IDENTITY: ${{ inputs.identity }}
+        P11CA_TAG: ${{ inputs.tag }}
+        P11CA_TOKEN: ${{ github.token }}
+      run: bash "$GITHUB_ACTION_PATH/../scripts/pristine.sh" "$P11CA_PY" "$GITHUB_ACTION_PATH/../scripts/attach.py"

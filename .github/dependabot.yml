@@ -4,6 +4,7 @@ updates:
     directories:
       - "/"
       - "/compare"
+      - "/attach"
       - "/.github/actions/context-probe"
     schedule:
       interval: weekly
