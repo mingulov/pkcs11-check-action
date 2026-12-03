@@ -14,17 +14,25 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shutil
 import sys
 import urllib.error
 import urllib.request
+import zipfile
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
 # Only these runs may serve as a reference: never pull requests (untrusted code wrote them).
 TRUSTED_EVENTS = frozenset({"push", "schedule", "workflow_dispatch"})
+# A tag's own runs: pushed by someone with write access, or a published release.
+TAG_EVENTS = frozenset({"push", "release", "workflow_dispatch"})
 MAX_RUNS = 10
+MAX_UNPACKED = 1 << 30  # a report archive larger than 1 GiB unpacked is refused
 
 Fetch = Callable[[str, dict[str, str]], tuple[int, Mapping[str, str], bytes]]
 
@@ -175,6 +183,148 @@ def find_branch_reference(
     return None
 
 
+def asset_name(identity: str) -> str:
+    """Name of a report stored on a GitHub Release (attach sub-action)."""
+    return f"pkcs11-check-{identity}.zip"
+
+
+def _natural(text: str) -> tuple[tuple[int, int, str], ...]:
+    return tuple(
+        (0, int(t), "") if t.isdigit() else (1, 0, t) for t in re.findall(r"\d+|\D+", text)
+    )
+
+
+def version_key(tag: str) -> tuple:
+    """Sort key for version-like tags: v0.10.0 > v0.9.10 > v0.9.1; v1.0.0 > v1.0.0-rc1."""
+    m = re.match(r"\D*(\d+(?:\.\d+)*)(.*)$", tag)
+    if not m:
+        return ((), 0, _natural(tag))
+    numbers = tuple(int(x) for x in m.group(1).split("."))
+    suffix = m.group(2)
+    return (numbers, 0 if suffix else 1, _natural(suffix))
+
+
+def pick_release(
+    releases: list[dict], tags: list[str], pattern: str, current_tag: str
+) -> dict | None:
+    """Newest published, non-draft, non-prerelease release whose tag matches; else the
+    highest matching tag. The tag being built is never its own reference."""
+    candidates = [
+        r
+        for r in releases
+        if not r.get("draft")
+        and not r.get("prerelease")
+        and fnmatchcase(str(r.get("tag_name", "")), pattern)
+        and r.get("tag_name") != current_tag
+    ]
+    if candidates:
+        return max(candidates, key=lambda r: str(r.get("published_at") or ""))
+    names = [t for t in tags if fnmatchcase(t, pattern) and t != current_tag]
+    if names:
+        return {"tag_name": max(names, key=version_key)}
+    return None
+
+
+def find_release_reference(
+    api: GitHubApi,
+    repo: str,
+    workflow: str,
+    pattern: str,
+    current_tag: str,
+    match: Matcher,
+    asset: str,
+) -> Reference | None:
+    releases = api.get_json(f"/repos/{repo}/releases", {"per_page": "100"}) or []
+    chosen = pick_release(releases, [], pattern, current_tag)
+    if chosen is None:
+        listing = api.get_json(f"/repos/{repo}/tags", {"per_page": "100"}) or []
+        chosen = pick_release([], [str(t.get("name", "")) for t in listing], pattern, current_tag)
+    if chosen is None:
+        return None
+    tag = str(chosen["tag_name"])
+    for item in chosen.get("assets", []):
+        if item.get("name") == asset:
+            when = str(chosen.get("published_at", ""))[:10]
+            return Reference(
+                "asset",
+                None,
+                asset,
+                str(item.get("url", "")),
+                tag,
+                f"release {tag} ({when}): {chosen.get('html_url', '')}",
+            )
+    listing = api.get_json(
+        f"/repos/{repo}/actions/workflows/{workflow}/runs",
+        {"branch": tag, "status": "completed", "per_page": "30"},
+    )
+    runs = [
+        r
+        for r in listing.get("workflow_runs", [])
+        if r.get("event") in TAG_EVENTS
+        and r.get("head_branch") == tag
+        and (r.get("head_repository") or {}).get("full_name", repo) == repo
+    ]
+    for run in runs[:MAX_RUNS]:
+        name = _newest_match(api, repo, int(run["id"]), match)
+        if name:
+            return Reference("artifact", int(run["id"]), name, "", tag, _describe(tag, run))
+    return None
+
+
+def _header(headers: Mapping[str, str], name: str) -> str:
+    return next((v for k, v in headers.items() if k.lower() == name.lower()), "")
+
+
+def download_asset(api: GitHubApi, url: str, dest: Path) -> None:
+    """Fetch a release asset. The API answers with a redirect to signed storage, which is
+    followed without the token."""
+    status, headers, body = api.fetch(url, api.headers() | {"Accept": "application/octet-stream"})
+    for _ in range(3):
+        if status not in (301, 302, 303, 307, 308):
+            break
+        location = _header(headers, "Location")
+        status, headers, body = api.fetch(
+            location, {"Accept": "application/octet-stream", "User-Agent": "pkcs11-check-action"}
+        )
+    if status != 200:
+        raise ApiError(status, "release asset download failed")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(body)
+
+
+def safe_extract(zip_path: Path, dest: Path) -> None:
+    """Unpack a report archive; refuse absolute paths, `..`, links and oversized content
+    before writing anything."""
+    dest.mkdir(parents=True, exist_ok=True)
+    root = dest.resolve()
+    with zipfile.ZipFile(zip_path) as zf:
+        infos = zf.infolist()
+        total = 0
+        for info in infos:
+            name = info.filename
+            parts = re.split(r"[\\/]", name)
+            unsafe = (
+                name.startswith(("/", "\\"))
+                or re.match(r"^[A-Za-z]:", name)
+                or ".." in parts
+                or (info.external_attr >> 16) & 0o170000 == 0o120000
+            )
+            target = (root / name).resolve()
+            if unsafe or (target != root and root not in target.parents):
+                raise ValueError(f"unsafe entry in report archive: {name!r}")
+            total += info.file_size
+        if total > MAX_UNPACKED:
+            raise ValueError("report archive too large")
+        for info in infos:
+            target = root / info.filename
+            if info.is_dir():
+                target.mkdir(parents=True, exist_ok=True)
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with zf.open(info) as src, open(target, "wb") as dst:
+                shutil.copyfileobj(src, dst)
+
+
 def _reason(exc: Exception) -> str:
     if isinstance(exc, ApiError):
         if exc.status == 403 and "rate limit" in exc.message.lower():
@@ -212,6 +362,7 @@ def resolve(env: Mapping[str, str], fetch: Fetch) -> int:
     )
     path = os.path.join(env["P11CA_WORK_DIR"], "reference")
     where = ""
+    reason = ""
     ref: Reference | None = None
     try:
         if kind == "branch":
@@ -233,10 +384,32 @@ def resolve(env: Mapping[str, str], fetch: Fetch) -> int:
                 _matcher(env),
                 int(env.get("GITHUB_RUN_ID") or 0),
             )
+            reason = f"none in the last {MAX_RUNS} trusted runs on {where}"
+        elif kind == "release":
+            current_tag = (
+                env.get("GITHUB_REF_NAME", "") if env.get("GITHUB_REF_TYPE") == "tag" else ""
+            )
+            ref = find_release_reference(
+                api,
+                repo,
+                workflow_file(env.get("GITHUB_WORKFLOW_REF", "")),
+                argument,
+                current_tag,
+                _matcher(env),
+                asset_name(env["P11CA_IDENTITY"]),
+            )
+            reason = f"no release or tag matching {argument!r} holds this check's report"
+            if ref is not None and ref.source == "asset":
+                archive = Path(env["P11CA_WORK_DIR"]) / "reference.zip"
+                try:
+                    download_asset(api, ref.asset_url, archive)
+                    safe_extract(archive, Path(path))
+                except (ApiError, OSError, ValueError, zipfile.BadZipFile) as exc:
+                    reason = f"{ref.artifact_name} on release {ref.tag} unusable: {exc}"
+                    ref = None
         else:
             print(f"::error::reference.py: unsupported baseline kind {kind!r}")
             return 2
-        reason = f"none in the last {MAX_RUNS} trusted runs on {where}"
     except (ApiError, OSError, ValueError, KeyError, TypeError) as exc:
         reason = _reason(exc)
     if ref is None:

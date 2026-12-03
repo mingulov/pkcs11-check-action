@@ -57,4 +57,6 @@ def test_ci_exercises_reference_lookup():
     assert "scripts/reference.py find-in-run" in runs
     calls = [s for s in job["steps"] if s.get("uses") == "./"]
     assert any(s["with"].get("baseline") == "branch" for s in calls)
-    assert any(str(s.get("uses", "")).startswith("actions/download-artifact@") for s in job["steps"])
+    assert any(
+        str(s.get("uses", "")).startswith("actions/download-artifact@") for s in job["steps"]
+    )
