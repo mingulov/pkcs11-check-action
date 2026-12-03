@@ -8,11 +8,14 @@ runs:
       env:
         CHECK_RUN_ID: ${{ job.check_run_id }}
         JOB_INDEX: ${{ strategy.job-index }}
+        MATRIX_JSON: ${{ toJSON(matrix) }}
       run: |
         echo "check_run_id=${CHECK_RUN_ID}"
         echo "strategy.job-index=${JOB_INDEX}"
+        echo "matrix=${MATRIX_JSON}"
         {
           echo "### context-probe (composite action)"
           echo "- check_run_id=\`${CHECK_RUN_ID}\`"
           echo "- strategy.job-index=\`${JOB_INDEX}\`"
+          echo "- matrix=\`$(printf '%s' "${MATRIX_JSON}" | tr -d '\n')\`"
         } >> "$GITHUB_STEP_SUMMARY"
