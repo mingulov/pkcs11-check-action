@@ -456,6 +456,40 @@ def _baseline_check(path_arg: str) -> int:
     return 2
 
 
+def _compare_summary(env: Mapping[str, str]) -> int:
+    """Outputs, summary section and one annotation for the compare sub-action."""
+    code = env.get("P11CA_COMPARE_EXIT", "").strip()
+    fail_on_regressions = env.get("P11CA_FAIL_ON_REGRESSIONS", "false") == "true"
+    baseline, current = env.get("P11CA_BASELINE", ""), env.get("P11CA_CURRENT", "")
+    try:
+        text = Path(env.get("P11CA_COMPARE_FILE") or os.devnull).read_text(
+            encoding="utf-8", errors="replace"
+        )
+    except OSError:
+        text = ""
+    regressions = {"1": "true", "0": "false"}.get(code, "")
+    _append(env.get("GITHUB_OUTPUT"), f"regressions={regressions}\nexit-code={code}\n")
+
+    verdict = {"0": "no regressions", "1": "regressions found"}.get(code, "comparison invalid")
+    excerpt = "\n".join(text.splitlines()[:_EXCERPT_LINES])
+    _append(
+        env.get("GITHUB_STEP_SUMMARY"),
+        f"## pkcs11-check compare: {verdict}\n\n"
+        f"Baseline {_code(baseline)} vs current {_code(current)} (exit {code or 'n/a'})\n\n"
+        f"````text\n{excerpt}\n````\n",
+    )
+    title = "pkcs11-check compare"
+    message = f"{verdict}: {baseline} -> {current}"
+    if code == "0":
+        _annotate("notice", title, message)
+        return 0
+    if code == "1" and not fail_on_regressions:
+        _annotate("warning", title, message + " (report-only: fail-on-regressions is false)")
+        return 0
+    print(f"::error title={title}::{escape_annotation(message)}", flush=True)
+    return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     # A Windows console code page must never turn a non-ASCII nodeid into a crash.
     if hasattr(sys.stdout, "reconfigure"):
@@ -468,7 +502,12 @@ def main(argv: list[str] | None = None) -> int:
         return _policy(os.environ)
     if command == "baseline-check" and len(args) == 2:
         return _baseline_check(args[1])
-    print("usage: report.py summarize | policy | baseline-check PATH", file=sys.stderr)
+    if command == "compare-summary":
+        return _compare_summary(os.environ)
+    print(
+        "usage: report.py summarize | policy | baseline-check PATH | compare-summary",
+        file=sys.stderr,
+    )
     return 2
 
 

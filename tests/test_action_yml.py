@@ -112,3 +112,25 @@ def test_baseline_step():
         env = by_id[consumer]["env"]
         assert env["P11CA_BASELINE_EXIT"] == "${{ steps.baseline.outputs.exit-code }}"
         assert env["P11CA_BASELINE"] == "${{ steps.prepare.outputs.baseline }}"
+
+
+COMPARE = yaml.safe_load((ROOT / "compare" / "action.yml").read_text(encoding="utf-8"))
+
+
+def test_compare_contract():
+    assert list(COMPARE["inputs"]) == [
+        "baseline", "current", "fail-on-regressions", "pkcs11-check-version",
+    ]
+    assert COMPARE["inputs"]["fail-on-regressions"]["default"] == "false"
+    assert COMPARE["inputs"]["pkcs11-check-version"]["default"] == "latest"
+    assert set(COMPARE["outputs"]) == {"regressions", "exit-code"}
+    steps = COMPARE["runs"]["steps"]
+    for step in steps:
+        if "run" in step:
+            assert "${{" not in step["run"]
+            assert step["shell"] == "bash"
+    py = next(s for s in steps if s.get("id") == "py")
+    assert py["with"]["update-environment"] is False
+    summary = next(s for s in steps if s.get("id") == "summary")
+    assert summary["if"] == "always()"
+    assert "../scripts/report.py" in summary["run"]
