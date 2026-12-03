@@ -28,8 +28,9 @@ code=$?
 if [ "$code" -eq 0 ]; then
   bash "$here/pristine.sh" "$bin" compare-results "$baseline" "$current" 2>&1 | tee "$out"
   code=${PIPESTATUS[0]}
-  # An uncaught exception exits 1 as well: that is a broken comparison, not a regression.
-  if [ "$code" -eq 1 ] && grep -q '^Traceback (most recent call last)' "$out"; then code=2; fi
+  # An uncaught exception exits 1 as well (typer prints a boxed traceback): only exit 1 with
+  # the tool's verdict line is "regressions"; anything else is a broken comparison.
+  if [ "$code" -eq 1 ] && ! grep -q 'RESULT: REGRESSIONS DETECTED' "$out"; then code=2; fi
 else
   cat "$out"
   code=2

@@ -270,11 +270,13 @@ def test_baseline_sh_wrong_shape_skips_compare(tmp_path):
     assert "not a pkcs11-check results.json" in text
 
 
-def test_baseline_sh_crash_is_invalid_not_regression(tmp_path):
-    # An uncaught exception also exits 1; it must not read as "regressions".
+def test_baseline_sh_exit1_without_verdict_is_invalid(tmp_path):
+    # An uncaught exception also exits 1 (typer prints a rich-boxed traceback); only a run
+    # that prints the regression verdict counts as "regressions".
     (tmp_path / "b.json").write_text(GOOD, encoding="utf-8")
     tool = tool_script(
-        tmp_path, 'echo "Traceback (most recent call last):"; echo "KeyError: x"; exit 1'
+        tmp_path,
+        'echo "╭──── Traceback (most recent call last) ────╮"; echo "KeyError: x"; exit 1',
     )
     _, outputs, _ = baseline_run(tmp_path, str(tmp_path / "b.json"), tool)
     assert outputs == "exit-code=2\n"
@@ -315,6 +317,10 @@ def test_baseline_sh_real_compare_results(tmp_path):
 
     assert run(str(tmp_path / "same.json")) == "exit-code=0\n"
     assert run(str(tmp_path / "extra.json")) == "exit-code=1\n"
+    # Passes the shape guard, then crashes compare-results (int(None)) with exit 1.
+    (tmp_path / "nulls.json").write_text('{"summary": {"passed": null}, "units": []}',
+                                         encoding="utf-8")
+    assert run(str(tmp_path / "nulls.json")) == "exit-code=2\n"
 
 
 def test_baseline_sh_explicit_current_dir_and_out(tmp_path):

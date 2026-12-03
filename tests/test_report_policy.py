@@ -23,9 +23,9 @@ T, F = True, False
         # invalid baseline comparison is a misconfiguration
         ("0", T, T, "2", F, 2),
         ("1", T, T, "", F, 2),
-        # incomplete fails only when gating
+        # lost evidence (with a baseline: new vs the baseline) fails only with fail-on-findings
         ("1", T, T, "0", T, 1),
-        ("1", F, T, "0", T, 1),
+        ("1", F, T, "0", T, 0),
         ("1", F, F, "", T, 0),
         ("1", T, F, "", T, 1),
         # baseline gating: only regressions count
@@ -42,10 +42,57 @@ T, F = True, False
 )
 def test_decide(exit_code, fail_on_findings, baseline_set, baseline_exit, incomplete, want):
     code, message = report.decide(
-        exit_code, fail_on_findings, baseline_set, baseline_exit, incomplete
+        exit_code, fail_on_findings, baseline_set, baseline_exit, True, incomplete
     )
     assert code == want
     assert message
+
+
+@pytest.mark.parametrize(("exit_code", "fail_on_findings", "baseline_set"),
+                         [("0", T, F), ("1", F, F), ("0", F, T)])
+def test_decide_exit_without_evidence_fails(exit_code, fail_on_findings, baseline_set):
+    # Exit 0/1 with no readable results.json (e.g. `args` overrode --output) is no evidence.
+    code, message = report.decide(exit_code, fail_on_findings, baseline_set, "0", False, False)
+    assert code == 2
+    assert "results.json" in message
+
+
+def _results(tmp_path, name, summary, units):
+    path = tmp_path / name
+    path.write_text(json.dumps({"summary": summary, "units": units}), encoding="utf-8")
+    return path
+
+
+def test_incomplete_markers_keys_targets_like_compare_results(tmp_path):
+    path = _results(tmp_path, "r.json", {"timeout": 1, "incomplete": True}, [
+        {"target": "/w/a/pkcs11_check/testcases/test_hang.py", "status": "timeout"},
+        {"target": "/w/a/pkcs11_check/testcases/test_ok.py", "status": "passed"},
+        {"target": "/w/a/pkcs11_check/testcases/sub/test_lost.py", "status": "failed",
+         "completion_verified": False},
+        {"target": "/w/a/pkcs11_check/testcases/test_cl.py", "status": "crash_limited"},
+    ])
+    assert report.incomplete_markers(path) == {
+        "test_hang.py", "sub/test_lost.py", "test_cl.py", "<summary timeout>",
+    }
+    bare = _results(tmp_path, "s.json", {"incomplete": True}, [])
+    assert report.incomplete_markers(bare) == {"<summary incomplete>"}
+    assert report.incomplete_markers(tmp_path / "missing.json") == set()
+
+
+def test_lost_evidence_against_baseline(tmp_path):
+    hang = {"target": "/x/testcases/test_hang.py", "status": "timeout"}
+    other = {"target": "/y/testcases/test_other.py", "status": "timeout"}
+    summary = {"timeout": 1, "incomplete": True}
+    base = _results(tmp_path, "base.json", summary, [hang])
+    moved = dict(hang, target="/z/testcases/test_hang.py")
+    same = _results(tmp_path, "same.json", summary, [moved])
+    new = _results(tmp_path, "new.json", summary, [hang, other])
+    clean = _results(tmp_path, "clean.json", {"incomplete": False}, [])
+    assert report.lost_evidence(same, base) is False
+    assert report.lost_evidence(new, base) is True
+    assert report.lost_evidence(same, None) is True
+    assert report.lost_evidence(clean, base) is False
+    assert report.lost_evidence(clean, None) is False
 
 
 def test_baseline_shape_ok(tmp_path):

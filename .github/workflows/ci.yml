@@ -545,3 +545,49 @@ jobs:
           # Each step writes its own summary file; earlier steps' files sit next to ours.
           grep -lF "not found: /does/not/exist.so" "$(dirname "$GITHUB_STEP_SUMMARY")"/step_summary_* \
             || { echo "::error::doctor output missing from the job summary"; exit 1; }
+
+  no-evidence:
+    # An exit code is not evidence: if `args` redirects the JSON report (here to JUnit), the
+    # run must fail as result=error instead of passing on exit 0/1 with nothing to show.
+    name: Exit without results.json fails
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install SoftHSM2 and init a token
+        run: |
+          attempt=0
+          until sudo apt-get update -qq && sudo apt-get install -y softhsm2; do
+            attempt=$((attempt + 1))
+            if [ "$attempt" -ge 5 ]; then exit 1; fi
+            sleep 30
+          done
+          mkdir -p "$RUNNER_TEMP/tokens"
+          printf 'directories.tokendir = %s\nobjectstore.backend = file\n' "$RUNNER_TEMP/tokens" \
+            > "$RUNNER_TEMP/softhsm2.conf"
+          echo "SOFTHSM2_CONF=$RUNNER_TEMP/softhsm2.conf" >> "$GITHUB_ENV"
+          SOFTHSM2_CONF="$RUNNER_TEMP/softhsm2.conf" softhsm2-util \
+            --init-token --slot 0 --label ci --so-pin 87654321 --pin 1234
+
+      - name: Run with the JSON report redirected (must fail)
+        id: check
+        continue-on-error: true
+        uses: ./
+        with:
+          module: /usr/lib/softhsm/libsofthsm2.so
+          args: --output junit --output-file ${{ runner.temp }}/junit.xml
+          fail-on-findings: false
+          upload-artifacts: false
+
+      - name: Assert exit 0/1 without evidence is an error
+        env:
+          OUTCOME: "${{ steps.check.outcome }}"
+          RESULT: "${{ steps.check.outputs.result }}"
+          EXIT_CODE: "${{ steps.check.outputs.exit-code }}"
+        run: |
+          case "$EXIT_CODE" in
+            0 | 1) ;;
+            *) echo "::error::expected the tool to exit 0 or 1, got '$EXIT_CODE'"; exit 1 ;;
+          esac
+          test "$RESULT" = error || { echo "::error::expected result=error, got '$RESULT'"; exit 1; }
+          test "$OUTCOME" = failure || { echo "::error::expected failure, got $OUTCOME"; exit 1; }
+          test -s "$RUNNER_TEMP/junit.xml" || { echo "::error::junit.xml not written"; exit 1; }

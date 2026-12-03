@@ -192,24 +192,54 @@ def test_main_summarize_non_ascii_cp1252(tmp_path, write_run):
     assert "π" in summary.read_text(encoding="utf-8")
 
 
-def test_main_policy_returns_decide_code(monkeypatch, tmp_path, capsys):
+def test_main_policy_returns_decide_code(monkeypatch, tmp_path, capsys, write_run):
+    write_run(tmp_path, summary={"failed": 1, "total": 1})
     _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1", P11CA_FAIL_ON_FINDINGS="true")
     assert report.main(["policy"]) == 1
     assert "::error::" in capsys.readouterr().out
 
 
-def test_main_policy_passes_with_findings_not_gating(monkeypatch, tmp_path, capsys):
+def test_main_policy_passes_with_findings_not_gating(monkeypatch, tmp_path, capsys, write_run):
+    write_run(tmp_path, summary={"failed": 1, "total": 1})
     _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1", P11CA_FAIL_ON_FINDINGS="false")
     assert report.main(["policy"]) == 0
     assert "::error::" not in capsys.readouterr().out
 
 
-def test_main_policy_appends_artifact_link(monkeypatch, tmp_path):
+def test_main_policy_appends_artifact_link(monkeypatch, tmp_path, write_run):
+    write_run(tmp_path, summary={"passed": 1, "total": 1})
     _, summary = _env(
         monkeypatch, tmp_path, P11CA_EXIT_CODE="0", P11CA_ARTIFACT_URL="https://e.x/a/1"
     )
     assert report.main(["policy"]) == 0
     assert "https://e.x/a/1" in summary.read_text(encoding="utf-8")
+
+
+def test_main_policy_exit0_unreadable_results_fails(monkeypatch, tmp_path, capsys):
+    (tmp_path / "results.json").write_text('{"summary": {"pas', encoding="utf-8")
+    _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="0", P11CA_FAIL_ON_FINDINGS="false")
+    assert report.main(["policy"]) == 2
+    assert "::error::" in capsys.readouterr().out
+
+
+def test_main_summarize_exit0_unreadable_results_is_error(monkeypatch, tmp_path):
+    (tmp_path / "results.json").write_text('{"summary": {"pas', encoding="utf-8")
+    out, _ = _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="0")
+    assert report.main(["summarize"]) == 0
+    assert _outputs(out)["result"] == "error"
+
+
+def test_main_policy_incomplete_as_in_baseline_passes(monkeypatch, tmp_path, capsys, write_run):
+    hang = {"target": "/a/testcases/test_hang.py", "status": "timeout"}
+    write_run(tmp_path, summary={"timeout": 1, "total": 1, "incomplete": True}, units=[hang])
+    base = tmp_path / "base.json"
+    base.write_text((tmp_path / "results.json").read_text(encoding="utf-8"), encoding="utf-8")
+    _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1", P11CA_BASELINE=str(base),
+         P11CA_BASELINE_EXIT="0")
+    assert report.main(["policy"]) == 0
+    assert "as in the baseline" in capsys.readouterr().out
+    base.write_text(json.dumps({"summary": {"total": 1}, "units": []}), encoding="utf-8")
+    assert report.main(["policy"]) == 1
 
 
 def test_main_baseline_check(tmp_path, capsys):
