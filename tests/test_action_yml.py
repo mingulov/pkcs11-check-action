@@ -1,0 +1,78 @@
+"""Static contract of action.yml: inputs, outputs, step order, env-only shell inputs."""
+
+from __future__ import annotations
+
+import re
+
+import pytest
+
+from conftest import ROOT
+
+yaml = pytest.importorskip("yaml")
+
+ACTION = yaml.safe_load((ROOT / "action.yml").read_text(encoding="utf-8"))
+STEPS = ACTION["runs"]["steps"]
+
+INPUTS = [
+    "module", "pin", "so-pin", "slot", "marker", "match", "fetch-data", "args", "baseline",
+    "fail-on-findings", "upload-artifacts", "artifact-name", "pkcs11-check-version",
+]
+DEFAULTS = {
+    "pin": "1234", "so-pin": "", "slot": "0", "marker": "smoke", "match": "", "fetch-data": "",
+    "args": "", "baseline": "", "fail-on-findings": "true", "upload-artifacts": "true",
+    "artifact-name": "", "pkcs11-check-version": "latest",
+}
+OUTPUTS = {
+    "exit-code", "result", "report-dir", "passed", "failed", "crashed", "timeout", "xfailed",
+    "skipped", "total", "xpassed", "error", "incomplete", "regressions", "vectors",
+    "tool-version", "artifact-name", "artifact-url",
+}
+
+
+def test_inputs_exactly_thirteen_with_defaults():
+    assert list(ACTION["inputs"]) == INPUTS
+    assert ACTION["inputs"]["module"]["required"] is True
+    for name, default in DEFAULTS.items():
+        assert ACTION["inputs"][name]["default"] == default, name
+
+
+def test_outputs():
+    assert set(ACTION["outputs"]) == OUTPUTS
+    want = "${{ steps.vfetch.outputs.vectors || steps.vplan.outputs.vectors || 'none' }}"
+    assert ACTION["outputs"]["vectors"]["value"] == want
+
+
+def test_step_ids_in_order():
+    ids = [step.get("id") for step in STEPS if step.get("id")]
+    order = ["prepare", "py", "install", "vplan", "vrestore", "vfetch", "vsave", "doctor",
+             "test", "baseline", "report", "upload", "policy"]
+    assert ids == [i for i in order if i in ids]
+    assert {"prepare", "py", "install", "doctor", "test", "report", "upload", "policy"} <= set(ids)
+
+
+@pytest.mark.parametrize("step", [s for s in STEPS if "run" in s], ids=lambda s: s.get("id", "?"))
+def test_run_bodies_take_values_from_env_only(step):
+    assert "${{" not in step["run"]
+    assert step.get("shell") == "bash"
+
+
+def test_never_writes_job_env_or_path():
+    sources = [ROOT / "action.yml", *sorted((ROOT / "scripts").glob("*"))]
+    for path in sources:
+        if path.is_file():
+            text = path.read_text(encoding="utf-8")
+            # A reference ($GITHUB_ENV, ${GITHUB_PATH}, env["GITHUB_ENV"]), not prose.
+            assert not re.search(r"(\$\{?|[\"'])GITHUB_(ENV|PATH)\b", text), path.name
+
+
+def test_setup_python_leaves_caller_alone():
+    py = next(s for s in STEPS if s.get("id") == "py")
+    assert py["with"]["update-environment"] is False
+
+
+def test_always_steps():
+    by_id = {s.get("id"): s for s in STEPS}
+    assert by_id["report"]["if"] == "always()"
+    assert by_id["policy"]["if"] == "always()"
+    assert by_id["upload"]["if"].startswith("always() && inputs.upload-artifacts == 'true'")
+    assert "steps.report.outputs.incomplete" in by_id["policy"]["env"]["P11CA_INCOMPLETE"]

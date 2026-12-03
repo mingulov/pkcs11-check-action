@@ -222,3 +222,14 @@ def test_main_baseline_check(tmp_path, capsys):
     (good / "results.json").write_text(json.dumps({"summary": {}, "units": []}),
                                        encoding="utf-8")
     assert report.main(["baseline-check", str(good)]) == 0
+
+
+def test_main_summarize_without_report_dir_reads_nothing(monkeypatch, tmp_path, write_run):
+    # prepare failed: no report dir. A stray results.json in the cwd must not be reported.
+    write_run(tmp_path, summary={"passed": 5, "total": 5})
+    monkeypatch.chdir(tmp_path)
+    out, _ = _env(monkeypatch, tmp_path, P11CA_REPORT_DIR="", P11CA_EXIT_CODE="")
+    assert report.main(["summarize"]) == 0
+    outputs = _outputs(out)
+    assert outputs["passed"] == "0"
+    assert outputs["result"] == "error"
