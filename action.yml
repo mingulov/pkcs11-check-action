@@ -88,7 +88,9 @@ runs:
     - name: Set up Python
       uses: actions/setup-python@v7
       with:
-        python-version: "3.12"
+        # Newest interpreter the tool officially supports (requires-python
+        # >=3.12, classifiers 3.12/3.13). Bump when pkcs11-check declares newer.
+        python-version: "3.13"
 
     - name: Prepare report directory
       id: prepare
