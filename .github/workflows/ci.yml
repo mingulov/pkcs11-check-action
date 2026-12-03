@@ -213,6 +213,213 @@ jobs:
             exit 1
           fi
 
+  vectors-warm:
+    # First call fetches (or restores) cctv; a second call in the same job finds it current.
+    name: Vectors - fetch, then present
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install SoftHSM2
+        run: |
+          attempt=0
+          until sudo apt-get update -qq && sudo apt-get install -y softhsm2; do
+            attempt=$((attempt + 1))
+            if [ "$attempt" -ge 5 ]; then exit 1; fi
+            sleep 30
+          done
+      - name: Init token
+        run: |
+          mkdir -p "$RUNNER_TEMP/tokens"
+          printf 'directories.tokendir = %s\nobjectstore.backend = file\n' "$RUNNER_TEMP/tokens" \
+            > "$RUNNER_TEMP/softhsm2.conf"
+          echo "SOFTHSM2_CONF=$RUNNER_TEMP/softhsm2.conf" >> "$GITHUB_ENV"
+          SOFTHSM2_CONF="$RUNNER_TEMP/softhsm2.conf" softhsm2-util \
+            --init-token --slot 0 --label ci --so-pin 87654321 --pin 1234
+      - name: First call
+        id: first
+        uses: ./
+        with:
+          module: /usr/lib/softhsm/libsofthsm2.so
+          fetch-data: cctv
+          upload-artifacts: false
+      - name: Second call (same job)
+        id: second
+        uses: ./
+        with:
+          module: /usr/lib/softhsm/libsofthsm2.so
+          fetch-data: cctv
+          upload-artifacts: false
+      - name: Assert vectors were made available once and seen by the run
+        env:
+          FIRST: ${{ steps.first.outputs.vectors }}
+          SECOND: ${{ steps.second.outputs.vectors }}
+          REPORT_DIR: ${{ steps.first.outputs.report-dir }}
+        run: |
+          case "$FIRST" in
+            fetched | restored) ;;
+            *) echo "::error::first call vectors='$FIRST', want fetched or restored"; exit 1 ;;
+          esac
+          test "$SECOND" = present || { echo "::error::second call vectors='$SECOND', want present"; exit 1; }
+          python3 -c '
+          import json, sys
+          entries = json.load(open(sys.argv[1]))["provenance"]["test_data"]
+          cctv = next(e for e in entries if e["name"] == "cctv")
+          assert cctv["present"] is True, cctv
+          print("cctv visible to the run:", cctv["commit"])
+          ' "$REPORT_DIR/results.json"
+
+  vectors-reuse:
+    # A fresh runner after vectors-warm saved the cache: restored, not downloaded.
+    name: Vectors - restored from cache
+    needs: vectors-warm
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install SoftHSM2
+        run: |
+          attempt=0
+          until sudo apt-get update -qq && sudo apt-get install -y softhsm2; do
+            attempt=$((attempt + 1))
+            if [ "$attempt" -ge 5 ]; then exit 1; fi
+            sleep 30
+          done
+      - name: Init token
+        run: |
+          mkdir -p "$RUNNER_TEMP/tokens"
+          printf 'directories.tokendir = %s\nobjectstore.backend = file\n' "$RUNNER_TEMP/tokens" \
+            > "$RUNNER_TEMP/softhsm2.conf"
+          echo "SOFTHSM2_CONF=$RUNNER_TEMP/softhsm2.conf" >> "$GITHUB_ENV"
+          SOFTHSM2_CONF="$RUNNER_TEMP/softhsm2.conf" softhsm2-util \
+            --init-token --slot 0 --label ci --so-pin 87654321 --pin 1234
+      - name: Call with fetch-data
+        id: run
+        uses: ./
+        with:
+          module: /usr/lib/softhsm/libsofthsm2.so
+          fetch-data: cctv
+          upload-artifacts: false
+      - name: Assert restored
+        env:
+          VECTORS: ${{ steps.run.outputs.vectors }}
+        run: test "$VECTORS" = restored || { echo "::error::vectors='$VECTORS', want restored"; exit 1; }
+
+  baseline:
+    # Baseline gating (main action) and the compare sub-action, from one reference run.
+    name: Baseline gating and compare
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install SoftHSM2
+        run: |
+          attempt=0
+          until sudo apt-get update -qq && sudo apt-get install -y softhsm2; do
+            attempt=$((attempt + 1))
+            if [ "$attempt" -ge 5 ]; then exit 1; fi
+            sleep 30
+          done
+      - name: Init token
+        run: |
+          mkdir -p "$RUNNER_TEMP/tokens"
+          printf 'directories.tokendir = %s\nobjectstore.backend = file\n' "$RUNNER_TEMP/tokens" \
+            > "$RUNNER_TEMP/softhsm2.conf"
+          echo "SOFTHSM2_CONF=$RUNNER_TEMP/softhsm2.conf" >> "$GITHUB_ENV"
+          SOFTHSM2_CONF="$RUNNER_TEMP/softhsm2.conf" softhsm2-util \
+            --init-token --slot 0 --label ci --so-pin 87654321 --pin 1234
+      - name: Reference run
+        id: ref
+        uses: ./
+        with:
+          module: /usr/lib/softhsm/libsofthsm2.so
+          upload-artifacts: false
+      - name: Build baselines (same, lost coverage, wrong shape)
+        env:
+          REPORT_DIR: ${{ steps.ref.outputs.report-dir }}
+        run: |
+          mkdir -p base/same
+          cp "$REPORT_DIR/results.json" base/same/results.json
+          python3 -c '
+          import json, sys
+          doc = json.load(open(sys.argv[1]))
+          prefix = doc["units"][0]["target"].rsplit("/testcases/", 1)[0]
+          doc["units"].append({"target": prefix + "/testcases/test_zz_fake.py", "status": "passed", "returncode": 0})
+          json.dump(doc, open("base/extra.json", "w"))
+          ' "$REPORT_DIR/results.json"
+          echo '{"x": 1}' > base/bad.json
+      - name: Same baseline (directory form)
+        id: same
+        uses: ./
+        with:
+          module: /usr/lib/softhsm/libsofthsm2.so
+          baseline: base/same
+          upload-artifacts: false
+      - name: Baseline with lost coverage
+        id: extra
+        continue-on-error: true
+        uses: ./
+        with:
+          module: /usr/lib/softhsm/libsofthsm2.so
+          baseline: base/extra.json
+          upload-artifacts: false
+      - name: Wrongly shaped baseline
+        id: bad
+        continue-on-error: true
+        uses: ./
+        with:
+          module: /usr/lib/softhsm/libsofthsm2.so
+          baseline: base/bad.json
+          upload-artifacts: false
+      - name: Missing baseline
+        id: missing
+        continue-on-error: true
+        uses: ./
+        with:
+          module: /usr/lib/softhsm/libsofthsm2.so
+          baseline: base/missing.json
+          upload-artifacts: false
+      - name: Compare sub-action (report-only)
+        id: cmp
+        uses: ./compare
+        with:
+          baseline: base/extra.json
+          current: ${{ steps.ref.outputs.report-dir }}
+      - name: Compare sub-action (gating)
+        id: cmpgate
+        continue-on-error: true
+        uses: ./compare
+        with:
+          baseline: base/extra.json
+          current: ${{ steps.ref.outputs.report-dir }}
+          fail-on-regressions: true
+      - name: Assert
+        if: always()
+        env:
+          SAME_OUTCOME: ${{ steps.same.outcome }}
+          SAME_REG: ${{ steps.same.outputs.regressions }}
+          EXTRA_OUTCOME: ${{ steps.extra.outcome }}
+          EXTRA_REG: ${{ steps.extra.outputs.regressions }}
+          BAD_OUTCOME: ${{ steps.bad.outcome }}
+          MISSING_OUTCOME: ${{ steps.missing.outcome }}
+          MISSING_RESULT: ${{ steps.missing.outputs.result }}
+          CMP_OUTCOME: ${{ steps.cmp.outcome }}
+          CMP_REG: ${{ steps.cmp.outputs.regressions }}
+          CMP_EXIT: ${{ steps.cmp.outputs.exit-code }}
+          GATE_OUTCOME: ${{ steps.cmpgate.outcome }}
+        run: |
+          rc=0
+          want() { if [ "$2" != "$3" ]; then echo "::error::$1='$2', want '$3'"; rc=1; fi; }
+          want same.outcome "$SAME_OUTCOME" success
+          want same.regressions "$SAME_REG" false
+          want extra.outcome "$EXTRA_OUTCOME" failure
+          want extra.regressions "$EXTRA_REG" true
+          want bad.outcome "$BAD_OUTCOME" failure
+          want missing.outcome "$MISSING_OUTCOME" failure
+          want missing.result "$MISSING_RESULT" error
+          want compare.outcome "$CMP_OUTCOME" success
+          want compare.regressions "$CMP_REG" true
+          want compare.exit-code "$CMP_EXIT" 1
+          want compare-gating.outcome "$GATE_OUTCOME" failure
+          exit "$rc"
+
   # End-to-end runs live in provider-matrix.yml (apt baseline + fork builds).
   fetch-robustness:
     # Regression test: a consumer LD_LIBRARY_PATH pointing at a custom
@@ -260,6 +467,33 @@ jobs:
           fail-on-findings: false
           upload-artifacts: false
 
+      - name: Poison OPENSSL_CONF; fresh data dir so the fetch really downloads
+        run: |
+          printf '%s\n' 'openssl_conf = openssl_init' '[openssl_init]' 'providers = provider_sect' \
+            '[provider_sect]' 'nope = nope_sect' '[nope_sect]' \
+            'module = /nonexistent/nope.so' 'activate = 1' > "$RUNNER_TEMP/poison.cnf"
+          echo "OPENSSL_CONF=$RUNNER_TEMP/poison.cnf" >> "$GITHUB_ENV"
+          echo "PKCS11_CHECK_DATA_DIR=$RUNNER_TEMP/poison-data-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
+
+      - name: Run this action under the poisoned OPENSSL_CONF
+        id: poisoned
+        # The provider itself may refuse this config; install and fetch must not.
+        continue-on-error: true
+        uses: ./
+        with:
+          module: /usr/lib/softhsm/libsofthsm2.so
+          fetch-data: cctv
+          fail-on-findings: false
+          upload-artifacts: false
+
+      - name: Assert install and fetch survived the poison
+        env:
+          TOOL_VERSION: ${{ steps.poisoned.outputs.tool-version }}
+          VECTORS: ${{ steps.poisoned.outputs.vectors }}
+        run: |
+          test -n "$TOOL_VERSION" || { echo "::error::install failed under the poisoned OPENSSL_CONF"; exit 1; }
+          test "$VECTORS" = fetched || { echo "::error::vectors='$VECTORS', want fetched"; exit 1; }
+
   fail-fast:
     name: Setup errors fail the step
     runs-on: ubuntu-24.04
@@ -282,3 +516,13 @@ jobs:
           test "$OUTCOME" = "failure" || { echo "expected failure, got $OUTCOME"; exit 1; }
           test "$RESULT" = "error" || { echo "expected result=error, got '$RESULT'"; exit 1; }
           echo "fail-fast path works: outcome=$OUTCOME result=$RESULT"
+
+      - name: Assert the doctor diagnosis reached the report and the job summary
+        env:
+          REPORT_DIR: "${{ steps.check.outputs.report-dir }}"
+        run: |
+          grep -F "not found: /does/not/exist.so" "$REPORT_DIR/doctor.txt" \
+            || { echo "::error::doctor output missing from doctor.txt"; exit 1; }
+          # Each step writes its own summary file; earlier steps' files sit next to ours.
+          grep -lF "not found: /does/not/exist.so" "$(dirname "$GITHUB_STEP_SUMMARY")"/step_summary_* \
+            || { echo "::error::doctor output missing from the job summary"; exit 1; }
