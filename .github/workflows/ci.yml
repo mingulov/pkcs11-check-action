@@ -43,7 +43,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - name: Install test tooling
-        run: python -m pip install --quiet pytest ruff pkcs11-check
+        run: python -m pip install --quiet pytest ruff pyyaml pkcs11-check
       - name: Lint
         run: ruff check scripts tests
       - name: Test

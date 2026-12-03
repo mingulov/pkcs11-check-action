@@ -353,7 +353,9 @@ def _annotate(level: str, title: str, message: str) -> None:
 
 
 def _summarize(env: Mapping[str, str]) -> int:
-    report_dir = Path(env.get("P11CA_REPORT_DIR") or ".")
+    # No report dir means prepare failed. Read nothing (never the cwd): every path under
+    # os.devnull fails to open with OSError, which the readers treat as "absent".
+    report_dir = Path(env.get("P11CA_REPORT_DIR") or os.devnull)
     results = report_dir / "results.json"
     counts, incomplete = load_counts(results)
     exit_code = env.get("P11CA_EXIT_CODE", "").strip()

@@ -5,333 +5,262 @@ branding:
   icon: shield
   color: blue
 
+# Small action, smart tool: this file only wires pkcs11-check into a job. Every input reaches
+# a shell through env (P11CA_*), never as ${{ }} text inside a run: body. The logic lives in
+# scripts/ and is unit-tested (tests/).
+
 inputs:
   module:
-    description: Path to the PKCS#11 module under test (.so / .dylib / .dll)
+    description: Path to the PKCS#11 module under test (.so / .dylib / .dll).
     required: true
-  pkcs11-check-version:
-    description: pkcs11-check version from PyPI (https://pypi.org/project/pkcs11-check/). "latest" (default) tracks the newest checks; pin a version when runs must be reproducible.
-    required: false
-    default: "latest"
-  slot:
-    description: 0-based index into the token-present slots (NOT the provider's slot ID)
-    required: false
-    default: "0"
   pin:
-    description: User PIN (prefer secrets; exported as P11TEST_PIN, never as a CLI flag). Non-empty wins over any ambient P11TEST_PIN; empty ("") inherits the environment (unset = PIN-less, e.g. NSS softoken).
+    description: User PIN (prefer secrets). Set as P11TEST_PIN for the doctor and test steps only, never as a CLI flag and never for later steps. Empty ("") uses the caller's own P11TEST_PIN if any (unset = PIN-less, e.g. NSS softoken).
     required: false
     default: "1234"
   so-pin:
-    description: SO PIN for CKU_SO tests (exported as P11TEST_SO_PIN). Empty inherits the environment (unset = no distinct SO PIN).
+    description: SO PIN for CKU_SO tests (P11TEST_SO_PIN for doctor and test only). Empty uses the caller's own value if any.
     required: false
     default: ""
+  slot:
+    description: 0-based index into the token-present slots (NOT the provider's slot ID).
+    required: false
+    default: "0"
   marker:
     description: Pytest marker expression selecting the run profile, e.g. "smoke" or "not (wycheproof or acvp or cctv or stress or fuzz or slow)". Empty runs the full collection.
     required: false
     default: "smoke"
   match:
-    description: Test name pattern, passed quoted as one -k expression (e.g. "test_encrypt or test_sign or test_digest"). Empty disables.
+    description: Test name pattern, passed as one -k expression (e.g. "test_encrypt or test_sign"). Empty disables.
     required: false
     default: ""
   fetch-data:
-    description: Vector corpora to download before the run (fetch-data SOURCE, e.g. "all" or "wycheproof"). Empty skips the download; KAT/Wycheproof/ACVP suites are then skipped.
+    description: Known-answer vector sources to make available before the run, separated by spaces or commas (e.g. "wycheproof cctv"), or "all". Cached per OS and pinned vector versions. Empty skips vectors; the KAT suites are then skipped.
     required: false
     default: ""
   args:
-    description: Extra arguments for "pkcs11-check test" (space-separated words, e.g. "--timeout 300 --isolation file --destructive --ckr-strict --skip-slow"). Values with spaces are not supported here - use the marker/match inputs for those.
+    description: Extra arguments for "pkcs11-check test", split on whitespace without glob or quote processing (e.g. "--timeout 300 --skip-slow"). An --interface / -i value is also passed to doctor. Values containing spaces belong in marker / match.
+    required: false
+    default: ""
+  baseline:
+    description: Path to a previous results.json (or a directory holding one, such as a downloaded artifact). When set, only new failures against it count as findings. Pin pkcs11-check-version when gating on a baseline.
     required: false
     default: ""
   fail-on-findings:
-    description: Fail the step when the run completes with test failures/crashes/timeouts (tool exit 1). Setup/usage errors (exit 2/3) always fail.
+    description: "true or false. Fail the step when the run has findings (with baseline: regressions) or lost evidence. Setup and usage errors always fail."
     required: false
     default: "true"
   upload-artifacts:
-    description: Upload the report directory as a workflow artifact
+    description: "true or false. Upload the report directory as a workflow artifact."
     required: false
     default: "true"
   artifact-name:
-    description: Workflow artifact name for the uploaded report directory
+    description: Workflow artifact name for the report. Empty picks a name that is unique per job, matrix leg and invocation.
     required: false
-    default: "pkcs11-check-results"
+    default: ""
+  pkcs11-check-version:
+    description: pkcs11-check version from PyPI, or "latest" (default) to track the newest checks. Pin a version when runs must be reproducible.
+    required: false
+    default: "latest"
 
 outputs:
   exit-code:
-    description: "pkcs11-check test exit code per its integration contract: 0 ran clean, 1 completed with findings, 2 usage/harness error, 3 module not loadable"
-    value: "${{ steps.test.outputs.exit-code }}"
+    description: "pkcs11-check test exit code: 0 ran clean, 1 completed with findings, 2 usage/harness error, 3 module not loadable. Empty when the run never started."
+    value: ${{ steps.test.outputs.exit-code }}
   result:
-    description: "Overall verdict: pass (exit 0), findings (exit 1), error (exit 2/3 or the run never started)"
-    value: "${{ steps.parse.outputs.result }}"
+    description: "pass (exit 0), findings (exit 1), or error (exit 2/3, or the run never started)"
+    value: ${{ steps.report.outputs.result }}
   report-dir:
-    description: Absolute path of the directory holding results.json, report.jsonl, quality.json (and coverage.json when collected)
-    value: "${{ steps.prepare.outputs.report-dir }}"
+    description: Absolute path of this invocation's report directory (results.json, report.jsonl, quality.json, doctor.txt, ...), under RUNNER_TEMP.
+    value: ${{ steps.prepare.outputs.report-dir }}
   passed:
-    description: Passed test count from results.json summary
-    value: "${{ steps.parse.outputs.passed }}"
+    description: Passed test count
+    value: ${{ steps.report.outputs.passed }}
   failed:
-    description: Failed test count from results.json summary
-    value: "${{ steps.parse.outputs.failed }}"
+    description: Failed test count
+    value: ${{ steps.report.outputs.failed }}
   crashed:
-    description: Crashed unit count from results.json summary
-    value: "${{ steps.parse.outputs.crashed }}"
+    description: Crashed unit count
+    value: ${{ steps.report.outputs.crashed }}
   timeout:
-    description: Timed-out unit count from results.json summary
-    value: "${{ steps.parse.outputs.timeout }}"
+    description: Timed-out unit count
+    value: ${{ steps.report.outputs.timeout }}
   xfailed:
-    description: Expected-failure count from results.json summary (a recorded difference, not a defect)
-    value: "${{ steps.parse.outputs.xfailed }}"
+    description: Expected-failure count (a recorded difference, not a defect)
+    value: ${{ steps.report.outputs.xfailed }}
+  xpassed:
+    description: Unexpected-pass count
+    value: ${{ steps.report.outputs.xpassed }}
   skipped:
-    description: Skipped test count from results.json summary
-    value: "${{ steps.parse.outputs.skipped }}"
+    description: Skipped test count
+    value: ${{ steps.report.outputs.skipped }}
+  error:
+    description: Error count (test errors in setup or teardown)
+    value: ${{ steps.report.outputs.error }}
   total:
-    description: Total test count from results.json summary
-    value: "${{ steps.parse.outputs.total }}"
+    description: Total test count
+    value: ${{ steps.report.outputs.total }}
+  incomplete:
+    description: "true when the run lost evidence (summary.incomplete, or an unverified unit), else false"
+    value: ${{ steps.report.outputs.incomplete }}
+  regressions:
+    description: "true or false against baseline; empty without baseline or when the comparison was invalid"
+    value: ${{ steps.report.outputs.regressions }}
+  vectors:
+    description: "none (not requested), present (already current), restored (from cache), or fetched (downloaded)"
+    value: ${{ steps.vfetch.outputs.vectors || steps.vplan.outputs.vectors || 'none' }}
+  tool-version:
+    description: Installed pkcs11-check version, e.g. 0.3.2
+    value: ${{ steps.install.outputs.tool-version }}
+  artifact-name:
+    description: Name of the report artifact
+    value: ${{ steps.prepare.outputs.artifact-name }}
+  artifact-url:
+    description: URL of the uploaded report artifact (empty when not uploaded)
+    value: ${{ steps.upload.outputs.artifact-url }}
 
 runs:
   using: composite
   steps:
-    - name: Set up Python
-      uses: actions/setup-python@v7
-      with:
-        # Newest interpreter the tool officially supports (requires-python
-        # >=3.12, classifiers 3.12/3.13). Bump when pkcs11-check declares newer.
-        python-version: "3.13"
-
-    - name: Prepare report directory
+    - name: Prepare (validate inputs, work dir, names)
       id: prepare
       shell: bash
-      run: |
-        REPORT_DIR="${{ github.workspace }}/pkcs11-check-results"
-        mkdir -p "$REPORT_DIR"
-        echo "report-dir=$REPORT_DIR" >> "$GITHUB_OUTPUT"
-        # Export PINs only when set: an empty-but-exported P11TEST_PIN would
-        # make doctor attempt (and fail) a login on PIN-less providers.
-        if [ -n "${{ inputs.pin }}" ]; then
-          echo "P11TEST_PIN=${{ inputs.pin }}" >> "$GITHUB_ENV"
-        fi
-        if [ -n "${{ inputs.so-pin }}" ]; then
-          echo "P11TEST_SO_PIN=${{ inputs.so-pin }}" >> "$GITHUB_ENV"
-        fi
+      env:
+        P11CA_FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
+        P11CA_UPLOAD: ${{ inputs.upload-artifacts }}
+        P11CA_BASELINE: ${{ inputs.baseline }}
+        P11CA_ARTIFACT_NAME: ${{ inputs.artifact-name }}
+        P11CA_UNIQUE: ${{ job.check_run_id }}
+        P11CA_MODULE: ${{ inputs.module }}
+        P11CA_SLOT: ${{ inputs.slot }}
+        P11CA_MARKER: ${{ inputs.marker }}
+        P11CA_MATCH: ${{ inputs.match }}
+        P11CA_ARGS: ${{ inputs.args }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/prepare.sh"
 
-    - name: Install pkcs11-check
+    - name: Set up Python (private, caller's python untouched)
+      id: py
+      uses: actions/setup-python@v7
+      with:
+        # Newest interpreter the tool officially supports (requires-python >=3.12).
+        python-version: "3.13"
+        update-environment: false
+
+    - name: Install pkcs11-check (private venv)
+      id: install
       shell: bash
       env:
-        # Pristine loader: a consumer LD_LIBRARY_PATH pointing at a custom
-        # OpenSSL (e.g. /opt/openssl-3.6 for the provider under test) shadows
-        # the interpreter's OpenSSL and breaks CA verification for HTTPS.
-        # Install/fetch never load provider modules, so they run clean;
-        # doctor/test below intentionally inherit the consumer environment.
-        LD_LIBRARY_PATH: ""
-        DYLD_LIBRARY_PATH: ""
+        P11CA_PY: ${{ steps.py.outputs.python-path }}
+        P11CA_VERSION: ${{ inputs.pkcs11-check-version }}
+        P11CA_WORK_DIR: ${{ steps.prepare.outputs.work-dir }}
       run: |
-        if [ "${{ inputs.pkcs11-check-version }}" = "latest" ]; then
-          SPEC="pkcs11-check"
-        else
-          SPEC="pkcs11-check==${{ inputs.pkcs11-check-version }}"
-        fi
-        python -m pip install --upgrade pip
-        python -m pip install "$SPEC"
-        pkcs11-check version
+        bash "$GITHUB_ACTION_PATH/scripts/pristine.sh" \
+          bash "$GITHUB_ACTION_PATH/scripts/install.sh" "$P11CA_PY" "$P11CA_VERSION" "$P11CA_WORK_DIR/venv"
 
-    - name: Fetch test vector data
+    - name: Plan test vectors
+      id: vplan
       if: inputs.fetch-data != ''
       shell: bash
       env:
-        # Same pristine-loader rationale as the install step above.
-        LD_LIBRARY_PATH: ""
-        DYLD_LIBRARY_PATH: ""
-      run: pkcs11-check fetch-data "${{ inputs.fetch-data }}"
+        P11CA_VPY: ${{ steps.install.outputs.python }}
+        P11CA_FETCH_DATA: ${{ inputs.fetch-data }}
+      run: |
+        bash "$GITHUB_ACTION_PATH/scripts/pristine.sh" \
+          "$P11CA_VPY" "$GITHUB_ACTION_PATH/scripts/vectors.py" plan
+
+    - name: Fetch test vectors
+      id: vfetch
+      if: steps.vplan.outputs.vectors == 'missing'
+      shell: bash
+      env:
+        P11CA_VPY: ${{ steps.install.outputs.python }}
+        P11CA_BIN: ${{ steps.install.outputs.bin }}
+        P11CA_SOURCES: ${{ steps.vplan.outputs.sources }}
+        P11CA_DATA_DIR: ${{ steps.vplan.outputs.data-dir }}
+      run: |
+        bash "$GITHUB_ACTION_PATH/scripts/pristine.sh" \
+          "$P11CA_VPY" "$GITHUB_ACTION_PATH/scripts/vectors.py" fetch
 
     - name: Diagnose the setup (doctor)
+      id: doctor
       shell: bash
-      run: |
-        pkcs11-check doctor \
-          --module "${{ inputs.module }}" \
-          --slot "${{ inputs.slot }}"
+      env:
+        P11CA_BIN: ${{ steps.install.outputs.bin }}
+        P11CA_MODULE: ${{ inputs.module }}
+        P11CA_SLOT: ${{ inputs.slot }}
+        P11CA_PIN: ${{ inputs.pin }}
+        P11CA_SO_PIN: ${{ inputs.so-pin }}
+        P11CA_ARGS: ${{ inputs.args }}
+        P11CA_DATA_DIR: ${{ steps.vplan.outputs.data-dir }}
+        P11CA_REPORT_DIR: ${{ steps.prepare.outputs.report-dir }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/run.sh" doctor
 
     - name: Run pkcs11-check
       id: test
       shell: bash
-      run: |
-        REPORT_DIR="${{ steps.prepare.outputs.report-dir }}"
-        ARGS=(
-          test
-          --module "${{ inputs.module }}"
-          --slot "${{ inputs.slot }}"
-          --output json
-          --output-file "$REPORT_DIR/results.json"
-          --state-file "$REPORT_DIR/.pkcs11-check-isolation-state.json"
-          --policy-file "$REPORT_DIR/.pkcs11-check-isolation-policy.json"
-        )
-        if [ -n "${{ inputs.marker }}" ]; then ARGS+=(--marker "${{ inputs.marker }}"); fi
-        if [ -n "${{ inputs.match }}" ]; then ARGS+=(--match "${{ inputs.match }}"); fi
-        # shellcheck disable=SC2086 - intentional word splitting of the passthrough input
-        if [ -n "${{ inputs.args }}" ]; then ARGS+=(${{ inputs.args }}); fi
-        set +e
-        pkcs11-check "${ARGS[@]}"
-        echo "exit-code=$?" >> "$GITHUB_OUTPUT"
+      env:
+        P11CA_BIN: ${{ steps.install.outputs.bin }}
+        P11CA_MODULE: ${{ inputs.module }}
+        P11CA_SLOT: ${{ inputs.slot }}
+        P11CA_PIN: ${{ inputs.pin }}
+        P11CA_SO_PIN: ${{ inputs.so-pin }}
+        P11CA_MARKER: ${{ inputs.marker }}
+        P11CA_MATCH: ${{ inputs.match }}
+        P11CA_ARGS: ${{ inputs.args }}
+        P11CA_DATA_DIR: ${{ steps.vplan.outputs.data-dir }}
+        P11CA_REPORT_DIR: ${{ steps.prepare.outputs.report-dir }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/run.sh" test
 
-    - name: Parse results
-      id: parse
-      # Always run so `result`/`exit-code` outputs are set even when doctor
-      # fails or the run never starts (missing results.json -> zeros + error).
+    - name: Compare against baseline
+      id: baseline
+      # Wired in a later commit.
+      if: ${{ false }}
+      shell: bash
+      run: "true"
+
+    - name: Report (outputs, job summary, annotations)
+      id: report
       if: always()
-      shell: python
+      shell: bash
+      env:
+        P11CA_PY: ${{ steps.py.outputs.python-path }}
+        P11CA_REPORT_DIR: ${{ steps.prepare.outputs.report-dir }}
+        P11CA_EXIT_CODE: ${{ steps.test.outputs.exit-code }}
+        P11CA_MODULE: ${{ inputs.module }}
+        P11CA_SLOT: ${{ inputs.slot }}
+        P11CA_MARKER: ${{ inputs.marker }}
+        P11CA_TOOL_VERSION: ${{ steps.install.outputs.tool-version }}
+        P11CA_FETCH_DATA: ${{ steps.vplan.outputs.sources }}
+        P11CA_VECTORS: ${{ steps.vfetch.outputs.vectors || steps.vplan.outputs.vectors || 'none' }}
+        P11CA_BASELINE: ${{ steps.prepare.outputs.baseline }}
+        P11CA_BASELINE_EXIT: ${{ steps.baseline.outputs.exit-code }}
+        P11CA_DOCTOR_OUTCOME: ${{ steps.doctor.outcome }}
       run: |
-        import json
-        import os
-        from pathlib import Path
-
-        report_dir = Path(r"${{ steps.prepare.outputs.report-dir }}")
-        results_path = report_dir / "results.json"
-        out_path = Path(os.environ["GITHUB_OUTPUT"])
-        summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
-
-        counts = {
-            "passed": 0, "failed": 0, "crashed": 0, "timeout": 0,
-            "xfailed": 0, "skipped": 0, "total": 0,
-        }
-        exit_code = r"${{ steps.test.outputs.exit-code }}".strip()
-
-        summary = None
-        units: object = []
-        if results_path.is_file():
-            try:
-                results_doc = json.loads(results_path.read_text(encoding="utf-8"))
-                summary = results_doc["summary"]
-                units = results_doc.get("units", [])
-            except (ValueError, KeyError, OSError):
-                summary = None
-        if isinstance(summary, dict):
-            for key in counts:
-                value = summary.get(key, 0)
-                counts[key] = value if isinstance(value, int) else 0
-
-        # Failing nodeids (best-effort): failed test records from report.jsonl
-        # plus crashed/timed-out units from results.json.
-        bad_nodeids: list[str] = []
-        try:
-            with (report_dir / "report.jsonl").open(encoding="utf-8") as fh:
-                for line in fh:
-                    try:
-                        record = json.loads(line)
-                    except ValueError:
-                        continue
-                    if (
-                        isinstance(record, dict)
-                        and record.get("outcome") == "failed"
-                        and isinstance(record.get("nodeid"), str)
-                    ):
-                        bad_nodeids.append(record["nodeid"])
-        except OSError:
-            pass
-        if isinstance(units, list):
-            for unit in units:
-                if (
-                    isinstance(unit, dict)
-                    and unit.get("status") in {"crashed", "timeout", "crash_limited"}
-                    and isinstance(unit.get("target"), str)
-                ):
-                    bad_nodeids.append(f"{unit['target']} [{unit['status']}]")
-
-        if exit_code == "0":
-            result = "pass"
-        elif exit_code == "1":
-            result = "findings"
-        else:
-            result = "error"
-
-        with out_path.open("a", encoding="utf-8") as fh:
-            for key, value in counts.items():
-                fh.write(f"{key}={value}\n")
-            fh.write(f"result={result}\n")
-
-        # Machine-readable findings line for run annotations (shows in the
-        # checks UI and via the check-runs API; harmless plain text elsewhere).
-        level = "notice" if result == "pass" else "warning"
-        findings = " ".join(f"{key}={value}" for key, value in counts.items())
-        print(
-            f"::{level} title=pkcs11-check results::"
-            f"result={result} exit={exit_code or 'n/a'} {findings}",
-            flush=True,
-        )
-        if bad_nodeids:
-            shown = "; ".join(n[:160] for n in bad_nodeids[:10])
-            extra = f" (+{len(bad_nodeids) - 10} more)" if len(bad_nodeids) > 10 else ""
-            print(f"::warning title=pkcs11-check failing tests::{shown}{extra}", flush=True)
-
-        # Best-effort skip insight from quality.json (shape-tolerant: any
-        # surprise here degrades to no extra section, never a failure).
-        skip_lines: list[str] = []
-        warning_lines: list[str] = []
-        try:
-            quality = json.loads((report_dir / "quality.json").read_text(encoding="utf-8"))
-            if not isinstance(quality, dict):
-                quality = {}
-            buckets = quality.get("framework_skip_candidates")
-            if isinstance(buckets, list):
-                for bucket in buckets[:5]:
-                    if not isinstance(bucket, dict):
-                        continue
-                    count = bucket.get("count", 0)
-                    category = bucket.get("category", "?")
-                    reason = str(bucket.get("reason", "?"))[:120]
-                    skip_lines.append(f"| {count} | {category} | {reason} |")
-            warnings = quality.get("data_quality_warnings")
-            if isinstance(warnings, list):
-                warning_lines = [f"- {str(w)[:200]}" for w in warnings[:10]]
-        except (ValueError, OSError):
-            pass
-
-        if summary_path:
-            rows = "\n".join(f"| {k} | {v} |" for k, v in counts.items())
-            text = (
-                f"## pkcs11-check: {result} (exit {exit_code or 'n/a'})\n\n"
-                f"| outcome | count |\n|---|---|\n{rows}\n"
-            )
-            if skip_lines:
-                text += (
-                    "\n### Top skip reasons\n\n"
-                    "| count | category | reason |\n|---|---|---|\n"
-                    + "\n".join(skip_lines)
-                    + "\n"
-                )
-            if warning_lines:
-                text += "\n### Data-quality warnings\n\n" + "\n".join(warning_lines) + "\n"
-            if bad_nodeids:
-                shown = "\n".join(f"- `{n}`" for n in bad_nodeids[:20])
-                extra = (
-                    f"\n- …and {len(bad_nodeids) - 20} more"
-                    if len(bad_nodeids) > 20
-                    else ""
-                )
-                text += f"\n### Failing tests\n\n{shown}{extra}\n"
-            with open(summary_path, "a", encoding="utf-8") as fh:
-                fh.write(text + "\n")
+        py=${P11CA_PY:-$(command -v python3 || command -v python)}
+        bash "$GITHUB_ACTION_PATH/scripts/pristine.sh" "$py" "$GITHUB_ACTION_PATH/scripts/report.py" summarize
 
     - name: Upload report
-      if: always() && inputs.upload-artifacts == 'true'
+      id: upload
+      if: always() && inputs.upload-artifacts == 'true' && steps.prepare.outputs.report-dir != ''
       uses: actions/upload-artifact@v7
       with:
-        name: "${{ inputs.artifact-name }}"
-        path: "${{ steps.prepare.outputs.report-dir }}"
+        name: ${{ steps.prepare.outputs.artifact-name }}
+        path: |
+          ${{ steps.prepare.outputs.report-dir }}
+          !${{ steps.prepare.outputs.report-dir }}/**/*.lock
         if-no-files-found: warn
 
     - name: Apply failure policy
+      id: policy
       if: always()
       shell: bash
+      env:
+        P11CA_PY: ${{ steps.py.outputs.python-path }}
+        P11CA_EXIT_CODE: ${{ steps.test.outputs.exit-code }}
+        P11CA_FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
+        P11CA_BASELINE: ${{ steps.prepare.outputs.baseline }}
+        P11CA_BASELINE_EXIT: ${{ steps.baseline.outputs.exit-code }}
+        P11CA_INCOMPLETE: ${{ steps.report.outputs.incomplete }}
+        P11CA_ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
       run: |
-        CODE="${{ steps.test.outputs.exit-code }}"
-        if [ "$CODE" = "0" ]; then
-          echo "pkcs11-check ran clean."
-          exit 0
-        fi
-        if [ "$CODE" = "1" ] && [ "${{ inputs.fail-on-findings }}" != "true" ]; then
-          echo "Run completed with findings, but fail-on-findings is false - passing."
-          exit 0
-        fi
-        if [ -z "$CODE" ]; then
-          echo "::error::pkcs11-check did not run (a previous step failed)."
-          exit 1
-        fi
-        echo "::error::pkcs11-check exited with code $CODE."
-        exit "$CODE"
+        py=${P11CA_PY:-$(command -v python3 || command -v python)}
+        bash "$GITHUB_ACTION_PATH/scripts/pristine.sh" "$py" "$GITHUB_ACTION_PATH/scripts/report.py" policy

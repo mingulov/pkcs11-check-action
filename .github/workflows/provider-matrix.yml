@@ -237,8 +237,10 @@ jobs:
           EXIT_CODE: "${{ steps.check.outputs.exit-code }}"
           REPORT_DIR: "${{ steps.check.outputs.report-dir }}"
           TOTAL: "${{ steps.check.outputs.total }}"
+          TOOL_VERSION: "${{ steps.check.outputs.tool-version }}"
         run: |
           test -n "$RESULT" || { echo "result output is empty"; exit 1; }
+          test -n "$TOOL_VERSION" || { echo "tool-version output is empty"; exit 1; }
           case "$EXIT_CODE" in
             0|1) : ;; # ran clean / ran with findings - both prove usability
             *) echo "run produced no evidence (exit $EXIT_CODE)"; exit 1 ;;
@@ -246,4 +248,4 @@ jobs:
           test -f "$REPORT_DIR/results.json" || { echo "results.json missing"; exit 1; }
           test -f "$REPORT_DIR/report.jsonl" || { echo "report.jsonl missing"; exit 1; }
           test "${TOTAL:-0}" -gt 0 || { echo "no tests ran (total=$TOTAL)"; exit 1; }
-          echo "$PROVIDER usable: result=$RESULT exit-code=$EXIT_CODE total=$TOTAL"
+          echo "$PROVIDER usable: result=$RESULT exit-code=$EXIT_CODE total=$TOTAL pkcs11-check=$TOOL_VERSION"
