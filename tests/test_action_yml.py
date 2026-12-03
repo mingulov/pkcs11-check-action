@@ -76,3 +76,24 @@ def test_always_steps():
     assert by_id["policy"]["if"] == "always()"
     assert by_id["upload"]["if"].startswith("always() && inputs.upload-artifacts == 'true'")
     assert "steps.report.outputs.incomplete" in by_id["policy"]["env"]["P11CA_INCOMPLETE"]
+
+
+def test_vector_cache_wiring():
+    by_id = {s.get("id"): s for s in STEPS}
+    restore, fetch, save = by_id["vrestore"], by_id["vfetch"], by_id["vsave"]
+    assert restore["uses"].startswith("actions/cache/restore@")
+    assert save["uses"].startswith("actions/cache/save@")
+    for step in (restore, save):
+        assert step["with"]["path"] == "${{ steps.vplan.outputs.data-dir }}"
+        assert step["with"]["key"] == "${{ steps.vplan.outputs.key }}"
+    assert restore["if"] == "steps.vplan.outputs.vectors == 'missing'"
+    assert fetch["if"] == "steps.vplan.outputs.vectors == 'missing'"
+    assert save["if"] == "steps.vfetch.outputs.vectors == 'fetched'"
+    # Concurrent legs race to save one key; losing that race must not fail the run.
+    assert save["continue-on-error"] is True
+
+
+def test_doctor_and_test_see_the_vector_dir():
+    by_id = {s.get("id"): s for s in STEPS}
+    for step_id in ("doctor", "test"):
+        assert by_id[step_id]["env"]["P11CA_DATA_DIR"] == "${{ steps.vplan.outputs.data-dir }}"
