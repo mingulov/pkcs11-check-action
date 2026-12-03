@@ -35,3 +35,16 @@ def test_softhsm_installed_once():
     helper = ROOT / ".github" / "actions" / "softhsm-token" / "action.yml"
     assert "apt-get install -y softhsm2" in helper.read_text(encoding="utf-8")
     assert "apt-get install -y softhsm2" not in (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+
+
+def test_tool_canary_targets_upstream_main():
+    doc = _load("tool-canary.yml")
+    assert doc["on"]["schedule"] and "workflow_dispatch" in doc["on"]
+    assert doc["permissions"] == {"contents": "read"}
+    steps = [s for job in doc["jobs"].values() for s in job["steps"]]
+    upstream = [s for s in steps if s.get("with", {}).get("repository") == "mingulov/pkcs11-check"]
+    assert upstream and all(s["with"].get("persist-credentials") is False for s in upstream)
+    calls = [s for s in steps if s.get("uses") == "./"]
+    assert calls and all("steps." in s["with"]["pkcs11-check-version"] for s in calls)
+    e2e = doc["jobs"]["e2e"]
+    assert "PIP_FIND_LINKS" in e2e["env"]
