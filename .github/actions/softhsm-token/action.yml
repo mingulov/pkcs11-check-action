@@ -1,0 +1,64 @@
+name: softhsm-token
+description: CI-only. Install SoftHSM2 (with retries), create a token, export SOFTHSM2_CONF for later steps.
+inputs:
+  pin:
+    description: User PIN for the new token.
+    required: false
+    default: "1234"
+  so-pin:
+    description: SO PIN for the new token.
+    required: false
+    default: "87654321"
+  label:
+    description: Token label.
+    required: false
+    default: ci
+  token-dir:
+    description: Token directory; empty means $RUNNER_TEMP/tokens.
+    required: false
+    default: ""
+  module-copy-dir:
+    description: When set, copy libsofthsm2.so into this directory and output that path.
+    required: false
+    default: ""
+outputs:
+  module:
+    description: Path of the SoftHSM2 module to test.
+    value: ${{ steps.token.outputs.module }}
+runs:
+  using: composite
+  steps:
+    - name: Install SoftHSM2
+      shell: bash
+      run: |
+        attempt=0
+        until sudo apt-get update -qq && sudo apt-get install -y softhsm2; do
+          attempt=$((attempt + 1))
+          if [ "$attempt" -ge 5 ]; then exit 1; fi
+          sleep 30
+        done
+    - name: Create the token
+      id: token
+      shell: bash
+      # CI-only helper: GITHUB_ENV receives one constant path under RUNNER_TEMP, no input data.
+      env:
+        TOKEN_PIN: ${{ inputs.pin }}
+        TOKEN_SO_PIN: ${{ inputs.so-pin }}
+        TOKEN_LABEL: ${{ inputs.label }}
+        TOKEN_DIR: ${{ inputs.token-dir }}
+        COPY_DIR: ${{ inputs.module-copy-dir }}
+      run: | # zizmor: ignore[github-env]
+        dir=${TOKEN_DIR:-$RUNNER_TEMP/tokens}
+        conf="$RUNNER_TEMP/softhsm2.conf"
+        mkdir -p "$dir"
+        printf 'directories.tokendir = %s\nobjectstore.backend = file\n' "$dir" > "$conf"
+        SOFTHSM2_CONF="$conf" softhsm2-util --init-token --slot 0 --label "$TOKEN_LABEL" \
+          --so-pin "$TOKEN_SO_PIN" --pin "$TOKEN_PIN"
+        echo "SOFTHSM2_CONF=$conf" >> "$GITHUB_ENV"
+        module=/usr/lib/softhsm/libsofthsm2.so
+        if [ -n "$COPY_DIR" ]; then
+          mkdir -p "$COPY_DIR"
+          cp "$module" "$COPY_DIR/"
+          module="$COPY_DIR/libsofthsm2.so"
+        fi
+        echo "module=$module" >> "$GITHUB_OUTPUT"
