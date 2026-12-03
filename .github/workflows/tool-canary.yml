@@ -1,0 +1,103 @@
+name: Tool canary
+
+# Early warning: does this action still work with pkcs11-check `main` (not yet released)?
+# A red run here means the next pkcs11-check release needs attention before users hit it.
+on:
+  schedule:
+    - cron: "41 5 * * 3" # weekly Wednesday
+  workflow_dispatch:
+  pull_request:
+    # Changes to the canary itself, or to how the action installs the tool, run it too.
+    paths: [.github/workflows/tool-canary.yml, scripts/install.sh]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    name: Unit tests against pkcs11-check main
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: mingulov/pkcs11-check
+          ref: main
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install pkcs11-check main and test tooling
+        run: python -m pip install --quiet ./upstream pytest pyyaml
+      - name: Test
+        run: |
+          pkcs11-check version
+          pytest -q
+
+  e2e:
+    name: End to end against pkcs11-check main
+    runs-on: ubuntu-24.04
+    env:
+      # The action's pip honours PIP_* from the job, as it would a private package index.
+      PIP_FIND_LINKS: /tmp/pkcs11-check-dist
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: mingulov/pkcs11-check
+          ref: main
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Build a uniquely versioned wheel from main
+        id: build
+        run: |
+          init=upstream/src/pkcs11_check/__init__.py
+          base=$(sed -n 's/^__version__ = "\([^"+]*\).*"$/\1/p' "$init")
+          if [ -z "$base" ]; then echo "::error::no __version__ in $init"; exit 1; fi
+          version="$base+main.$(git -C upstream rev-parse --short=7 HEAD)"
+          sed -i "s/^__version__ = .*/__version__ = \"$version\"/" "$init"
+          python -m pip wheel --quiet --no-deps -w "$PIP_FIND_LINKS" ./upstream
+          ls "$PIP_FIND_LINKS"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Init token
+        uses: ./.github/actions/softhsm-token
+      - name: Run the action with the main build
+        id: first
+        uses: ./
+        with:
+          module: /usr/lib/softhsm/libsofthsm2.so
+          pkcs11-check-version: ${{ steps.build.outputs.version }}
+          upload-artifacts: false
+      - name: Same run against the first one as baseline
+        id: second
+        uses: ./
+        with:
+          module: /usr/lib/softhsm/libsofthsm2.so
+          pkcs11-check-version: ${{ steps.build.outputs.version }}
+          baseline: ${{ steps.first.outputs.report-dir }}
+          upload-artifacts: false
+      - name: Assert
+        env:
+          WANT: ${{ steps.build.outputs.version }}
+          GOT: ${{ steps.first.outputs.tool-version }}
+          FIRST: ${{ steps.first.outputs.result }}
+          SECOND: ${{ steps.second.outputs.result }}
+          REGRESSIONS: ${{ steps.second.outputs.regressions }}
+        run: |
+          echo "version want=$WANT got=$GOT; results $FIRST/$SECOND; regressions=$REGRESSIONS"
+          test "$GOT" = "$WANT"
+          case "$FIRST" in pass | findings) ;; *) exit 1 ;; esac
+          case "$SECOND" in pass | findings) ;; *) exit 1 ;; esac
+          test "$REGRESSIONS" = false
