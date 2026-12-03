@@ -219,6 +219,52 @@ def test_install_empty_version_means_latest(tmp_path):
     assert "-m venv" in (tmp_path / "log").read_text(encoding="utf-8")
 
 
+FAKE_PY = r"""#!/usr/bin/env bash
+# Impersonates python for install.sh: venv creation, pip, the version query, the tool itself.
+echo "argv: $*" >> "$LOG"
+if [ "${1-}" = -m ] && [ "${2-}" = venv ]; then
+  mkdir -p "$3/bin"; cp "$0" "$3/bin/python"; cp "$0" "$3/bin/pkcs11-check"; exit 0
+fi
+if [ "${1-}" = -m ] && [ "${2-}" = pip ]; then
+  echo "pip-env: PIP_FIND_LINKS=${PIP_FIND_LINKS-} PIP_INDEX_URL=${PIP_INDEX_URL-}" >> "$LOG"
+  exit 0
+fi
+if [ "${1-}" = -c ]; then printf '%s\n' "$FAKE_VERSION"; exit 0; fi
+echo "pkcs11-check $FAKE_VERSION"
+"""
+
+
+def fake_install(tmp_path: Path, version: str, **env: str):
+    fake = tmp_path / "fakepy"
+    fake.write_text(FAKE_PY, encoding="utf-8")
+    fake.chmod(0o755)
+    out = tmp_path / "out.txt"
+    out.write_text("", encoding="utf-8")
+    values = {"LOG": str(tmp_path / "log"), "FAKE_VERSION": version, "GITHUB_OUTPUT": str(out)}
+    proc = sh("install.sh", str(fake), "latest", str(tmp_path / "venv"), env=values | env)
+    log = (tmp_path / "log").read_text(encoding="utf-8")
+    return proc, out.read_text(encoding="utf-8"), log
+
+
+def test_install_rejects_tool_below_minimum(tmp_path):
+    proc, _, _ = fake_install(tmp_path, "0.3.1")
+    assert proc.returncode == 2
+    assert "older than the minimum supported 0.3.2" in proc.stdout
+
+
+@pytest.mark.parametrize("version", ["0.3.2", "0.3.3+main.abc1234", "0.10.0", "1.0"])
+def test_install_accepts_minimum_and_local_versions(tmp_path, version):
+    proc, outputs, _ = fake_install(tmp_path, version)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert f"tool-version={version}" in outputs
+
+
+def test_install_passes_pip_env_through(tmp_path):
+    _, _, log = fake_install(tmp_path, "0.3.2", PIP_FIND_LINKS="/w/dist",
+                             PIP_INDEX_URL="https://mirror/simple")
+    assert "pip-env: PIP_FIND_LINKS=/w/dist PIP_INDEX_URL=https://mirror/simple" in log
+
+
 def test_prepare_rejects_newline_values(tmp_path):
     proc, _ = prep(tmp_path, P11CA_ARTIFACT_NAME="a\nresult=pass")
     assert proc.returncode == 2
