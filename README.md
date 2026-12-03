@@ -29,7 +29,9 @@ complete SoftHSM2 job). The default `smoke` profile takes a few minutes.
 | Build your own provider, provision a token, check it | [build-your-own.yml](examples/build-your-own.yml) |
 | Two engines of one provider (C++ and Rust) plus a parity report | [two-backends.yml](examples/two-backends.yml) |
 | Nightly known-answer tests (Wycheproof, CCTV, ACVP) | [nightly-kats.yml](examples/nightly-kats.yml) |
-| Gate PRs on regressions only (provider with known findings) | [baseline-gate.yml](examples/baseline-gate.yml) |
+| Compare each PR with its target branch, the weekly run with the last release | [compare-over-time.yml](examples/compare-over-time.yml) |
+| Store each release's report on its GitHub Release | [release-evidence.yml](examples/release-evidence.yml) |
+| Gate PRs on regressions against a committed baseline file | [baseline-gate.yml](examples/baseline-gate.yml) |
 | Hardware HSM on a self-hosted runner | [self-hosted-hsm.yml](examples/self-hosted-hsm.yml) |
 | PIN-less provider (NSS softoken) | [pinless-nss.yml](examples/pinless-nss.yml) |
 | Linux, macOS and Windows | [multi-os.yml](examples/multi-os.yml) |
@@ -46,11 +48,11 @@ complete SoftHSM2 job). The default `smoke` profile takes a few minutes.
 | `match` | `""` | Test-name expression (`-k`), e.g. `test_encrypt or test_sign`. |
 | `fetch-data` | `""` | Vector sources, separated by spaces or commas (`wycheproof cctv`), or `all`. |
 | `args` | `""` | Extra `pkcs11-check test` arguments, split on whitespace (no globbing, no quotes). `--interface X` / `-i X` is also passed to doctor. |
-| `baseline` | `""` | A previous `results.json`, or a directory holding one. Findings then mean *new* findings. |
+| `baseline` | `""` | What to compare with; findings then mean *new* findings. A path to a previous `results.json` (or a directory holding one), or `branch`, `branch:<name>`, `release`, `release:<glob>`: see [Comparing over time](#comparing-over-time-baseline-branch--release). |
 | `fail-on-findings` | `true` | `true` or `false` (anything else is an error). |
 | `upload-artifacts` | `true` | `true` or `false`. |
 | `artifact-name` | `""` | Empty: a name unique per job, matrix leg and invocation. |
-| `pkcs11-check-version` | `latest` | A PyPI version such as `0.3.2`. Pin it for reproducible runs and always when gating on a baseline. |
+| `pkcs11-check-version` | `latest` | A PyPI version such as `0.3.2` (the minimum supported). Pin it for reproducible runs and when gating on a baseline. |
 
 What the action guarantees about your job:
 
@@ -73,11 +75,12 @@ What the action guarantees about your job:
 | `exit-code` | pkcs11-check's exit code: 0 clean, 1 findings, 2 usage/harness error, 3 module not loadable |
 | `passed` `failed` `crashed` `timeout` `xfailed` `xpassed` `skipped` `error` `total` | Counts from `results.json` |
 | `incomplete` | `true` when pkcs11-check marked the run incomplete (a unit timed out, hit the crash limit, or could not be verified) |
-| `regressions` | `true`/`false` against `baseline`; empty without one or when the comparison was invalid |
+| `regressions` | `true`/`false` against `baseline`; empty without one, when no reference was found, or when the comparison was invalid |
 | `vectors` | `none`, `present` (already current), `restored` (cache), `fetched` (downloaded), `missing` (download failed; the step fails) |
 | `tool-version` | The pkcs11-check version that ran |
 | `report-dir` | This call's report directory (under `RUNNER_TEMP`) |
 | `artifact-name`, `artifact-url` | The uploaded report |
+| `identity` | This check's stable identity: the same check in another run has the same one (see below) |
 
 The report directory holds `results.json` (summary, per-unit status, provenance),
 `report.jsonl` (one record per test phase), `quality.json` (skip reasons, data-quality
@@ -119,6 +122,54 @@ for example two engines of one provider downloaded from earlier jobs
 | `regressions` | `true`/`false`; empty when the comparison was invalid |
 | `exit-code` | `compare-results` exit code: 0 none, 1 regressions, 2 invalid input |
 
+## Comparing over time (`baseline: branch` / `release`)
+
+Instead of a committed baseline file, `baseline` can name a reference that the action finds by
+itself: the report of the **same check** from an earlier, trusted run.
+
+| `baseline` | Reference |
+|---|---|
+| `branch` | Pull requests: the target branch. Other events: the default branch (on the default branch itself, its previous run) |
+| `branch:<name>` | That branch |
+| `release` | The newest published, non-draft, non-prerelease GitHub Release whose tag matches `v*` (never the tag being built); without releases, the highest matching tag |
+| `release:<glob>` | The same with your tag pattern, e.g. `release:engines-*` |
+
+- **Same check.** Every call has an `identity` output: job id, OS, architecture, a hash of the
+  module, slot, marker, match, args, matrix leg and call number. Default artifact names start
+  with it (`pkcs11-check-<identity>--<run unique>`), so the reference is found by name. With an
+  explicit `artifact-name`, that name is the identity: keep it unique per matrix leg.
+- **Trusted runs only.** For `branch`, only `push`, `schedule` and `workflow_dispatch` runs of
+  the same workflow file count, never pull requests or forks, and at most the last 10. For
+  `release`, a report attached to the release (see [Release evidence](#release-evidence-attach))
+  comes first, then the tag's own run.
+- **Permissions.** The job needs `permissions: actions: read` to list runs and download
+  artifacts.
+- **Missing is fine.** No reference (the first run, an artifact past its 90-day retention, a
+  new matrix leg, a token without `actions: read`) is a warning: the comparison does not run and
+  findings do not gate. The job summary names the reference or says why there is none.
+- **Same tool, or no gate.** If the reference was made by another pkcs11-check version, the
+  comparison is shown but never gates (a newer tool adds tests and moves counts). Pin
+  `pkcs11-check-version` to keep comparisons gating.
+
+See [compare-over-time.yml](examples/compare-over-time.yml).
+
+## Release evidence (`attach`)
+
+`mingulov/pkcs11-check-action/attach@v1` stores a report on a GitHub Release as
+`pkcs11-check-<identity>.zip`, replacing an asset of the same name. Release assets do not
+expire, so `baseline: release` keeps finding them after run artifacts are gone. The release
+must exist; the job needs `permissions: contents: write`. See
+[release-evidence.yml](examples/release-evidence.yml): its job id and inputs match the
+compare-over-time job, so their identities match.
+
+| Input | Default | Meaning |
+|---|---|---|
+| `report-dir` | required | The main action's `report-dir` output |
+| `identity` | required | The main action's `identity` output |
+| `tag` | `""` | Release tag; empty means the tag being built |
+
+Output: `asset-url`.
+
 ## Failure policy
 
 | Situation | Step |
@@ -130,10 +181,12 @@ for example two engines of one provider downloaded from earlier jobs
 | Exit 1, no baseline | fails if `fail-on-findings: true` |
 | With baseline: regressions (new failures, crashes, lost coverage) | fails if `fail-on-findings: true`, else passes with a warning |
 | With baseline: no regressions | passes |
+| `baseline: branch` / `release` and no reference found | passes with a warning (nothing to compare, findings do not gate) |
+| Baseline made by a different pkcs11-check version | regressions shown with a warning, never gating |
 | Incomplete run (a unit timed out, hit the crash limit, or could not be verified) | fails if `fail-on-findings: true`, else passes with a warning. With a baseline, only incompleteness the baseline did not have counts, so a provider's known hang does not keep the gate red |
 
 A newer pkcs11-check adds tests and changes counts, so pin `pkcs11-check-version` when gating
-on a baseline; the summary warns when the baseline came from a different version.
+on a baseline: a baseline from a different version is reported but does not gate.
 
 ### Deselecting known crashers
 
@@ -175,6 +228,10 @@ summary says so.
 | [#132](https://github.com/mingulov/pkcs11-check/issues/132) fetch freshness, retry, JSON status | The action's own freshness check and retry go away |
 | [#133](https://github.com/mingulov/pkcs11-check/issues/133) native sharding | `shards` / `shard-index` inputs and a merge sub-action |
 | [#134](https://github.com/mingulov/pkcs11-check/issues/134) JUnit alongside JSON | JUnit XML in the report for test-report integrations |
+| [#138](https://github.com/mingulov/pkcs11-check/issues/138) provider and platform identity in `results.json` | Identity and summaries name the provider and its version, not only the module path |
+| [#139](https://github.com/mingulov/pkcs11-check/issues/139) `compare-results` JSON | Regressions decided from data, the new failures listed in the summary |
+| [#140](https://github.com/mingulov/pkcs11-check/issues/140) expected-failures list | A reviewed known-gaps file as an alternative to a baseline |
+| [#141](https://github.com/mingulov/pkcs11-check/issues/141) shared tokens: per-run labels, cleanup | Safer runs against shared and network HSMs |
 
 ## Provider matrix (this repo's own CI)
 
@@ -192,13 +249,22 @@ summary says so.
 [ci.yml](.github/workflows/ci.yml) adds lint (actionlint, zizmor, shellcheck, ruff), unit tests
 for `scripts/`, and behavior tests: hostile PIN and paths, no leaks across two calls, unique
 matrix artifact names, setup failure, vectors (fetch, present, restored, poisoned OpenSSL),
-baseline gating and the compare sub-action.
+baseline gating, the compare sub-action, reference lookup by identity, `baseline: branch`, and
+`attach` against a missing release.
 
 ## Versioning
 
 Pin `mingulov/pkcs11-check-action@v1` (moving major tag) or an exact `v1.x.y`. The action tag
 is the only version most users need: the tool defaults to `latest` from PyPI. See
 [CHANGELOG.md](CHANGELOG.md).
+
+- **Minimum pkcs11-check: 0.3.2.** An older version fails the install step with a clear error.
+- **Early warning.** A weekly [canary](.github/workflows/tool-canary.yml) runs this action
+  against pkcs11-check `main`, so a tool change that needs an action change is caught before
+  the tool is released.
+- **Private package index.** pip honours `PIP_INDEX_URL`, `PIP_EXTRA_INDEX_URL`,
+  `PIP_FIND_LINKS` and the usual proxy and CA variables from your job's environment, so the
+  tool can come from a mirror or a local wheel (`pkcs11-check-version` then names that build).
 
 ## Development
 

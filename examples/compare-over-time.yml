@@ -1,0 +1,43 @@
+# Compare every pull request with the same check on its target branch, and the weekly run with
+# the newest release. Nothing is committed: the reference is the report artifact that a trusted
+# run (push, schedule or workflow_dispatch; never a pull request) uploaded earlier, found by the
+# check's identity (job id, OS, architecture, inputs, matrix leg, call number).
+# Pull requests then fail only on regressions, not on findings the target branch already has.
+# A missing reference (first run, artifact expired after 90 days, a new matrix leg) is a
+# warning and the step does not gate. Releases get their report from release-evidence.yml.
+name: pkcs11-check (compare over time)
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 3 * * 1"
+
+permissions:
+  contents: read
+  actions: read # list earlier runs and download their report artifacts
+
+jobs:
+  check: # keep the job id and inputs the same as in release-evidence.yml
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install SoftHSM2 and create a token
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y softhsm2
+          mkdir -p "$RUNNER_TEMP/tokens"
+          printf 'directories.tokendir = %s\nobjectstore.backend = file\n' "$RUNNER_TEMP/tokens" \
+            > "$RUNNER_TEMP/softhsm2.conf"
+          echo "SOFTHSM2_CONF=$RUNNER_TEMP/softhsm2.conf" >> "$GITHUB_ENV"
+          SOFTHSM2_CONF="$RUNNER_TEMP/softhsm2.conf" softhsm2-util \
+            --init-token --slot 0 --label ci --so-pin 87654321 --pin 1234
+
+      - uses: mingulov/pkcs11-check-action@v1
+        with:
+          module: /usr/lib/softhsm/libsofthsm2.so
+          # Pull requests: the target branch. Pushes to main: the previous main run.
+          # The weekly run: the newest v* release (release:<glob> for other tag schemes).
+          baseline: ${{ github.event_name == 'schedule' && 'release' || 'branch' }}
+          # Both sides should use the same pkcs11-check: across versions nothing gates.
+          pkcs11-check-version: "0.3.2"
