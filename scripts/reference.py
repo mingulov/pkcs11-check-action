@@ -1,0 +1,294 @@
+#!/usr/bin/env python3
+"""Find the same check's report in an earlier, trusted run: `baseline: branch` / `release`.
+
+Stdlib only. Talks to the GitHub REST API with the job token. Never fails the caller's job:
+when no reference can be found (none exists, it expired, the token lacks `actions: read`,
+the API is unreachable) it prints a warning annotation and reports `found=false`.
+
+  reference.py resolve       env: P11CA_BASELINE_SPEC P11CA_IDENTITY P11CA_ARTIFACT_EXACT
+                                  P11CA_TOKEN P11CA_WORK_DIR GITHUB_* (see resolve())
+  reference.py find-in-run   env: P11CA_RUN_ID P11CA_IDENTITY P11CA_TOKEN GITHUB_* (CI tests)
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import Any
+from urllib.parse import urlencode
+
+# Only these runs may serve as a reference: never pull requests (untrusted code wrote them).
+TRUSTED_EVENTS = frozenset({"push", "schedule", "workflow_dispatch"})
+MAX_RUNS = 10
+
+Fetch = Callable[[str, dict[str, str]], tuple[int, Mapping[str, str], bytes]]
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+        return None  # surface the redirect; callers decide whether to follow (without the token)
+
+
+def urllib_fetch(url: str, headers: dict[str, str]) -> tuple[int, Mapping[str, str], bytes]:
+    """GET without following redirects, so the token is never forwarded to another host."""
+    opener = urllib.request.build_opener(_NoRedirect)
+    request = urllib.request.Request(url, headers=headers)
+    try:
+        with opener.open(request, timeout=30) as response:
+            return response.status, dict(response.headers), response.read()
+    except urllib.error.HTTPError as exc:
+        return exc.code, dict(exc.headers or {}), exc.read() or b""
+
+
+class ApiError(Exception):
+    def __init__(self, status: int, message: str):
+        super().__init__(f"HTTP {status}: {message}")
+        self.status = status
+        self.message = message
+
+
+class GitHubApi:
+    def __init__(self, base_url: str, token: str, fetch: Fetch = urllib_fetch):
+        self.base_url = base_url.rstrip("/")
+        self.token = token
+        self.fetch = fetch
+
+    def headers(self) -> dict[str, str]:
+        headers = {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "pkcs11-check-action",
+        }
+        if self.token:
+            headers["Authorization"] = f"Bearer {self.token}"
+        return headers
+
+    def get_json(self, path: str, params: Mapping[str, str] | None = None) -> Any:
+        url = self.base_url + path + ("?" + urlencode(params) if params else "")
+        status, _, body = self.fetch(url, self.headers())
+        try:
+            doc = json.loads(body.decode("utf-8")) if body else None
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            doc = None
+        if status != 200:
+            message = doc.get("message", "") if isinstance(doc, dict) else ""
+            raise ApiError(status, message)
+        return doc
+
+
+@dataclass(frozen=True)
+class Matcher:
+    prefix: str = ""
+    exact: str = ""
+
+    def matches(self, name: str) -> bool:
+        return (
+            name == self.exact if self.exact else bool(self.prefix) and name.startswith(self.prefix)
+        )
+
+
+@dataclass(frozen=True)
+class Reference:
+    source: str  # "artifact" (download it from run_id) or "asset" (already unpacked)
+    run_id: int | None
+    artifact_name: str
+    asset_url: str
+    tag: str
+    description: str
+
+
+def parse_spec(value: str) -> tuple[str, str]:
+    """Split a `baseline` value into (kind, argument); anything not a keyword is a path."""
+    if value == "branch":
+        return "branch", ""
+    if value.startswith("branch:"):
+        return "branch", value[len("branch:") :]
+    if value == "release":
+        return "release", "v*"
+    if value.startswith("release:"):
+        return "release", value[len("release:") :] or "v*"
+    return "path", value
+
+
+def target_branch(event_name: str, base_ref: str, explicit: str, default_branch: str) -> str:
+    if explicit:
+        return explicit
+    if event_name.startswith("pull_request") and base_ref:
+        return base_ref
+    return default_branch
+
+
+def workflow_file(workflow_ref: str) -> str:
+    """`o/r/.github/workflows/ci.yml@refs/heads/x` -> `ci.yml`."""
+    return workflow_ref.split("@", 1)[0].rsplit("/", 1)[-1]
+
+
+def _newest_match(api: GitHubApi, repo: str, run_id: int, match: Matcher) -> str | None:
+    listing = api.get_json(f"/repos/{repo}/actions/runs/{run_id}/artifacts", {"per_page": "100"})
+    hits = [
+        a
+        for a in listing.get("artifacts", [])
+        if not a.get("expired") and match.matches(str(a.get("name", "")))
+    ]
+    if not hits:
+        return None
+    # A re-run attempt uploads a second artifact for the same check: take the newest.
+    return str(max(hits, key=lambda a: str(a.get("created_at", "")))["name"])
+
+
+def _describe(label: str, run: Mapping[str, Any]) -> str:
+    when = str(run.get("created_at", ""))[:10]
+    return (
+        f"{label} run #{run.get('run_number')} ({when}, {run.get('event')}): {run.get('html_url')}"
+    )
+
+
+def find_branch_reference(
+    api: GitHubApi,
+    repo: str,
+    workflow: str,
+    branch: str,
+    match: Matcher,
+    current_run_id: int,
+    max_runs: int = MAX_RUNS,
+) -> Reference | None:
+    listing = api.get_json(
+        f"/repos/{repo}/actions/workflows/{workflow}/runs",
+        {"branch": branch, "status": "completed", "per_page": "30"},
+    )
+    trusted = [
+        r
+        for r in listing.get("workflow_runs", [])
+        if r.get("event") in TRUSTED_EVENTS
+        and r.get("id") != current_run_id
+        and (r.get("head_repository") or {}).get("full_name", repo) == repo
+    ]
+    for run in trusted[:max_runs]:
+        name = _newest_match(api, repo, int(run["id"]), match)
+        if name:
+            return Reference("artifact", int(run["id"]), name, "", "", _describe(branch, run))
+    return None
+
+
+def _reason(exc: Exception) -> str:
+    if isinstance(exc, ApiError):
+        if exc.status == 403 and "rate limit" in exc.message.lower():
+            return "GitHub API rate limit reached"
+        if exc.status in (401, 403):
+            return (
+                f"token lacks actions: read (HTTP {exc.status}); grant `permissions: actions: read`"
+            )
+        return f"GitHub API error: HTTP {exc.status} {exc.message}".rstrip()
+    return f"GitHub API unreachable: {exc}"
+
+
+def _escape(text: str) -> str:
+    return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+def _write_outputs(env: Mapping[str, str], values: Mapping[str, str]) -> None:
+    with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+        for key, value in values.items():
+            fh.write(f"{key}={value.replace(chr(10), ' ').replace(chr(13), ' ')}\n")
+
+
+def _matcher(env: Mapping[str, str]) -> Matcher:
+    exact = env.get("P11CA_ARTIFACT_EXACT", "")
+    if exact:
+        return Matcher(exact=exact)
+    return Matcher(prefix=f"pkcs11-check-{env['P11CA_IDENTITY']}--")
+
+
+def resolve(env: Mapping[str, str], fetch: Fetch) -> int:
+    kind, argument = parse_spec(env.get("P11CA_BASELINE_SPEC", ""))
+    repo = env["GITHUB_REPOSITORY"]
+    api = GitHubApi(
+        env.get("GITHUB_API_URL", "https://api.github.com"), env.get("P11CA_TOKEN", ""), fetch
+    )
+    path = os.path.join(env["P11CA_WORK_DIR"], "reference")
+    where = ""
+    ref: Reference | None = None
+    try:
+        if kind == "branch":
+            default = ""
+            if not argument and not (
+                env.get("GITHUB_EVENT_NAME", "").startswith("pull_request")
+                and env.get("GITHUB_BASE_REF")
+            ):
+                default = str(api.get_json(f"/repos/{repo}").get("default_branch", ""))
+            branch = target_branch(
+                env.get("GITHUB_EVENT_NAME", ""), env.get("GITHUB_BASE_REF", ""), argument, default
+            )
+            where = f"branch {branch}"
+            ref = find_branch_reference(
+                api,
+                repo,
+                workflow_file(env.get("GITHUB_WORKFLOW_REF", "")),
+                branch,
+                _matcher(env),
+                int(env.get("GITHUB_RUN_ID") or 0),
+            )
+        else:
+            print(f"::error::reference.py: unsupported baseline kind {kind!r}")
+            return 2
+        reason = f"none in the last {MAX_RUNS} trusted runs on {where}"
+    except (ApiError, OSError, ValueError, KeyError, TypeError) as exc:
+        reason = _reason(exc)
+    if ref is None:
+        message = _escape(f"no reference report found ({reason})")
+        print(f"::warning title=pkcs11-check reference::{message}")
+        _write_outputs(
+            env,
+            {
+                "found": "false",
+                "source": "",
+                "run-id": "",
+                "artifact-name": "",
+                "path": path,
+                "description": f"no reference ({reason})",
+            },
+        )
+        return 0
+    print(f"Reference: {ref.artifact_name} from {ref.description}")
+    _write_outputs(
+        env,
+        {
+            "found": "true",
+            "source": ref.source,
+            "run-id": str(ref.run_id or ""),
+            "artifact-name": ref.artifact_name,
+            "path": path,
+            "description": ref.description,
+        },
+    )
+    return 0
+
+
+def find_in_run(env: Mapping[str, str], fetch: Fetch) -> int:
+    api = GitHubApi(
+        env.get("GITHUB_API_URL", "https://api.github.com"), env.get("P11CA_TOKEN", ""), fetch
+    )
+    name = _newest_match(api, env["GITHUB_REPOSITORY"], int(env["P11CA_RUN_ID"]), _matcher(env))
+    if not name:
+        print("::error::no matching artifact in that run")
+        return 1
+    _write_outputs(env, {"artifact-name": name})
+    return 0
+
+
+def main(argv: list[str], env: Mapping[str, str] | None = None, fetch: Fetch = urllib_fetch) -> int:
+    env = os.environ if env is None else env
+    commands = {"resolve": resolve, "find-in-run": find_in_run}
+    if len(argv) != 1 or argv[0] not in commands:
+        print("usage: reference.py resolve|find-in-run", file=sys.stderr)
+        return 2
+    return commands[argv[0]](env, fetch)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
