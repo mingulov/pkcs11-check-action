@@ -366,6 +366,70 @@ jobs:
           exit "$rc"
 
   # End-to-end runs live in provider-matrix.yml (apt baseline + fork builds).
+  reference:
+    # Report identity end to end: find this run's report through the REST API by identity,
+    # download it by run id, and compare against it. Then `baseline: branch`: before a trusted
+    # run on the target branch holds this check's report it warns and never gates; after one
+    # does, it compares against it.
+    name: Reference lookup and baseline branch
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Init token
+        uses: ./.github/actions/softhsm-token
+      - name: Producer (uploads its report under its identity)
+        id: producer
+        uses: ./
+        with:
+          module: /usr/lib/softhsm/libsofthsm2.so
+          fail-on-findings: false
+      - name: Find it by identity through the API
+        id: find
+        env:
+          P11CA_RUN_ID: ${{ github.run_id }}
+          P11CA_IDENTITY: ${{ steps.producer.outputs.identity }}
+          P11CA_TOKEN: ${{ github.token }}
+        run: python3 scripts/reference.py find-in-run
+      - name: Download it by run id
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ steps.find.outputs.artifact-name }}
+          run-id: ${{ github.run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/found
+      - name: Compare against the downloaded report
+        id: again
+        uses: ./
+        with:
+          module: /usr/lib/softhsm/libsofthsm2.so
+          baseline: ${{ runner.temp }}/found
+          upload-artifacts: false
+      - name: baseline branch (uploads, so later pull requests find this run's report)
+        id: branch
+        uses: ./
+        with:
+          module: /usr/lib/softhsm/libsofthsm2.so
+          baseline: branch
+      - name: Assert
+        env:
+          PRODUCED: ${{ steps.producer.outputs.artifact-name }}
+          IDENTITY: ${{ steps.producer.outputs.identity }}
+          FOUND: ${{ steps.find.outputs.artifact-name }}
+          AGAIN: ${{ steps.again.outputs.regressions }}
+          BRANCH_RESULT: ${{ steps.branch.outputs.result }}
+          BRANCH_REG: ${{ steps.branch.outputs.regressions }}
+        run: |
+          echo "identity=$IDENTITY produced=$PRODUCED found=$FOUND"
+          echo "against download: regressions=$AGAIN; baseline branch: $BRANCH_RESULT regressions='$BRANCH_REG'"
+          test "$FOUND" = "$PRODUCED"
+          case "$PRODUCED" in "pkcs11-check-$IDENTITY--"*) ;; *) exit 1 ;; esac
+          test "$AGAIN" = false
+          case "$BRANCH_RESULT" in pass | findings) ;; *) exit 1 ;; esac
+          case "$BRANCH_REG" in "" | false) ;; *) exit 1 ;; esac
+
   fetch-robustness:
     # Regression test: a consumer LD_LIBRARY_PATH pointing at a custom
     # OpenSSL (empty CA store, like pqctoday-hsm's /opt/openssl-3.6) must

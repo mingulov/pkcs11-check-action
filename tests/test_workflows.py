@@ -48,3 +48,13 @@ def test_tool_canary_targets_upstream_main():
     assert calls and all("steps." in s["with"]["pkcs11-check-version"] for s in calls)
     e2e = doc["jobs"]["e2e"]
     assert "PIP_FIND_LINKS" in e2e["env"]
+
+
+def test_ci_exercises_reference_lookup():
+    job = _load("ci.yml")["jobs"]["reference"]
+    assert job["permissions"] == {"contents": "read", "actions": "read"}
+    runs = " ".join(s.get("run", "") for s in job["steps"])
+    assert "scripts/reference.py find-in-run" in runs
+    calls = [s for s in job["steps"] if s.get("uses") == "./"]
+    assert any(s["with"].get("baseline") == "branch" for s in calls)
+    assert any(str(s.get("uses", "")).startswith("actions/download-artifact@") for s in job["steps"])
