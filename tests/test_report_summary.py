@@ -233,3 +233,56 @@ def test_main_summarize_without_report_dir_reads_nothing(monkeypatch, tmp_path, 
     outputs = _outputs(out)
     assert outputs["passed"] == "0"
     assert outputs["result"] == "error"
+
+
+def _compare_env(monkeypatch, tmp_path, exit_code: str, fail: str, text: str = "RESULT: X\n"):
+    compare_file = tmp_path / "compare.txt"
+    compare_file.write_text(text, encoding="utf-8")
+    out, summary = _env(monkeypatch, tmp_path)
+    for key, value in {
+        "P11CA_COMPARE_FILE": str(compare_file),
+        "P11CA_COMPARE_EXIT": exit_code,
+        "P11CA_FAIL_ON_REGRESSIONS": fail,
+        "P11CA_BASELINE": "cpp",
+        "P11CA_CURRENT": "rust",
+    }.items():
+        monkeypatch.setenv(key, value)
+    return out, summary
+
+
+def test_compare_summary_report_only(monkeypatch, tmp_path, capsys):
+    out, summary = _compare_env(monkeypatch, tmp_path, "1", "false")
+    assert report.main(["compare-summary"]) == 0
+    outputs = _outputs(out)
+    assert outputs["regressions"] == "true"
+    assert outputs["exit-code"] == "1"
+    assert "cpp" in summary.read_text(encoding="utf-8")
+    assert "::warning" in capsys.readouterr().out
+
+
+def test_compare_summary_no_regressions(monkeypatch, tmp_path, capsys):
+    out, _ = _compare_env(monkeypatch, tmp_path, "0", "true")
+    assert report.main(["compare-summary"]) == 0
+    assert _outputs(out)["regressions"] == "false"
+    assert "::notice" in capsys.readouterr().out
+
+
+def test_compare_summary_gating(monkeypatch, tmp_path, capsys):
+    _compare_env(monkeypatch, tmp_path, "1", "true")
+    assert report.main(["compare-summary"]) == 1
+    assert "::error" in capsys.readouterr().out
+
+
+def test_compare_summary_invalid(monkeypatch, tmp_path):
+    out, _ = _compare_env(monkeypatch, tmp_path, "2", "false")
+    assert report.main(["compare-summary"]) == 1
+    assert _outputs(out)["regressions"] == ""
+
+
+def test_compare_summary_truncates_60_lines(monkeypatch, tmp_path):
+    text = "".join(f"line {i}\n" for i in range(100))
+    _, summary = _compare_env(monkeypatch, tmp_path, "1", "false", text)
+    report.main(["compare-summary"])
+    body = summary.read_text(encoding="utf-8")
+    assert "line 59" in body
+    assert "line 60" not in body

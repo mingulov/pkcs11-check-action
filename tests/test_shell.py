@@ -315,3 +315,38 @@ def test_baseline_sh_real_compare_results(tmp_path):
 
     assert run(str(tmp_path / "same.json")) == "exit-code=0\n"
     assert run(str(tmp_path / "extra.json")) == "exit-code=1\n"
+
+
+def test_baseline_sh_explicit_current_dir_and_out(tmp_path):
+    (tmp_path / "b.json").write_text(GOOD, encoding="utf-8")
+    current = tmp_path / "rust"
+    current.mkdir()
+    (current / "results.json").write_text(GOOD, encoding="utf-8")
+    out_file = tmp_path / "work" / "compare.txt"
+    out_file.parent.mkdir()
+    out = tmp_path / "out.txt"
+    out.write_text("", encoding="utf-8")
+    tool = tool_script(tmp_path, 'echo "args: $*"; exit 0')
+    env = {
+        "P11CA_PY": sys.executable, "P11CA_BIN": tool, "P11CA_BASELINE": str(tmp_path / "b.json"),
+        "P11CA_CURRENT": str(current), "P11CA_OUT": str(out_file), "GITHUB_OUTPUT": str(out),
+    }
+    proc = sh("baseline.sh", env=env)
+    assert proc.returncode == 0, proc.stderr
+    assert out.read_text(encoding="utf-8") == "exit-code=0\n"
+    want = f"args: compare-results {tmp_path}/b.json {current}/results.json"
+    assert want in out_file.read_text(encoding="utf-8")
+
+
+def test_baseline_sh_current_wrong_shape(tmp_path):
+    (tmp_path / "b.json").write_text(GOOD, encoding="utf-8")
+    (tmp_path / "c.json").write_text("[]", encoding="utf-8")
+    out = tmp_path / "out.txt"
+    out.write_text("", encoding="utf-8")
+    env = {
+        "P11CA_PY": sys.executable, "P11CA_BIN": tool_script(tmp_path, "exit 0"),
+        "P11CA_BASELINE": str(tmp_path / "b.json"), "P11CA_CURRENT": str(tmp_path / "c.json"),
+        "P11CA_OUT": str(tmp_path / "cmp.txt"), "GITHUB_OUTPUT": str(out),
+    }
+    sh("baseline.sh", env=env)
+    assert out.read_text(encoding="utf-8") == "exit-code=2\n"

@@ -1,0 +1,91 @@
+name: pkcs11-check compare
+description: Compare two pkcs11-check results.json files (e.g. two engines of one provider) and report regressions
+author: Denis Mingulov
+
+# Report-only by default: parity between two engines is evidence, not a gate. Shares the main
+# action's scripts (../scripts); every input reaches a shell through env only.
+
+inputs:
+  baseline:
+    description: The reference results.json, or a directory holding one (e.g. a downloaded report artifact).
+    required: true
+  current:
+    description: The results.json to check against the baseline, or a directory holding one.
+    required: true
+  fail-on-regressions:
+    description: "true or false. Fail the step when the current run regressed (new failures, crashes, lost coverage). An invalid comparison always fails."
+    required: false
+    default: "false"
+  pkcs11-check-version:
+    description: pkcs11-check version from PyPI used for the comparison, or "latest".
+    required: false
+    default: "latest"
+
+outputs:
+  regressions:
+    description: "true or false; empty when the comparison was invalid"
+    value: ${{ steps.summary.outputs.regressions }}
+  exit-code:
+    description: "compare-results exit code: 0 no regressions, 1 regressions, 2 invalid comparison"
+    value: ${{ steps.compare.outputs.exit-code }}
+
+runs:
+  using: composite
+  steps:
+    - name: Prepare
+      id: prepare
+      shell: bash
+      env:
+        P11CA_FAIL_ON_REGRESSIONS: ${{ inputs.fail-on-regressions }}
+      run: |
+        case "$P11CA_FAIL_ON_REGRESSIONS" in
+          true | false) ;;
+          *) echo "::error::fail-on-regressions must be true or false, got '$P11CA_FAIL_ON_REGRESSIONS'"; exit 2 ;;
+        esac
+        root="${RUNNER_TEMP:?RUNNER_TEMP is not set}"
+        work=$(mktemp -d "${root//\\//}/pkcs11-check-compare.XXXXXX")
+        echo "work-dir=$work" >> "$GITHUB_OUTPUT"
+
+    - name: Set up Python (private, caller's python untouched)
+      id: py
+      uses: actions/setup-python@v7
+      with:
+        python-version: "3.13"
+        update-environment: false
+
+    - name: Install pkcs11-check (private venv)
+      id: install
+      shell: bash
+      env:
+        P11CA_PY: ${{ steps.py.outputs.python-path }}
+        P11CA_VERSION: ${{ inputs.pkcs11-check-version }}
+        P11CA_WORK_DIR: ${{ steps.prepare.outputs.work-dir }}
+      run: |
+        bash "$GITHUB_ACTION_PATH/../scripts/pristine.sh" \
+          bash "$GITHUB_ACTION_PATH/../scripts/install.sh" "$P11CA_PY" "$P11CA_VERSION" "$P11CA_WORK_DIR/venv"
+
+    - name: Compare
+      id: compare
+      shell: bash
+      env:
+        P11CA_PY: ${{ steps.py.outputs.python-path }}
+        P11CA_BIN: ${{ steps.install.outputs.bin }}
+        P11CA_BASELINE: ${{ inputs.baseline }}
+        P11CA_CURRENT: ${{ inputs.current }}
+        P11CA_OUT: ${{ steps.prepare.outputs.work-dir }}/compare.txt
+      run: bash "$GITHUB_ACTION_PATH/../scripts/baseline.sh"
+
+    - name: Summary
+      id: summary
+      if: always()
+      shell: bash
+      env:
+        P11CA_PY: ${{ steps.py.outputs.python-path }}
+        P11CA_COMPARE_FILE: ${{ steps.prepare.outputs.work-dir }}/compare.txt
+        P11CA_COMPARE_EXIT: ${{ steps.compare.outputs.exit-code }}
+        P11CA_FAIL_ON_REGRESSIONS: ${{ inputs.fail-on-regressions }}
+        P11CA_BASELINE: ${{ inputs.baseline }}
+        P11CA_CURRENT: ${{ inputs.current }}
+      run: |
+        py=${P11CA_PY:-$(command -v python3 || command -v python)}
+        bash "$GITHUB_ACTION_PATH/../scripts/pristine.sh" "$py" "$GITHUB_ACTION_PATH/../scripts/report.py" compare-summary

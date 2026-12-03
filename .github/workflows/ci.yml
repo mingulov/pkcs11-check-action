@@ -18,7 +18,7 @@ jobs:
           pip install --quiet pyyaml
           python -c "
           import glob, yaml
-          for f in ['action.yml'] + glob.glob('.github/workflows/*.yml') + glob.glob('examples/*.yml'):
+          for f in ['action.yml', 'compare/action.yml'] + glob.glob('.github/actions/*/action.yml') + glob.glob('.github/workflows/*.yml') + glob.glob('examples/*.yml'):
               yaml.safe_load(open(f))
               print('OK', f)
           "
