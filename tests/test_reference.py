@@ -270,3 +270,177 @@ def test_find_in_run(tmp_path):
     _, fake = api_for({arts_path(5): (200, artifacts("x", PREFIX + "5"))})
     assert reference.main(["find-in-run"], env=env, fetch=fake) == 0
     assert outputs_of(env)["artifact-name"] == PREFIX + "5"
+
+
+# --- baseline: release[:glob] ---------------------------------------------------------
+
+ASSET = f"pkcs11-check-{IDENT}.zip"
+
+
+def release(tag: str, published: str, *, draft=False, prerelease=False, assets=()) -> dict:
+    return {
+        "tag_name": tag,
+        "published_at": published,
+        "draft": draft,
+        "prerelease": prerelease,
+        "html_url": f"https://github.com/{REPO}/releases/tag/{tag}",
+        "assets": [
+            {"name": n, "url": f"https://api.github.com/repos/{REPO}/releases/assets/{i}"}
+            for i, n in enumerate(assets, 1)
+        ],
+    }
+
+
+def test_pick_release_newest_matching_published():
+    releases = [
+        release("engines-8", "2026-11-30T00:00:00Z"),
+        release("v0.33.0", "2026-11-20T00:00:00Z"),
+        release("v0.34.0-rc1", "2026-11-25T00:00:00Z", prerelease=True),
+        release("v0.35.0", "2026-11-28T00:00:00Z", draft=True),
+        release("v0.32.0", "2026-10-01T00:00:00Z"),
+    ]
+    assert reference.pick_release(releases, [], "v*", "")["tag_name"] == "v0.33.0"
+    assert reference.pick_release(releases, [], "v*", "v0.33.0")["tag_name"] == "v0.32.0"
+    assert reference.pick_release(releases, [], "engines-*", "")["tag_name"] == "engines-8"
+    assert reference.pick_release(releases, [], "x*", "") is None
+
+
+def test_pick_release_falls_back_to_tags_by_version():
+    tags = ["v0.9.1", "v0.10.0", "v0.10.0-rc1", "engines-9", "v0.2.0"]
+    assert reference.pick_release([], tags, "v*", "") == {"tag_name": "v0.10.0"}
+    assert reference.pick_release([], tags, "v*", "v0.10.0") == {"tag_name": "v0.10.0-rc1"}
+
+
+def test_version_key_orders_naturally():
+    tags = ["v0.10.0", "v0.9.1", "v1.0.0", "v0.9.10"]
+    assert sorted(tags, key=reference.version_key) == ["v0.9.1", "v0.9.10", "v0.10.0", "v1.0.0"]
+
+
+RELEASES = f"/repos/{REPO}/releases"
+
+
+def test_release_reference_prefers_asset():
+    api, _ = api_for(
+        {
+            RELEASES: (200, [release("v1.1.0", "2026-11-01T00:00:00Z", assets=["x.zip", ASSET])]),
+        }
+    )
+    ref = reference.find_release_reference(
+        api, REPO, "ci.yml", "v*", "", Matcher(prefix=PREFIX), ASSET
+    )
+    assert ref is not None
+    assert (ref.source, ref.tag, ref.artifact_name) == ("asset", "v1.1.0", ASSET)
+    assert ref.asset_url.endswith("/releases/assets/2")
+    assert "v1.1.0" in ref.description
+
+
+def test_release_reference_tag_run_fallback():
+    tag_runs = [run(7, event="push", number=7), run(6, event="pull_request", number=6)]
+    for r in tag_runs:
+        r["head_branch"] = "v1.1.0"
+    api, fake = api_for(
+        {
+            RELEASES: (200, [release("v1.1.0", "2026-11-01T00:00:00Z")]),
+            RUNS: (200, {"workflow_runs": tag_runs}),
+            arts_path(7): (200, artifacts(PREFIX + "7")),
+            arts_path(6): (200, artifacts(PREFIX + "6")),
+        }
+    )
+    ref = reference.find_release_reference(
+        api, REPO, "ci.yml", "v*", "", Matcher(prefix=PREFIX), ASSET
+    )
+    assert ref is not None and (ref.source, ref.run_id, ref.tag) == ("artifact", 7, "v1.1.0")
+    runs_query = next(q for path, _, q in fake.calls if path == RUNS)
+    assert runs_query["branch"] == ["v1.1.0"]
+
+
+def test_release_reference_none_without_releases_or_tags():
+    api, _ = api_for({RELEASES: (200, []), f"/repos/{REPO}/tags": (200, [])})
+    assert (
+        reference.find_release_reference(
+            api, REPO, "ci.yml", "v*", "", Matcher(prefix=PREFIX), ASSET
+        )
+        is None
+    )
+
+
+def _zip(path: Path, members: dict[str, bytes]) -> Path:
+    import zipfile
+
+    with zipfile.ZipFile(path, "w") as zf:
+        for name, data in members.items():
+            zf.writestr(name, data)
+    return path
+
+
+@pytest.mark.parametrize("bad", ["../evil.txt", "/abs.txt", "a/../../evil.txt", "C:/x.txt"])
+def test_safe_extract_rejects_unsafe_entries(tmp_path, bad):
+    archive = _zip(tmp_path / "a.zip", {"results.json": b"{}", bad: b"x"})
+    dest = tmp_path / "out"
+    with pytest.raises(ValueError):
+        reference.safe_extract(archive, dest)
+    assert not (tmp_path / "evil.txt").exists()
+
+
+def test_safe_extract_writes_members(tmp_path):
+    archive = _zip(tmp_path / "a.zip", {"results.json": b"{}", "sub/report.jsonl": b""})
+    reference.safe_extract(archive, tmp_path / "out")
+    assert (tmp_path / "out" / "results.json").read_bytes() == b"{}"
+    assert (tmp_path / "out" / "sub" / "report.jsonl").exists()
+
+
+def test_resolve_release_downloads_asset_without_forwarding_token(tmp_path):
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("results.json", '{"summary": {}, "units": []}')
+    blob = buf.getvalue()
+    seen: list[tuple[str, dict[str, str]]] = []
+    releases = [release("v1.1.0", "2026-11-01T00:00:00Z", assets=[ASSET])]
+
+    def fetch(url, headers):
+        seen.append((url, dict(headers)))
+        path = urlsplit(url).path
+        if path == RELEASES:
+            return 200, {}, json.dumps(releases).encode()
+        if path.endswith("/releases/assets/1"):
+            assert headers["Accept"] == "application/octet-stream"
+            return 302, {"Location": "https://objects.example/blob?sig=1"}, b""
+        if url.startswith("https://objects.example/"):
+            assert "Authorization" not in headers
+            return 200, {}, blob
+        return 404, {}, b"{}"
+
+    env = resolve_env(
+        tmp_path,
+        P11CA_BASELINE_SPEC="release",
+        GITHUB_EVENT_NAME="schedule",
+        GITHUB_REF_TYPE="branch",
+        GITHUB_REF_NAME="main",
+    )
+    assert reference.main(["resolve"], env=env, fetch=fetch) == 0
+    out = outputs_of(env)
+    assert out["found"] == "true" and out["source"] == "asset"
+    assert (tmp_path / "work" / "reference" / "results.json").exists()
+    assert any(url.startswith("https://objects.example/") for url, _ in seen)
+
+
+def test_resolve_release_excludes_the_tag_being_built(tmp_path, capsys):
+    env = resolve_env(
+        tmp_path,
+        P11CA_BASELINE_SPEC="release",
+        GITHUB_EVENT_NAME="push",
+        GITHUB_REF_TYPE="tag",
+        GITHUB_REF_NAME="v1.1.0",
+    )
+    _, fake = api_for(
+        {
+            RELEASES: (200, [release("v1.1.0", "2026-11-01T00:00:00Z", assets=[ASSET])]),
+            f"/repos/{REPO}/tags": (200, [{"name": "v1.1.0"}]),
+        }
+    )
+    assert reference.main(["resolve"], env=env, fetch=fake) == 0
+    assert outputs_of(env)["found"] == "false"
+    assert "no reference report found" in capsys.readouterr().out
