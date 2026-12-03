@@ -206,6 +206,49 @@ node ids, and an installed tool's node ids are absolute `site-packages` paths
 ([pkcs11-check#128](https://github.com/mingulov/pkcs11-check/issues/128)): copy them from a
 real run's job summary or failing-tests annotation.
 
+## Troubleshooting: provider, tool or action?
+
+The action runs `pkcs11-check doctor` before the tests; when setup fails, the job summary
+shows its last lines (also `doctor.txt` in the report).
+
+| doctor says | Usually means |
+|---|---|
+| `module file  not found` | Wrong `module` path (relative paths start at the workspace), or the build step did not run |
+| `module load / slots` + "Not a loadable PKCS#11 library" | Wrong architecture (`file <module>`), a missing dependency (`ldd <module>`), or not a PKCS#11 module |
+| `module load / slots` + "C_Initialize failed" | Provider configuration: `SOFTHSM2_CONF`, NSS config dir, `KRYOPTIC_CONF`, a network HSM's client config, set in the job's `env` |
+| "--slot is a 0-based INDEX" | `slot` counts token-present slots from 0; it is not the provider's slot ID |
+| `token` "not recognized / not initialized" | Initialize the token in an earlier step |
+| `PIN` "incorrect" or "locked" | `pin` does not match; an unset secret is `""` (see Quick start) |
+| `module load / probe` crashed or timed out | The provider is unstable on load: a finding about the provider |
+
+Where to report:
+
+- **Your provider** when doctor fails as above, or tests fail because the provider is wrong.
+- **[pkcs11-check](https://github.com/mingulov/pkcs11-check/issues)** when a test result is
+  wrong for a correct provider, coverage is missing, or `compare-results` misjudges.
+- **[This action](https://github.com/mingulov/pkcs11-check-action/issues)** for install,
+  inputs, outputs, summaries, artifacts, references and comparisons. Include the doctor output
+  and, if public, the report artifact.
+
+## Remote and shared HSMs
+
+The action tests a PKCS#11 module on the runner; the module may talk to a server.
+
+- **A server that runs in a container** (NetHSM's test image, other KMS emulators): run it as a
+  [service container](https://docs.github.com/actions/using-containerized-services), provision
+  it in one step, point the provider's client configuration at it through `env`, then call the
+  action. See [network-hsm.yml](examples/network-hsm.yml).
+- **A real shared server** (a team HSM, a cloud KMS):
+  - Reach it from a self-hosted runner if it is not on the internet.
+  - Keep credentials in secrets and write them to a client config file at run time.
+  - Serialize runs against one server with a workflow `concurrency` group.
+  - Start with the `hardware` marker (tests that are safe on real HSMs). Tests marked
+    `destructive` (for example token re-initialization) need `--p11-destructive` in `args`.
+    Never add it for a shared token.
+  - Allow longer timeouts and prefer report-only comparisons (`fail-on-findings: false`).
+  - Runs create token objects; whether they are always cleaned up on shared tokens is tracked
+    upstream ([pkcs11-check#141](https://github.com/mingulov/pkcs11-check/issues/141)).
+
 ## Vectors and caching
 
 `fetch-data` makes the requested sources available before the run. For each source the action

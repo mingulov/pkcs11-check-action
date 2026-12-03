@@ -60,3 +60,13 @@ def test_ci_exercises_reference_lookup():
     assert any(
         str(s.get("uses", "")).startswith("actions/download-artifact@") for s in job["steps"]
     )
+
+
+def test_issue_templates():
+    folder = ROOT / ".github" / "ISSUE_TEMPLATE"
+    bug = yaml.safe_load((folder / "bug.yml").read_text(encoding="utf-8"))
+    ids = {item.get("id") for item in bug["body"] if isinstance(item, dict)}
+    assert {"action-ref", "tool-version", "provider", "runner", "doctor", "report"} <= ids
+    config = yaml.safe_load((folder / "config.yml").read_text(encoding="utf-8"))
+    urls = [link["url"] for link in config["contact_links"]]
+    assert "https://github.com/mingulov/pkcs11-check/issues" in urls

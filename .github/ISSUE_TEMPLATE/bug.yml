@@ -1,0 +1,60 @@
+name: Bug report
+description: The action misbehaves (install, inputs, outputs, summary, comparison, artifacts)
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. If a **test** passes or fails wrongly for your provider, that is
+        pkcs11-check's test logic: please open it at
+        https://github.com/mingulov/pkcs11-check/issues instead. If your provider fails
+        `doctor`, see the README section "Troubleshooting: provider, tool or action?" first.
+        Do not paste PINs or other secrets.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: input
+    id: action-ref
+    attributes:
+      label: Action reference
+      placeholder: mingulov/pkcs11-check-action@v1 (or the exact tag or commit)
+    validations:
+      required: true
+  - type: input
+    id: tool-version
+    attributes:
+      label: pkcs11-check version (the tool-version output or the summary line)
+      placeholder: "0.3.2"
+    validations:
+      required: true
+  - type: input
+    id: provider
+    attributes:
+      label: Provider and version
+      placeholder: SoftHSM2 2.6.1 from apt; my-provider built from commit abc123
+    validations:
+      required: true
+  - type: input
+    id: runner
+    attributes:
+      label: Runner OS and architecture
+      placeholder: ubuntu-24.04 x64 (GitHub-hosted); self-hosted RHEL 9 arm64
+    validations:
+      required: true
+  - type: textarea
+    id: workflow
+    attributes:
+      label: The workflow step (inputs), secrets removed
+      render: yaml
+  - type: textarea
+    id: doctor
+    attributes:
+      label: doctor output (doctor.txt in the report, or the job summary's setup diagnosis)
+      render: text
+  - type: input
+    id: report
+    attributes:
+      label: Link to the run or the report artifact, if public
