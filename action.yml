@@ -203,6 +203,16 @@ runs:
                 fh.write(f"{key}={value}\n")
             fh.write(f"result={result}\n")
 
+        # Machine-readable findings line for run annotations (shows in the
+        # checks UI and via the check-runs API; harmless plain text elsewhere).
+        level = "notice" if result == "pass" else "warning"
+        findings = " ".join(f"{key}={value}" for key, value in counts.items())
+        print(
+            f"::{level} title=pkcs11-check results::"
+            f"result={result} exit={exit_code or 'n/a'} {findings}",
+            flush=True,
+        )
+
         # Best-effort skip insight from quality.json (shape-tolerant: any
         # surprise here degrades to no extra section, never a failure).
         skip_lines: list[str] = []

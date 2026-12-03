@@ -195,6 +195,8 @@ action on every push against:
 | `softhsm2-fork` | [mingulov/SoftHSMv2](https://github.com/mingulov/SoftHSMv2) builds from source and serves a token |
 | `kryoptic-fork` | [mingulov/kryoptic](https://github.com/mingulov/kryoptic) builds (OpenSSL 3.0 feature set from its own CI) and serves a token |
 | `nss-arm64` | System NSS softoken on `ubuntu-24.04-arm` (PIN-less, slot 1, known crashers deselected) — replicates upstream's `smoke-nss-arm64` trial gate |
+| `softhsm2-macos` | Homebrew SoftHSM2 on `macos-latest` — replicates upstream's `meta-macos` functional smoke |
+| `softhsm2-windows` | Disig portable SoftHSM2 2.5.0 on `windows-latest` (pinned SHA-256, ctypes token init) — replicates upstream's `smoke-windows` functional smoke |
 
 Matrix jobs run with `fail-on-findings: false` and assert only that the run
 completed with evidence (`results.json` + `total > 0`): green means the

@@ -22,8 +22,10 @@ jobs:
               yaml.safe_load(open(f))
               print('OK', f)
           "
-      - name: Shell syntax check for helper scripts
-        run: bash -n scripts/create-test-mirror.sh
+      - name: Syntax check for helper scripts
+        run: |
+          bash -n scripts/create-test-mirror.sh
+          python3 -m py_compile scripts/init_softhsm_token.py
 
   # End-to-end runs live in provider-matrix.yml (apt baseline + fork builds).
   fail-fast:
