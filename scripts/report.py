@@ -443,7 +443,10 @@ def _summarize(env: Mapping[str, str]) -> int:
     result = result_from_exit(exit_code)
     if not baseline_shape_ok(results):
         result = "error"  # an exit code without evidence is not a pass
-    failing = failing_nodeids(report_dir / "report.jsonl", results)
+    # Shown testcases-relative: the installed venv path would crowd out the test name.
+    failing = list(dict.fromkeys(
+        normalize_target(n) for n in failing_nodeids(report_dir / "report.jsonl", results)
+    ))
     skip_rows, warnings = read_quality(report_dir / "quality.json")
     baseline = env.get("P11CA_BASELINE", "")
     baseline_exit = env.get("P11CA_BASELINE_EXIT", "").strip()

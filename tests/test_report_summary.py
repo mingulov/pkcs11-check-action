@@ -358,3 +358,22 @@ def test_main_baseline_check_names_role_and_missing(tmp_path, capsys):
     bad.write_text("[]", encoding="utf-8")
     assert report.main(["baseline-check", str(bad)]) == 2
     assert "::error::baseline" in capsys.readouterr().out
+
+
+def test_failing_tests_shown_testcases_relative(monkeypatch, tmp_path, write_run, capsys):
+    # Full-collection nodeids carry the venv path; the 160-char annotation cap then cut off
+    # the test name (seen on the pqctoday full run).
+    venv = "home/runner/work/_temp/pkcs11-check-action/1/venv/lib/python3.13/site-packages"
+    nodeid = f"{venv}/pkcs11_check/testcases/acvp/test_acvp_eddsa.py::TestEdDsaKeyVer::test_keyver"
+    write_run(tmp_path, summary={"failed": 1, "total": 1},
+              records=[make_test_report(nodeid, "failed")],
+              units=[{"target": f"/{venv}/pkcs11_check/testcases/test_hang.py",
+                      "status": "timeout"}])
+    _, summary = _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1")
+    report.main(["summarize"])
+    text = summary.read_text(encoding="utf-8")
+    out = capsys.readouterr().out
+    assert "`acvp/test_acvp_eddsa.py::TestEdDsaKeyVer::test_keyver`" in text
+    assert "`test_hang.py [timeout]`" in text
+    assert "site-packages" not in text
+    assert "acvp/test_acvp_eddsa.py::TestEdDsaKeyVer::test_keyver" in out
