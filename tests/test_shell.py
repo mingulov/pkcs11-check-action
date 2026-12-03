@@ -202,6 +202,23 @@ def test_prepare_baseline_missing(tmp_path):
     assert "::error::baseline not found:" in proc.stdout
 
 
+def test_prepare_baseline_dir_without_results(tmp_path):
+    (tmp_path / "ws" / "artifact").mkdir(parents=True)
+    proc, _ = prep(tmp_path, P11CA_BASELINE="artifact")
+    assert proc.returncode == 2
+    assert "results.json" in proc.stdout
+
+
+def test_install_empty_version_means_latest(tmp_path):
+    fake = tmp_path / "fakepy"
+    fake.write_text('#!/usr/bin/env bash\necho "py $*" >> "$LOG"; exit 1\n', encoding="utf-8")
+    fake.chmod(0o755)
+    proc = sh("install.sh", str(fake), "", str(tmp_path / "venv"),
+              env={"LOG": str(tmp_path / "log")})
+    assert "usage" not in proc.stderr
+    assert "-m venv" in (tmp_path / "log").read_text(encoding="utf-8")
+
+
 def test_prepare_rejects_newline_values(tmp_path):
     proc, _ = prep(tmp_path, P11CA_ARTIFACT_NAME="a\nresult=pass")
     assert proc.returncode == 2

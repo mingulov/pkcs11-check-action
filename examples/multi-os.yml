@@ -52,6 +52,7 @@ jobs:
           New-Item -ItemType Directory -Force tokens | Out-Null
           "directories.tokendir = $PWD\tokens`nobjectstore.backend = file" | Set-Content softhsm2.conf -Encoding ascii
           $env:SOFTHSM2_CONF = "$PWD\softhsm2.conf"
+          # Same trust as `uses: ...@v1` below: pin both to one commit SHA if you pin actions.
           Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/mingulov/pkcs11-check-action/v1/.github/scripts/init_softhsm_token.py' -OutFile init_token.py
           python init_token.py "$module" ci 1234 87654321
           "MODULE=$module" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8

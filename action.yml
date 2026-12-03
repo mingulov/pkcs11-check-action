@@ -210,6 +210,8 @@ runs:
         P11CA_ARGS: ${{ inputs.args }}
         P11CA_DATA_DIR: ${{ steps.vplan.outputs.data-dir }}
         P11CA_REPORT_DIR: ${{ steps.prepare.outputs.report-dir }}
+        P11CA_DRY_RUN: ""
+        P11CA_DRY_RUN_ENV: ""
       run: bash "$GITHUB_ACTION_PATH/scripts/run.sh" doctor
 
     - name: Run pkcs11-check
@@ -226,6 +228,8 @@ runs:
         P11CA_ARGS: ${{ inputs.args }}
         P11CA_DATA_DIR: ${{ steps.vplan.outputs.data-dir }}
         P11CA_REPORT_DIR: ${{ steps.prepare.outputs.report-dir }}
+        P11CA_DRY_RUN: ""
+        P11CA_DRY_RUN_ENV: ""
       run: bash "$GITHUB_ACTION_PATH/scripts/run.sh" test
 
     - name: Compare against baseline
@@ -237,6 +241,8 @@ runs:
         P11CA_BIN: ${{ steps.install.outputs.bin }}
         P11CA_BASELINE: ${{ steps.prepare.outputs.baseline }}
         P11CA_REPORT_DIR: ${{ steps.prepare.outputs.report-dir }}
+        P11CA_CURRENT: ${{ steps.prepare.outputs.report-dir }}/results.json
+        P11CA_OUT: ${{ steps.prepare.outputs.report-dir }}/baseline-compare.txt
       run: bash "$GITHUB_ACTION_PATH/scripts/baseline.sh"
 
     - name: Report (outputs, job summary, annotations)

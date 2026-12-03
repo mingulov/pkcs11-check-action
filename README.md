@@ -15,7 +15,7 @@ side effects on the rest of that job.
 - uses: mingulov/pkcs11-check-action@v1
   with:
     module: /usr/lib/softhsm/libsofthsm2.so   # your .so / .dylib / .dll
-    pin: ${{ secrets.TOKEN_PIN }}              # default "1234"
+    pin: ${{ secrets.TOKEN_PIN || '1234' }}    # an unset secret (or a fork PR) is ""
 ```
 
 The token must exist before the step runs (see [examples/smoke.yml](examples/smoke.yml) for a
@@ -69,12 +69,12 @@ What the action guarantees about your job:
 
 | Output | Meaning |
 |---|---|
-| `result` | `pass` (exit 0), `findings` (exit 1), `error` (exit 2/3, or the run never started) |
+| `result` | `pass` (exit 0), `findings` (exit 1), `error` (exit 2/3, the run never started, or it left no readable `results.json`) |
 | `exit-code` | pkcs11-check's exit code: 0 clean, 1 findings, 2 usage/harness error, 3 module not loadable |
 | `passed` `failed` `crashed` `timeout` `xfailed` `xpassed` `skipped` `error` `total` | Counts from `results.json` |
 | `incomplete` | `true` when pkcs11-check marked the run incomplete (a unit timed out, hit the crash limit, or could not be verified) |
-| `regressions` | `true`/`false` against `baseline`; empty without one |
-| `vectors` | `none`, `present` (already current), `restored` (cache), `fetched` (downloaded) |
+| `regressions` | `true`/`false` against `baseline`; empty without one or when the comparison was invalid |
+| `vectors` | `none`, `present` (already current), `restored` (cache), `fetched` (downloaded), `missing` (download failed; the step fails) |
 | `tool-version` | The pkcs11-check version that ran |
 | `report-dir` | This call's report directory (under `RUNNER_TEMP`) |
 | `artifact-name`, `artifact-url` | The uploaded report |
@@ -100,6 +100,24 @@ warnings), `doctor.txt`, and `baseline-compare.txt` when a baseline is set.
 
 The job summary shows the counts, failing tests, top skip reasons, the vectors line, the
 baseline comparison and, when setup fails, the last lines of `doctor` output.
+
+## Comparing two runs (`compare`)
+
+`mingulov/pkcs11-check-action/compare@v1` runs `pkcs11-check compare-results` on two reports,
+for example two engines of one provider downloaded from earlier jobs
+([two-backends.yml](examples/two-backends.yml)). It is report-only by default.
+
+| Input | Default | Meaning |
+|---|---|---|
+| `baseline` | required | The reference `results.json`, or a directory holding one |
+| `current` | required | The `results.json` (or directory) compared against it |
+| `fail-on-regressions` | `false` | `true` fails the step on regressions; an invalid comparison always fails |
+| `pkcs11-check-version` | `latest` | As for the main action |
+
+| Output | Meaning |
+|---|---|
+| `regressions` | `true`/`false`; empty when the comparison was invalid |
+| `exit-code` | `compare-results` exit code: 0 none, 1 regressions, 2 invalid input |
 
 ## Failure policy
 

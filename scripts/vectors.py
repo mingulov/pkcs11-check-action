@@ -32,6 +32,13 @@ PRISTINE_DROP = (
 )
 
 
+def known_sources(manifest: Mapping[str, object]) -> list[str]:
+    """Source tables of the manifest; other top-level keys (metadata) are not sources."""
+    return [
+        name for name, entry in manifest.items() if isinstance(entry, dict) and "commit" in entry
+    ]
+
+
 def parse_sources(value: str, known: list[str]) -> list[str]:
     """'all' or a comma/space separated list -> ordered, de-duplicated source names."""
     if value.strip() == "all":
@@ -132,7 +139,7 @@ def _plan(env: Mapping[str, str]) -> int:
     path = manifest_path()
     manifest = load_manifest(path)
     try:
-        sources = parse_sources(env.get("P11CA_FETCH_DATA", ""), list(manifest))
+        sources = parse_sources(env.get("P11CA_FETCH_DATA", ""), known_sources(manifest))
     except ValueError as exc:
         print(f"::error::fetch-data: {exc}", flush=True)
         return 2
@@ -168,6 +175,9 @@ def _fetch(env: Mapping[str, str]) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Runner consoles (Windows: cp1252) must not turn an ::error:: line into a traceback.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     args = sys.argv[1:] if argv is None else argv
     command = args[0] if args else ""
     if command == "plan":

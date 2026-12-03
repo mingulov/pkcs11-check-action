@@ -12,7 +12,7 @@ import json
 import os
 import sys
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 COUNT_KEYS = (
@@ -62,6 +62,19 @@ def load_counts(results_path: Path) -> tuple[dict[str, int], bool]:
     return counts, incomplete
 
 
+def extra_counts(results_path: Path) -> dict[str, int]:
+    """Integer summary counts beyond COUNT_KEYS (crash_limited, child_crash, ...)."""
+    doc = _read_json(results_path)
+    summary = doc.get("summary") if isinstance(doc, dict) else None
+    if not isinstance(summary, dict):
+        return {}
+    return {
+        key: value
+        for key, value in summary.items()
+        if key not in COUNT_KEYS and isinstance(value, int) and not isinstance(value, bool)
+    }
+
+
 def result_from_exit(exit_code: str) -> str:
     """Map the tool's exit code to pass / findings / error."""
     return {"0": "pass", "1": "findings"}.get(exit_code.strip(), "error")
@@ -70,11 +83,12 @@ def result_from_exit(exit_code: str) -> str:
 def _iter_records(report_jsonl: Path) -> Iterator[dict]:
     """Stream report.jsonl records; skip lines that are not JSON objects."""
     try:
-        with report_jsonl.open(encoding="utf-8") as fh:
-            for line in fh:
+        # Binary + per-line decode: one bad byte costs one record, not the whole report.
+        with report_jsonl.open("rb") as fh:
+            for raw in fh:
                 try:
-                    record = json.loads(line)
-                except ValueError:
+                    record = json.loads(raw.decode("utf-8"))
+                except ValueError:  # includes UnicodeDecodeError
                     continue
                 if isinstance(record, dict):
                     yield record
@@ -325,6 +339,7 @@ class SummaryContext:
     baseline_version: str | None
     vectors: str
     missing_vectors: list[str]
+    extra_counts: dict[str, int] = field(default_factory=dict)
 
 
 def _basename(path: str) -> str:
@@ -353,6 +368,7 @@ def build_summary(ctx: SummaryContext) -> str:
         "|---|---|",
     ]
     out += [f"| {key} | {value} |" for key, value in ctx.counts.items()]
+    out += [f"| {escape_cell(key)} | {value} |" for key, value in ctx.extra_counts.items()]
     if ctx.failing:
         out += ["", "### Failing tests", ""]
         out += [f"- {_code(n)}" for n in ctx.failing[:_FAILING_SUMMARY_CAP]]
@@ -374,7 +390,7 @@ def build_summary(ctx: SummaryContext) -> str:
             + ", ".join(ctx.missing_vectors),
         ]
     if ctx.baseline_path:
-        verdict = {"0": "no regressions", "1": "regressions found"}.get(
+        verdict = {"0": "no regressions", "1": "regressions found", "": "comparison not run"}.get(
             ctx.baseline_exit, "comparison invalid"
         )
         out += ["", "### Baseline comparison", "", f"{_code(ctx.baseline_path)}: {verdict}"]
@@ -462,6 +478,7 @@ def _summarize(env: Mapping[str, str]) -> int:
         else None,
         vectors=vectors,
         missing_vectors=missing_vectors(results, requested) if requested else [],
+        extra_counts=extra_counts(results),
     )
 
     lines = [f"{key}={value}" for key, value in counts.items()]
@@ -522,11 +539,12 @@ def _policy(env: Mapping[str, str]) -> int:
     return code
 
 
-def _baseline_check(path_arg: str) -> int:
+def _baseline_check(path_arg: str, role: str = "baseline") -> int:
     path = resolve_results_path(Path(path_arg))
     if baseline_shape_ok(path):
         return 0
-    print(f"::error::baseline {escape_annotation(str(path))} is not a pkcs11-check results.json")
+    problem = "not found" if not path.exists() else "is not a pkcs11-check results.json"
+    print(f"::error::{escape_annotation(f'{role} {path}: {problem}')}")
     return 2
 
 
@@ -574,8 +592,8 @@ def main(argv: list[str] | None = None) -> int:
         return _summarize(os.environ)
     if command == "policy":
         return _policy(os.environ)
-    if command == "baseline-check" and len(args) == 2:
-        return _baseline_check(args[1])
+    if command == "baseline-check" and len(args) in (2, 3):
+        return _baseline_check(*args[1:])
     if command == "compare-summary":
         return _compare_summary(os.environ)
     print(
