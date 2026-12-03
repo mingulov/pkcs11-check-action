@@ -36,33 +36,21 @@ per-push CI. For nightly coverage, widen the profile (see below).
 | Input | Default | Description |
 |---|---|---|
 | `module` | *(required)* | Path to the PKCS#11 module (`.so` / `.dylib` / `.dll`) |
-| `pkcs11-check-version` | `0.3.2` | pkcs11-check version from PyPI, or `"latest"` |
-| `python-version` | `3.12` | Python version (needs >= 3.12) |
-| `slot` | `0` | 0-based index into token-present slots (not the provider's slot ID) |
 | `pin` | `1234` | User PIN (exported as `P11TEST_PIN`, never passed as a CLI flag) |
 | `so-pin` | `""` | SO PIN for `CKU_SO` tests (exported as `P11TEST_SO_PIN`) |
+| `slot` | `0` | 0-based index into token-present slots (not the provider's slot ID) |
 | `marker` | `smoke` | Pytest marker expression; empty runs the full collection |
-| `match` | `""` | Test name pattern (`--match`) |
-| `category` | `""` | Test categories (`--category`) |
-| `skip-slow` | `false` | Skip long-running tests |
-| `timeout` | `180` | Per-test timeout, seconds |
-| `isolation` | `auto` | `auto`, `file`, `test`, `none` (`none` is fastest but unsafe) |
-| `interface` | `auto` | Interface negotiation: `auto`, `v3.2`, `v3.1`, `v3.0`, `v2.40` |
-| `destructive` | `false` | Enable destructive (token-mutating) tests |
-| `ckr-strict` | `false` | Strict CKR compliance: spec deviations fail instead of noting |
 | `fetch-data` | `""` | Vector corpora to download first (`all`, `wycheproof`, …); empty skips |
-| `data-dir` | `""` | Vector data dir (`PKCS11_CHECK_DATA_DIR`); empty uses the tool default |
-| `run-doctor` | `true` | Run `pkcs11-check doctor` first; fail fast on broken setup |
-| `args` | `""` | Extra args appended to `pkcs11-check test` (space-separated words) |
 | `fail-on-findings` | `true` | Fail the step when the run completes with failures/crashes/timeouts |
 | `upload-artifacts` | `true` | Upload the report directory |
 | `artifact-name` | `pkcs11-check-results` | Artifact name |
-| `artifact-retention-days` | `30` | Artifact retention, days |
+| `args` | `""` | Extra `pkcs11-check test` arguments, e.g. `--timeout 300 --match test_sign --skip-slow --destructive` (space-separated words; marker expressions stay in `marker`) |
+| `pkcs11-check-version` | `latest` | Tool version from PyPI; pin one (e.g. `0.3.2`) when runs must be reproducible |
 
-Anything the inputs do not cover can be passed through `args` (e.g.
-`--key-inject unwrap`) or via `P11TEST_*` environment variables, which
-pkcs11-check reads natively (see its
+Anything else the tool accepts can go through `args` or via `P11TEST_*`
+environment variables, which pkcs11-check reads natively (see its
 [configuration docs](https://github.com/mingulov/pkcs11-check/blob/main/docs/configuration.md)).
+`doctor` always runs first and fails fast on a broken setup.
 
 ## Outputs
 
@@ -151,7 +139,7 @@ init via the just-built `softhsm2-util`, then the action.
     pin: ${{ secrets.HSM_USER_PIN }}
     so-pin: ${{ secrets.HSM_SO_PIN }}
     marker: "not (wycheproof or acvp or cctv or stress or fuzz or slow)"
-    timeout: 300
+    args: --timeout 300
 ```
 
 Keep PINs in secrets; the action only ever passes them through environment
@@ -190,9 +178,9 @@ Next candidates: `opencryptoki` (soft token via `pkcsslotd`) and
 
 This action follows the `vX` major-tag convention: pin consumer workflows to
 `mingulov/pkcs11-check-action@v1` (moving tag) or to an immutable `v1.2.3` tag.
-The default `pkcs11-check-version` input tracks the latest stable pkcs11-check
-release and moves with action releases; pass the input explicitly when you need
-a different tool version than the action default.
+The action tag is the only version most users need: the tool itself defaults
+to `latest` from PyPI. Pin `pkcs11-check-version` (e.g. `0.3.2`) only when
+runs must be reproducible.
 
 ## Roadmap
 

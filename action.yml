@@ -10,13 +10,9 @@ inputs:
     description: Path to the PKCS#11 module under test (.so / .dylib / .dll)
     required: true
   pkcs11-check-version:
-    description: pkcs11-check version from PyPI (https://pypi.org/project/pkcs11-check/), or "latest"
+    description: pkcs11-check version from PyPI (https://pypi.org/project/pkcs11-check/). "latest" (default) tracks the newest checks; pin a version when runs must be reproducible.
     required: false
-    default: "0.3.2"
-  python-version:
-    description: Python version to run pkcs11-check with (needs >= 3.12)
-    required: false
-    default: "3.12"
+    default: "latest"
   slot:
     description: 0-based index into the token-present slots (NOT the provider's slot ID)
     required: false
@@ -33,52 +29,12 @@ inputs:
     description: Pytest marker expression selecting the run profile, e.g. "smoke" or "not (wycheproof or acvp or cctv or stress or fuzz or slow)". Empty runs the full collection.
     required: false
     default: "smoke"
-  match:
-    description: Test name pattern (--match). Empty disables.
-    required: false
-    default: ""
-  category:
-    description: Test categories (--category). Empty disables.
-    required: false
-    default: ""
-  skip-slow:
-    description: Fast profile - skip long-running tests (--skip-slow)
-    required: false
-    default: "false"
-  timeout:
-    description: Per-test timeout in seconds
-    required: false
-    default: "180"
-  isolation:
-    description: Isolation mode - auto, file, test, none (auto is default; none is fastest but unsafe)
-    required: false
-    default: "auto"
-  interface:
-    description: PKCS#11 interface version negotiation - auto, v3.2, v3.1, v3.0, v2.40
-    required: false
-    default: "auto"
-  destructive:
-    description: Enable destructive (token-mutating) tests (--destructive)
-    required: false
-    default: "false"
-  ckr-strict:
-    description: Strict CKR compliance - spec deviations are failures, not notes (--ckr-strict)
-    required: false
-    default: "false"
   fetch-data:
     description: Vector corpora to download before the run (fetch-data SOURCE, e.g. "all" or "wycheproof"). Empty skips the download; KAT/Wycheproof/ACVP suites are then skipped.
     required: false
     default: ""
-  data-dir:
-    description: Vector data directory (exported as PKCS11_CHECK_DATA_DIR). Empty uses the tool default (~/.local/share/pkcs11-check/data).
-    required: false
-    default: ""
-  run-doctor:
-    description: Run "pkcs11-check doctor" first and fail fast when the module/slot/PIN/token setup is broken
-    required: false
-    default: "true"
   args:
-    description: Extra arguments appended verbatim to "pkcs11-check test" (simple space-separated words; use first-class inputs for values containing spaces)
+    description: Extra arguments for "pkcs11-check test" (space-separated words, e.g. "--timeout 300 --isolation file --destructive --ckr-strict --match test_sign --skip-slow"). Values with spaces are not supported here - use the marker input for marker expressions.
     required: false
     default: ""
   fail-on-findings:
@@ -93,10 +49,6 @@ inputs:
     description: Workflow artifact name for the uploaded report directory
     required: false
     default: "pkcs11-check-results"
-  artifact-retention-days:
-    description: Artifact retention in days (upload-artifact default applies when empty)
-    required: false
-    default: "30"
 
 outputs:
   exit-code:
@@ -136,7 +88,7 @@ runs:
     - name: Set up Python
       uses: actions/setup-python@v7
       with:
-        python-version: "${{ inputs.python-version }}"
+        python-version: "3.12"
 
     - name: Prepare report directory
       id: prepare
@@ -145,9 +97,6 @@ runs:
         REPORT_DIR="${{ github.workspace }}/pkcs11-check-results"
         mkdir -p "$REPORT_DIR"
         echo "report-dir=$REPORT_DIR" >> "$GITHUB_OUTPUT"
-        if [ -n "${{ inputs.data-dir }}" ]; then
-          echo "PKCS11_CHECK_DATA_DIR=${{ inputs.data-dir }}" >> "$GITHUB_ENV"
-        fi
 
     - name: Install pkcs11-check
       shell: bash
@@ -167,7 +116,6 @@ runs:
       run: pkcs11-check fetch-data "${{ inputs.fetch-data }}"
 
     - name: Diagnose the setup (doctor)
-      if: inputs.run-doctor == 'true'
       shell: bash
       env:
         P11TEST_PIN: "${{ inputs.pin }}"
@@ -175,8 +123,7 @@ runs:
       run: |
         pkcs11-check doctor \
           --module "${{ inputs.module }}" \
-          --slot "${{ inputs.slot }}" \
-          --interface "${{ inputs.interface }}"
+          --slot "${{ inputs.slot }}"
 
     - name: Run pkcs11-check
       id: test
@@ -190,20 +137,12 @@ runs:
           test
           --module "${{ inputs.module }}"
           --slot "${{ inputs.slot }}"
-          --interface "${{ inputs.interface }}"
-          --timeout "${{ inputs.timeout }}"
-          --isolation "${{ inputs.isolation }}"
           --output json
           --output-file "$REPORT_DIR/results.json"
           --state-file "$REPORT_DIR/.pkcs11-check-isolation-state.json"
           --policy-file "$REPORT_DIR/.pkcs11-check-isolation-policy.json"
         )
         if [ -n "${{ inputs.marker }}" ]; then ARGS+=(--marker "${{ inputs.marker }}"); fi
-        if [ -n "${{ inputs.match }}" ]; then ARGS+=(--match "${{ inputs.match }}"); fi
-        if [ -n "${{ inputs.category }}" ]; then ARGS+=(--category "${{ inputs.category }}"); fi
-        if [ "${{ inputs.skip-slow }}" = "true" ]; then ARGS+=(--skip-slow); fi
-        if [ "${{ inputs.destructive }}" = "true" ]; then ARGS+=(--destructive); fi
-        if [ "${{ inputs.ckr-strict }}" = "true" ]; then ARGS+=(--ckr-strict); fi
         # shellcheck disable=SC2086 - intentional word splitting of the passthrough input
         if [ -n "${{ inputs.args }}" ]; then ARGS+=(${{ inputs.args }}); fi
         set +e
@@ -270,7 +209,6 @@ runs:
       with:
         name: "${{ inputs.artifact-name }}"
         path: "${{ steps.prepare.outputs.report-dir }}"
-        retention-days: "${{ inputs.artifact-retention-days }}"
         if-no-files-found: warn
 
     - name: Apply failure policy
