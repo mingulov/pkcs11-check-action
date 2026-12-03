@@ -28,6 +28,52 @@ jobs:
           python3 -m py_compile scripts/init_softhsm_token.py
 
   # End-to-end runs live in provider-matrix.yml (apt baseline + fork builds).
+  fetch-robustness:
+    # Regression test: a consumer LD_LIBRARY_PATH pointing at a custom
+    # OpenSSL (empty CA store, like pqctoday-hsm's /opt/openssl-3.6) must
+    # not break the action's install/fetch HTTPS. Reproduces the mirror
+    # incident where fetch-data died with CERTIFICATE_VERIFY_FAILED
+    # because the interpreter's OpenSSL got shadowed.
+    name: Fetch under shadowed OpenSSL
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build decoy OpenSSL (empty CA store)
+        run: |
+          git clone --quiet --depth 1 --branch openssl-3.5 \
+            https://github.com/openssl/openssl.git /tmp/decoy-ossl
+          cd /tmp/decoy-ossl
+          ./Configure --prefix="$HOME/decoy-ssl" no-docs > /dev/null
+          make -j"$(nproc)" > /dev/null 2>&1
+          make install_sw > /dev/null 2>&1
+          echo "LD_LIBRARY_PATH=$HOME/decoy-ssl/lib64:$HOME/decoy-ssl/lib" >> "$GITHUB_ENV"
+
+      - name: Install SoftHSM2
+        run: |
+          attempt=0
+          until sudo apt-get update -qq && sudo apt-get install -y softhsm2; do
+            attempt=$((attempt + 1))
+            if [ "$attempt" -ge 5 ]; then exit 1; fi
+            sleep 30
+          done
+
+      - name: Init token
+        run: |
+          mkdir -p /tmp/tokens
+          printf 'directories.tokendir = /tmp/tokens\nobjectstore.backend = file\n' > /tmp/softhsm2.conf
+          SOFTHSM2_CONF=/tmp/softhsm2.conf softhsm2-util \
+            --init-token --slot 0 --label ci --so-pin 87654321 --pin 1234
+          echo "SOFTHSM2_CONF=/tmp/softhsm2.conf" >> "$GITHUB_ENV"
+
+      - name: Run this action (fetch under poisoned env)
+        uses: ./
+        with:
+          module: /usr/lib/softhsm/libsofthsm2.so
+          fetch-data: wycheproof
+          fail-on-findings: false
+          upload-artifacts: false
+
   fail-fast:
     name: Setup errors fail the step
     runs-on: ubuntu-24.04
