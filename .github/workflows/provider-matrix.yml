@@ -115,7 +115,7 @@ jobs:
           make install
           MOD="$(find "$PREFIX" -name libsofthsm2.so | head -n 1)"
           UTIL="$(find "$PREFIX" -name softhsm2-util -type f | head -n 1)"
-          test -n "$MOD" && test -n "$UTIL" || { echo "build outputs not found"; exit 1; }
+          if [ -z "$MOD" ] || [ -z "$UTIL" ]; then echo "build outputs not found"; exit 1; fi
           mkdir -p /tmp/tokens-fork
           printf 'directories.tokendir = /tmp/tokens-fork\nobjectstore.backend = file\n' > /tmp/softhsm2-fork.conf
           SOFTHSM2_CONF=/tmp/softhsm2-fork.conf "$UTIL" \
@@ -190,7 +190,7 @@ jobs:
           MOD="$(brew --prefix)/lib/softhsm/libsofthsm2.so"
           if [ ! -f "$MOD" ]; then MOD="$(brew --prefix)/lib/softhsm/libsofthsm2.dylib"; fi
           if [ ! -f "$MOD" ]; then MOD="$(find "$(brew --prefix)" -name 'libsofthsm2.*' | head -n 1)"; fi
-          test -n "$MOD" && test -f "$MOD" || { echo "libsofthsm2 not found"; exit 1; }
+          if [ -z "$MOD" ] || [ ! -f "$MOD" ]; then echo "libsofthsm2 not found"; exit 1; fi
           CONF="$PWD/softhsm2.conf"
           mkdir -p "$PWD/tokens"
           printf 'directories.tokendir = %s/tokens\nobjectstore.backend = file\nlog.level = ERROR\n' "$PWD" > "$CONF"
