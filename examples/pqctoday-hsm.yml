@@ -43,7 +43,10 @@ jobs:
         run: |
           mkdir -p /tmp/tokens
           printf 'directories.tokendir = /tmp/tokens\nobjectstore.backend = file\n' > /tmp/softhsm2.conf
+          # --module is required: the util defaults to the install path
+          # (never installed here), not the just-built library.
           SOFTHSM2_CONF=/tmp/softhsm2.conf ./build/src/bin/util/softhsm2-util \
+            --module "$GITHUB_WORKSPACE/build/src/lib/libsofthsmv3.so" \
             --init-token --slot 0 --label ci --so-pin 87654321 --pin 1234
           echo "SOFTHSM2_CONF=/tmp/softhsm2.conf" >> "$GITHUB_ENV"
 
