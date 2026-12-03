@@ -233,3 +233,10 @@ def test_prepare_hashes_the_matrix_leg():
     # identity follows the leg's values, not its position in the matrix.
     prepare = next(s for s in STEPS if s.get("id") == "prepare")
     assert prepare["env"]["P11CA_LEG"] == "${{ toJSON(matrix) }}"
+
+
+def test_prepare_hashes_fetch_data_and_whether_so_pin_is_set():
+    prepare = next(s for s in STEPS if s.get("id") == "prepare")
+    assert prepare["env"]["P11CA_FETCH_DATA"] == "${{ inputs.fetch-data }}"
+    assert prepare["env"]["P11CA_SO_PIN_SET"] == "${{ inputs.so-pin != '' }}"
+    assert "P11CA_SO_PIN" not in prepare["env"] and "P11CA_PIN" not in prepare["env"]

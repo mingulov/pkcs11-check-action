@@ -73,7 +73,8 @@ if [ -n "${P11CA_ARTIFACT_NAME-}" ]; then
   artifact=$P11CA_ARTIFACT_NAME
 else
   cfg=$(printf '%s\n' "${P11CA_MODULE-}" "${P11CA_SLOT-}" "${P11CA_MARKER-}" "${P11CA_MATCH-}" \
-    "${P11CA_ARGS-}" "${P11CA_LEG-}" "$n" | sha256_hex | cut -c1-8)
+    "${P11CA_ARGS-}" "${P11CA_LEG-}" "$n" "${P11CA_FETCH_DATA-}" "${P11CA_SO_PIN_SET-}" |
+    sha256_hex | cut -c1-8)
   identity="${GITHUB_JOB:-job}-${RUNNER_OS:-os}-${RUNNER_ARCH:-arch}-$cfg"
   identity=$(printf '%s' "$identity" | tr '[:upper:]' '[:lower:]')
   unique=${P11CA_UNIQUE-}

@@ -9,9 +9,11 @@ Comparisons over time, release evidence, and an early warning for tool changes.
 - `baseline` keywords: `branch` / `branch:<name>` compare with the same check's report from
   the target (or named) branch's latest trusted run; `release` / `release:<glob>` with the
   newest matching release (a report attached to the release first, then the tag's run). A
-  missing reference is a warning and does not gate. Needs `permissions: actions: read`.
-- `identity` output: a stable identity per check (job, OS, architecture, inputs, matrix leg,
-  call). Default artifact names now start with it: `pkcs11-check-<identity>--<unique>`.
+  missing reference, one that cannot be compared, or an identity shared by two reports in the
+  reference run is a warning and does not gate. Needs `permissions: actions: read`.
+- `identity` output: a stable identity per check (job, OS, architecture, inputs, the matrix
+  leg's values, call). Default artifact names now start with it:
+  `pkcs11-check-<identity>--<unique>`.
 - `attach` sub-action (`mingulov/pkcs11-check-action/attach@v1`): store a report on a GitHub
   Release as `pkcs11-check-<identity>.zip`.
 - Examples: compare over time, release evidence.

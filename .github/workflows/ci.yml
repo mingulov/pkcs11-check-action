@@ -413,6 +413,12 @@ jobs:
         with:
           module: /usr/lib/softhsm/libsofthsm2.so
           baseline: branch
+      - name: baseline branch:<this branch> (the previous push or dispatch run of this branch)
+        id: own
+        uses: ./
+        with:
+          module: /usr/lib/softhsm/libsofthsm2.so
+          baseline: branch:${{ github.head_ref || github.ref_name }}
       - name: attach to a tag without a release fails clearly (no release is created here)
         id: attach
         continue-on-error: true
@@ -424,6 +430,8 @@ jobs:
       - name: Assert
         env:
           ATTACH_OUTCOME: ${{ steps.attach.outcome }}
+          OWN_RESULT: ${{ steps.own.outputs.result }}
+          OWN_REG: ${{ steps.own.outputs.regressions }}
           PRODUCED: ${{ steps.producer.outputs.artifact-name }}
           IDENTITY: ${{ steps.producer.outputs.identity }}
           FOUND: ${{ steps.find.outputs.artifact-name }}
@@ -439,6 +447,10 @@ jobs:
           case "$BRANCH_RESULT" in pass | findings) ;; *) exit 1 ;; esac
           case "$BRANCH_REG" in "" | false) ;; *) exit 1 ;; esac
           test "$ATTACH_OUTCOME" = failure
+          # Empty when this branch has no earlier trusted run yet; false once one was compared.
+          echo "own branch: $OWN_RESULT regressions='$OWN_REG'"
+          case "$OWN_RESULT" in pass | findings) ;; *) exit 1 ;; esac
+          case "$OWN_REG" in "" | false) ;; *) exit 1 ;; esac
 
   network-hsm:
     # A network HSM as a GitHub service container: NetHSM's test image, provisioned over REST,

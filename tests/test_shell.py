@@ -185,7 +185,8 @@ def test_prepare_identity_stable_across_runs(tmp_path):
 @pytest.mark.parametrize("change", [
     {"P11CA_LEG": '{"engine": "rust"}'}, {"P11CA_MODULE": "/other.so"},
     {"P11CA_MARKER": "full"}, {"P11CA_SLOT": "1"}, {"P11CA_MATCH": "rsa"},
-    {"P11CA_ARGS": "--p11-ignore-mechanisms x"},
+    {"P11CA_ARGS": "--p11-ignore-mechanisms x"}, {"P11CA_FETCH_DATA": "cctv"},
+    {"P11CA_SO_PIN_SET": "true"},
 ])
 def test_prepare_identity_differs_by_leg_and_config(tmp_path, change):
     (tmp_path / "a").mkdir()

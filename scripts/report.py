@@ -278,6 +278,7 @@ def decide(
     *,
     reference_missing: bool = False,
     version_mismatch: bool = False,
+    from_reference: bool = False,
 ) -> tuple[int, str]:
     """Final step verdict: (process exit code, message). See the design's policy table.
 
@@ -285,6 +286,8 @@ def decide(
     reference_missing: `baseline` named a reference (branch/release) that was not available;
     nothing about findings gates then. version_mismatch: baseline and run used different
     pkcs11-check versions; the comparison is reported but never gates.
+    from_reference: the baseline is a report the action found by itself; if it cannot be
+    compared (its run failed early, the tool changed format) that does not gate either.
     """
     code = exit_code.strip()
     if not code:
@@ -301,6 +304,16 @@ def decide(
     if reference_missing:
         return 0, "no reference report to compare with: findings not gating"
     if baseline_set and baseline_exit not in ("0", "1"):
+        if version_mismatch:
+            return 0, (
+                "baseline comparison invalid, not gating: the baseline used a different "
+                "pkcs11-check version"
+            )
+        if from_reference:
+            return 0, (
+                "reference report could not be compared, not gating "
+                "(see the baseline-compare.txt report file)"
+            )
         return 2, "baseline comparison invalid (see the baseline-compare.txt report file)"
     if baseline_set and version_mismatch:
         if baseline_exit == "1" or lost:
@@ -543,6 +556,12 @@ def _summarize(env: Mapping[str, str]) -> int:
         _annotate("warning", "pkcs11-check incomplete run", "some evidence was lost or unverified")
     if ctx.baseline_spec and env.get("P11CA_REFERENCE_DOWNLOAD") == "failure":
         _annotate("warning", "pkcs11-check reference", ctx.reference_note)
+    if ctx.baseline_spec and baseline and baseline_exit not in ("0", "1", ""):
+        _annotate(
+            "warning",
+            "pkcs11-check reference",
+            f"reference report could not be compared, not gating ({ctx.reference_note})",
+        )
     if ctx.missing_vectors:
         _annotate(
             "warning",
@@ -572,6 +591,7 @@ def _policy(env: Mapping[str, str]) -> int:
         baseline_shape_ok(results),
         lost,
         reference_missing=bool(spec) and not baseline,
+        from_reference=bool(spec) and bool(baseline),
         version_mismatch=bool(current_version and base_version and current_version != base_version),
     )
     if spec and not baseline and code == 0:
