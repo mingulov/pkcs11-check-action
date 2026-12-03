@@ -1,0 +1,53 @@
+# Changelog
+
+## v1.0.0 (unreleased)
+
+First stable release: a small action around a smart tool. The action wires pkcs11-check into a
+job; testing logic stays in the tool.
+
+### Breaking changes
+
+- **Report directory moved** from `./pkcs11-check-results` in the workspace to a per-call
+  directory under `RUNNER_TEMP`. Use the `report-dir` output instead of a hardcoded path.
+- **`artifact-name` defaults to an automatic unique name** (per job, matrix leg and call)
+  instead of `pkcs11-check-results`. Set it explicitly when another job downloads the report by
+  name.
+- **The PIN is no longer visible to later steps.** `P11TEST_PIN` / `P11TEST_SO_PIN` are set for
+  the doctor and test steps only, never through `GITHUB_ENV`. A second call with `pin: ""` no
+  longer inherits the first call's PIN.
+- **Your job's Python is untouched.** The action no longer puts its Python 3.13 on `PATH`;
+  pkcs11-check runs from its own venv.
+- **`fail-on-findings` and `upload-artifacts` must be exactly `true` or `false`**; other values
+  fail the step instead of silently meaning `false`.
+
+### Added
+
+- `baseline` input: gate on regressions against a previous `results.json` (or a directory
+  holding one), with a shape check and a tool-version mismatch warning.
+- `compare` sub-action (`mingulov/pkcs11-check-action/compare@v1`): parity report between two
+  runs, e.g. two engines of one provider; report-only unless `fail-on-regressions: true`.
+- `fetch-data` accepts several sources (`wycheproof cctv`) and caches them automatically, keyed
+  on OS, sources and the tool's pinned vector versions; downloads retry with backoff.
+- Outputs: `xpassed`, `error`, `incomplete`, `regressions`, `vectors`, `tool-version`,
+  `artifact-name`, `artifact-url`.
+- Job summary: failing tests from test records only (deduplicated), crashed and timed-out units,
+  doctor output when setup fails, baseline excerpt, vectors line, incomplete-run banner.
+- An `--interface` / `-i` value in `args` is also passed to `doctor`.
+- Scenario examples: smoke, build your own, two backends, nightly KATs, baseline gate,
+  self-hosted HSM, PIN-less NSS, multi-OS.
+
+### Fixed
+
+- Inputs are passed to the shell through environment variables only: a PIN or path containing
+  `$`, quotes, backticks or spaces is used verbatim instead of being interpreted by bash.
+- Install and vector downloads run without the caller's `LD_LIBRARY_PATH`,
+  `DYLD_LIBRARY_PATH`, `OPENSSL_CONF`, `OPENSSL_MODULES`, `PYTHONPATH` and `PYTHONHOME`.
+- Vector caching now works (the README's earlier per-source cache claim was not true).
+- Summary text is escaped for annotations and markdown tables; non-ASCII test ids no longer
+  break reporting on Windows.
+
+### Project
+
+- Logic moved from inline YAML to unit-tested `scripts/`; actions pinned to commit SHAs,
+  least-privilege workflow permissions, Dependabot, actionlint, zizmor, shellcheck and ruff in
+  CI.

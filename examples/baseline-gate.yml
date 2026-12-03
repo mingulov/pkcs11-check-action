@@ -1,0 +1,32 @@
+# Gate pull requests on regressions only. A provider with known findings commits a baseline
+# results.json (from a run of the same pkcs11-check version) and fails only on new failures,
+# crashes or lost coverage. Pin pkcs11-check-version: a newer tool adds tests and moves counts.
+# Refresh the baseline by downloading the report artifact of a good run.
+name: pkcs11-check (baseline gate)
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install SoftHSM2 and create a token
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y softhsm2
+          mkdir -p "$RUNNER_TEMP/tokens"
+          printf 'directories.tokendir = %s\nobjectstore.backend = file\n' "$RUNNER_TEMP/tokens" \
+            > "$RUNNER_TEMP/softhsm2.conf"
+          echo "SOFTHSM2_CONF=$RUNNER_TEMP/softhsm2.conf" >> "$GITHUB_ENV"
+          SOFTHSM2_CONF="$RUNNER_TEMP/softhsm2.conf" softhsm2-util \
+            --init-token --slot 0 --label ci --so-pin 87654321 --pin 1234
+
+      - uses: mingulov/pkcs11-check-action@v1
+        with:
+          module: /usr/lib/softhsm/libsofthsm2.so
+          baseline: ci/pkcs11-check-baseline.json
+          pkcs11-check-version: "0.3.2"

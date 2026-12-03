@@ -1,0 +1,30 @@
+# A hardware HSM (or network HSM client) on a self-hosted runner. The PIN comes from a secret
+# and is visible only to the doctor and test steps. A persistent PKCS11_CHECK_DATA_DIR on the
+# runner keeps vectors between runs ("vectors: present", no download).
+name: pkcs11-check (self-hosted HSM)
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "41 2 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  hsm:
+    runs-on: [self-hosted, linux, hsm]
+    env:
+      PKCS11_CHECK_DATA_DIR: /var/lib/pkcs11-check/data
+    steps:
+      - uses: mingulov/pkcs11-check-action@v1
+        with:
+          module: /opt/vendor/lib/libvendorpkcs11.so
+          slot: "0"
+          pin: ${{ secrets.HSM_USER_PIN }}
+          so-pin: ${{ secrets.HSM_SO_PIN }}
+          fetch-data: wycheproof
+          # Hardware is slow and shared: no destructive tests, longer per-unit timeout.
+          marker: smoke or wycheproof
+          args: --timeout 900
+          fail-on-findings: false

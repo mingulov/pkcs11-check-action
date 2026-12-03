@@ -11,7 +11,7 @@
 #   2. ./.github/scripts/create-test-mirror.sh git@github.com:mingulov/pqctoday-hsm-action-test.git
 #
 # The script clones pqctoday-hsm, adds .github/workflows/pkcs11-check.yml
-# from examples/pqctoday-hsm.yml on a branch, and pushes everything.
+# from examples/two-backends.yml on a branch, and pushes everything.
 set -euo pipefail
 
 TARGET_URL="${1:?usage: create-test-mirror.sh <git-url-of-empty-repo>}"
@@ -22,7 +22,7 @@ cleanup() { rm -rf "$WORK"; }
 trap cleanup EXIT
 
 ACTION_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-EXAMPLE="$ACTION_REPO/examples/pqctoday-hsm.yml"
+EXAMPLE="$ACTION_REPO/examples/two-backends.yml"
 test -f "$EXAMPLE" || { echo "example workflow not found: $EXAMPLE"; exit 1; }
 
 echo "==> cloning pqctoday-hsm ..."
@@ -34,11 +34,13 @@ echo "==> adding pkcs11-check workflow ..."
 mkdir -p .github/workflows
 cp "$EXAMPLE" .github/workflows/pkcs11-check.yml
 # Dogfood the moving branch until the first tagged release; pin @v1 afterwards.
-sed -i 's|mingulov/pkcs11-check-action@v1|mingulov/pkcs11-check-action@main|' .github/workflows/pkcs11-check.yml
+sed -i -e 's|mingulov/pkcs11-check-action@v1|mingulov/pkcs11-check-action@main|' \
+  -e 's|mingulov/pkcs11-check-action/compare@v1|mingulov/pkcs11-check-action/compare@main|' \
+  .github/workflows/pkcs11-check.yml
 git add .github/workflows/pkcs11-check.yml
 git -c user.name="${GIT_AUTHOR_NAME:-$(git config user.name)}" \
     -c user.email="${GIT_AUTHOR_EMAIL:-$(git config user.email)}" \
-    commit --quiet -m "CI: dogfood mingulov/pkcs11-check-action (smoke vs libsofthsmv3.so)"
+    commit --quiet -m "CI: dogfood mingulov/pkcs11-check-action (C++ vs Rust engines)"
 
 echo "==> pushing to $TARGET_URL ..."
 git remote remove origin
@@ -50,4 +52,4 @@ echo "Done. Next steps:"
 echo "  1. On GitHub, set the default branch to '$BRANCH' (or merge it to main)."
 echo "  2. Check the Actions tab - the 'pkcs11-check' workflow should be running."
 echo "  3. Point the example at your action ref while iterating"
-echo "     (uses: mingulov/pkcs11-check-action@main), then pin @v1 for release."
+echo "     (mingulov/pkcs11-check-action@main and .../compare@main), then pin @v1 for release."
