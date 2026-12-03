@@ -129,6 +129,7 @@ jobs:
           pin: ""
           fail-on-findings: false
       - name: Assert nothing leaked
+        if: always()
         env:
           A_DIR: ${{ steps.a.outputs.report-dir }}
           B_DIR: ${{ steps.b.outputs.report-dir }}
@@ -185,6 +186,32 @@ jobs:
         uses: ./
         with:
           module: /usr/lib/softhsm/libsofthsm2.so
+
+  matrix-names-distinct:
+    # The artifact service now accepts one name from several jobs of a run, so the legs above
+    # succeed even with a fixed name; the defect is two same-named reports in one run
+    # (download-by-name picks one). Assert both legs uploaded distinct default names.
+    name: Default artifact names are distinct across legs
+    needs: matrix-names
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+    steps:
+      - name: List this run's report artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          gh api "repos/$REPO/actions/runs/$RUN_ID/artifacts" --paginate --jq '.artifacts[].name' \
+            | grep '^pkcs11-check-matrix-names-' | sort > names.txt || true
+          cat names.txt
+          count=$(wc -l < names.txt)
+          distinct=$(sort -u names.txt | wc -l)
+          if [ "$distinct" -lt 2 ] || [ "$count" -ne "$distinct" ]; then
+            echo "::error::want one distinct default artifact name per leg, got $count name(s), $distinct distinct"
+            exit 1
+          fi
 
   # End-to-end runs live in provider-matrix.yml (apt baseline + fork builds).
   fetch-robustness:

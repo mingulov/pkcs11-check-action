@@ -203,6 +203,12 @@ no `${{ inputs.* }}` or `${{ steps.* }}` text inside `run:` bodies.
   (documented in the `job` context); if it proves unavailable in composite actions, fall back
   to `strategy.job-index`. A CI job with a 2-leg matrix and identical inputs proves the default
   never collides.
+  *Probe result (CI run 47094882260):* `job.check_run_id` is available inside composite actions
+  (it equals the job id), so it is the `<unique>` part. When it is empty (e.g. older GHES),
+  `prepare.sh` falls back to the first 8 hex of `sha256(RUNNER_NAME, module, slot, marker,
+  match, args)`. The artifact service now accepts one name from several jobs of a run, so the
+  collision shows up as two same-named reports, not as an upload error; CI asserts distinct
+  names through the run's artifact list.
 
 ### KAT vectors and caching
 
