@@ -181,7 +181,21 @@ def test_compare_contract():
     assert "../scripts/report.py" in summary["run"]
 
 
-@pytest.mark.parametrize("doc", [ACTION, COMPARE], ids=["action", "compare"])
+ATTACH = yaml.safe_load((ROOT / "attach" / "action.yml").read_text(encoding="utf-8"))
+
+
+def test_attach_contract():
+    assert list(ATTACH["inputs"]) == ["report-dir", "identity", "tag"]
+    assert ATTACH["inputs"]["tag"]["default"] == ""
+    assert set(ATTACH["outputs"]) == {"asset-url"}
+    steps = {s.get("id"): s for s in ATTACH["runs"]["steps"]}
+    assert steps["py"]["with"]["update-environment"] is False
+    assert steps["attach"]["env"]["P11CA_TOKEN"] == "${{ github.token }}"
+    assert "../scripts/attach.py" in steps["attach"]["run"]
+    assert "pristine.sh" in steps["attach"]["run"]
+
+
+@pytest.mark.parametrize("doc", [ACTION, COMPARE, ATTACH], ids=["action", "compare", "attach"])
 def test_third_party_actions_pinned_to_sha(doc):
     for step in doc["runs"]["steps"]:
         uses = step.get("uses", "")
@@ -201,7 +215,7 @@ def test_steps_pin_internal_knobs():
 
 
 @pytest.mark.skipif(shutil.which("shellcheck") is None, reason="shellcheck not installed")
-@pytest.mark.parametrize("action", ["action.yml", "compare/action.yml"])
+@pytest.mark.parametrize("action", ["action.yml", "compare/action.yml", "attach/action.yml"])
 def test_composite_run_bodies_pass_shellcheck(tmp_path, action):
     doc = yaml.safe_load((ROOT / action).read_text(encoding="utf-8"))
     for index, step in enumerate(doc["runs"]["steps"]):

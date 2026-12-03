@@ -28,7 +28,7 @@ jobs:
           pip install --quiet pyyaml
           python -c "
           import glob, yaml
-          for f in ['action.yml', 'compare/action.yml'] + glob.glob('.github/actions/*/action.yml') + glob.glob('.github/workflows/*.yml') + glob.glob('examples/*.yml'):
+          for f in ['action.yml', 'compare/action.yml', 'attach/action.yml'] + glob.glob('.github/actions/*/action.yml') + glob.glob('.github/workflows/*.yml') + glob.glob('examples/*.yml'):
               yaml.safe_load(open(f))
               print('OK', f)
           "
@@ -53,7 +53,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         # Examples use readable @v1 / @vN tags on purpose (copy-paste templates); actionlint
         # covers them. Everything this repo runs is audited here.
-        run: pipx run zizmor==1.33.1 --min-severity medium action.yml compare/action.yml .github/
+        run: pipx run zizmor==1.33.1 --min-severity medium action.yml compare/action.yml attach/action.yml .github/
 
   unit:
     # Unit tests for the scripts the action ships (scripts/*.py, scripts/*.sh).
@@ -413,8 +413,17 @@ jobs:
         with:
           module: /usr/lib/softhsm/libsofthsm2.so
           baseline: branch
+      - name: attach to a tag without a release fails clearly (no release is created here)
+        id: attach
+        continue-on-error: true
+        uses: ./attach
+        with:
+          report-dir: ${{ steps.producer.outputs.report-dir }}
+          identity: ${{ steps.producer.outputs.identity }}
+          tag: pkcs11-check-action-ci-no-such-release
       - name: Assert
         env:
+          ATTACH_OUTCOME: ${{ steps.attach.outcome }}
           PRODUCED: ${{ steps.producer.outputs.artifact-name }}
           IDENTITY: ${{ steps.producer.outputs.identity }}
           FOUND: ${{ steps.find.outputs.artifact-name }}
@@ -429,6 +438,7 @@ jobs:
           test "$AGAIN" = false
           case "$BRANCH_RESULT" in pass | findings) ;; *) exit 1 ;; esac
           case "$BRANCH_REG" in "" | false) ;; *) exit 1 ;; esac
+          test "$ATTACH_OUTCOME" = failure
 
   fetch-robustness:
     # Regression test: a consumer LD_LIBRARY_PATH pointing at a custom
