@@ -114,6 +114,14 @@ runs:
 
     - name: Install pkcs11-check
       shell: bash
+      env:
+        # Pristine loader: a consumer LD_LIBRARY_PATH pointing at a custom
+        # OpenSSL (e.g. /opt/openssl-3.6 for the provider under test) shadows
+        # the interpreter's OpenSSL and breaks CA verification for HTTPS.
+        # Install/fetch never load provider modules, so they run clean;
+        # doctor/test below intentionally inherit the consumer environment.
+        LD_LIBRARY_PATH: ""
+        DYLD_LIBRARY_PATH: ""
       run: |
         if [ "${{ inputs.pkcs11-check-version }}" = "latest" ]; then
           SPEC="pkcs11-check"
@@ -127,6 +135,10 @@ runs:
     - name: Fetch test vector data
       if: inputs.fetch-data != ''
       shell: bash
+      env:
+        # Same pristine-loader rationale as the install step above.
+        LD_LIBRARY_PATH: ""
+        DYLD_LIBRARY_PATH: ""
       run: pkcs11-check fetch-data "${{ inputs.fetch-data }}"
 
     - name: Diagnose the setup (doctor)
