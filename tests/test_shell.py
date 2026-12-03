@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -166,8 +167,50 @@ def test_prepare_invocations_distinct(tmp_path):
     assert first["report-dir"].endswith("/1/report")
     assert second["report-dir"].endswith("/2/report")
     assert Path(first["report-dir"]).is_dir()
-    assert first["artifact-name"] == "pkcs11-check-build-linux-x64-123"
-    assert second["artifact-name"] == "pkcs11-check-build-linux-x64-123-2"
+    assert first["identity"] != second["identity"]
+    assert first["artifact-name"] == f"pkcs11-check-{first['identity']}--123"
+    assert second["artifact-name"] == f"pkcs11-check-{second['identity']}--123"
+
+
+def test_prepare_identity_stable_across_runs(tmp_path):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    _, one = prep(tmp_path / "a", P11CA_UNIQUE="111", P11CA_MODULE="/m.so")
+    _, two = prep(tmp_path / "b", P11CA_UNIQUE="222", P11CA_MODULE="/m.so")
+    assert one["identity"] == two["identity"]
+    assert one["artifact-name"] != two["artifact-name"]
+    assert one["artifact-name"].startswith(f"pkcs11-check-{one['identity']}--")
+
+
+@pytest.mark.parametrize("change", [
+    {"P11CA_LEG": '{"engine": "rust"}'}, {"P11CA_MODULE": "/other.so"},
+    {"P11CA_MARKER": "full"}, {"P11CA_SLOT": "1"}, {"P11CA_MATCH": "rsa"},
+    {"P11CA_ARGS": "--p11-ignore-mechanisms x"},
+])
+def test_prepare_identity_differs_by_leg_and_config(tmp_path, change):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    base = {"P11CA_LEG": '{"engine": "c"}', "P11CA_MODULE": "/m.so"}
+    _, one = prep(tmp_path / "a", **base)
+    _, two = prep(tmp_path / "b", **(base | change))
+    assert one["identity"] != two["identity"]
+
+
+def test_prepare_identity_differs_by_call_number(tmp_path):
+    _, first = prep(tmp_path)
+    _, second = prep(tmp_path)
+    assert first["identity"] != second["identity"]
+
+
+def test_prepare_identity_shape(tmp_path):
+    _, outputs = prep(tmp_path)
+    assert re.fullmatch(r"build-linux-x64-[0-9a-f]{8}", outputs["identity"])
+
+
+def test_prepare_explicit_name_is_identity(tmp_path):
+    _, outputs = prep(tmp_path, P11CA_ARTIFACT_NAME="My-Results")
+    assert outputs["identity"] == "My-Results"
+    assert outputs["artifact-name"] == "My-Results"
 
 
 def test_prepare_auto_name_without_unique_is_stable_hash(tmp_path):

@@ -60,18 +60,22 @@ sha256_hex() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi
 }
 
+# Identity: the same check in another run gets the same identity (that is how a reference
+# report is found); different checks differ. Default artifact names carry it as a prefix.
 if [ -n "${P11CA_ARTIFACT_NAME-}" ]; then
+  identity=$P11CA_ARTIFACT_NAME
   artifact=$P11CA_ARTIFACT_NAME
 else
+  cfg=$(printf '%s\n' "${P11CA_MODULE-}" "${P11CA_SLOT-}" "${P11CA_MARKER-}" "${P11CA_MATCH-}" \
+    "${P11CA_ARGS-}" "${P11CA_LEG-}" "$n" | sha256_hex | cut -c1-8)
+  identity="${GITHUB_JOB:-job}-${RUNNER_OS:-os}-${RUNNER_ARCH:-arch}-$cfg"
+  identity=$(printf '%s' "$identity" | tr '[:upper:]' '[:lower:]')
   unique=${P11CA_UNIQUE-}
   if [ -z "$unique" ]; then
     # Fallback when no per-leg id is available: stable for one leg, different across legs.
-    unique=$(printf '%s\n' "${RUNNER_NAME-}" "${P11CA_MODULE-}" "${P11CA_SLOT-}" \
-      "${P11CA_MARKER-}" "${P11CA_MATCH-}" "${P11CA_ARGS-}" | sha256_hex | cut -c1-8)
+    unique=$(printf '%s\n' "${RUNNER_NAME-}" "$identity" | sha256_hex | cut -c1-8)
   fi
-  artifact="pkcs11-check-${GITHUB_JOB:-job}-${RUNNER_OS:-os}-${RUNNER_ARCH:-arch}-$unique"
-  artifact=$(printf '%s' "$artifact" | tr '[:upper:]' '[:lower:]')
-  if [ "$n" -gt 1 ]; then artifact="$artifact-$n"; fi
+  artifact="pkcs11-check-$identity--$unique"
 fi
 
 {
@@ -79,5 +83,6 @@ fi
   echo "work-dir=$work_dir"
   echo "report-dir=$report_dir"
   echo "artifact-name=$artifact"
+  echo "identity=$identity"
   echo "baseline=$baseline"
 } >>"${GITHUB_OUTPUT:?GITHUB_OUTPUT is not set}"
