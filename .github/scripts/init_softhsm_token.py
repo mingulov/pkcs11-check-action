@@ -6,7 +6,7 @@ drives the provider's own C_* exports with pure ctypes -- no third-party
 imports. Requires the provider's conf env (e.g. SOFTHSM2_CONF) to point at a
 conf whose tokendir exists.
 
-Usage: python scripts/init_softhsm_token.py <module-path> [label] [user-pin] [so-pin]
+Usage: python .github/scripts/init_softhsm_token.py <module-path> [label] [user-pin] [so-pin]
 """
 
 from __future__ import annotations

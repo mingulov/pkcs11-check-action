@@ -1,0 +1,1393 @@
+{
+  "tool": "pkcs11-check",
+  "kind": "test-run",
+  "summary": {
+    "passed": 122,
+    "failed": 0,
+    "skipped": 11,
+    "xfailed": 0,
+    "xpassed": 0,
+    "error": 0,
+    "crashed": 0,
+    "timeout": 0,
+    "crash_limited": 0,
+    "total": 133,
+    "child_crash": 0,
+    "child_timeout": 0,
+    "incomplete": false
+  },
+  "units": [
+    {
+      "target": "/opt/hostedtoolcache/Python/3.13.18/x64/lib/python3.13/site-packages/pkcs11_check/testcases/test_interface.py",
+      "status": "passed",
+      "returncode": 0,
+      "duration_s": 0.466,
+      "counts": {
+        "passed": 6,
+        "failed": 0,
+        "skipped": 5,
+        "xfailed": 0,
+        "xpassed": 0,
+        "error": 0,
+        "crashed": 0,
+        "timeout": 0,
+        "crash_limited": 0
+      },
+      "skip_reasons": {
+        "module did not negotiate v3.0+": 2,
+        "Function C_GetInterfaceList not present in module": 1,
+        "module did not negotiate v3.2": 2
+      },
+      "executions": [
+        {
+          "target": "/opt/hostedtoolcache/Python/3.13.18/x64/lib/python3.13/site-packages/pkcs11_check/testcases/test_interface.py",
+          "parent_nodeid": null,
+          "role": "unit",
+          "attempt": 0,
+          "termination": {
+            "kind": "exit",
+            "raw_code": 0,
+            "signal_name": null,
+            "windows_status": null
+          },
+          "memory": {
+            "peak_rss_bytes": null,
+            "limit_bytes": null
+          },
+          "oom": {
+            "status": "unknown",
+            "sources": []
+          }
+        }
+      ]
+    },
+    {
+      "target": "/opt/hostedtoolcache/Python/3.13.18/x64/lib/python3.13/site-packages/pkcs11_check/testcases/test_interface_negotiation.py",
+      "status": "passed",
+      "returncode": 0,
+      "duration_s": 0.566,
+      "counts": {
+        "passed": 106,
+        "failed": 0,
+        "skipped": 4,
+        "xfailed": 0,
+        "xpassed": 0,
+        "error": 0,
+        "crashed": 0,
+        "timeout": 0,
+        "crash_limited": 0
+      },
+      "skip_reasons": {
+        "Destructive test (use --p11-destructive to enable": 3,
+        "v2.40 module - no C_GetInterfaceList": 1
+      },
+      "executions": [
+        {
+          "target": "/opt/hostedtoolcache/Python/3.13.18/x64/lib/python3.13/site-packages/pkcs11_check/testcases/test_interface_negotiation.py",
+          "parent_nodeid": null,
+          "role": "unit",
+          "attempt": 0,
+          "termination": {
+            "kind": "exit",
+            "raw_code": 0,
+            "signal_name": null,
+            "windows_status": null
+          },
+          "memory": {
+            "peak_rss_bytes": null,
+            "limit_bytes": null
+          },
+          "oom": {
+            "status": "unknown",
+            "sources": []
+          }
+        }
+      ]
+    },
+    {
+      "target": "/opt/hostedtoolcache/Python/3.13.18/x64/lib/python3.13/site-packages/pkcs11_check/testcases/test_slot.py",
+      "status": "passed",
+      "returncode": 0,
+      "duration_s": 0.466,
+      "counts": {
+        "passed": 6,
+        "failed": 0,
+        "skipped": 0,
+        "xfailed": 0,
+        "xpassed": 0,
+        "error": 0,
+        "crashed": 0,
+        "timeout": 0,
+        "crash_limited": 0
+      },
+      "executions": [
+        {
+          "target": "/opt/hostedtoolcache/Python/3.13.18/x64/lib/python3.13/site-packages/pkcs11_check/testcases/test_slot.py",
+          "parent_nodeid": null,
+          "role": "unit",
+          "attempt": 0,
+          "termination": {
+            "kind": "exit",
+            "raw_code": 0,
+            "signal_name": null,
+            "windows_status": null
+          },
+          "memory": {
+            "peak_rss_bytes": null,
+            "limit_bytes": null
+          },
+          "oom": {
+            "status": "unknown",
+            "sources": []
+          }
+        }
+      ]
+    },
+    {
+      "target": "/opt/hostedtoolcache/Python/3.13.18/x64/lib/python3.13/site-packages/pkcs11_check/testcases/test_vendor_extensions.py",
+      "status": "passed",
+      "returncode": 0,
+      "duration_s": 0.466,
+      "counts": {
+        "passed": 4,
+        "failed": 0,
+        "skipped": 2,
+        "xfailed": 0,
+        "xpassed": 0,
+        "error": 0,
+        "crashed": 0,
+        "timeout": 0,
+        "crash_limited": 0
+      },
+      "skip_reasons": {
+        "No vendor mechanisms advertised": 2
+      },
+      "executions": [
+        {
+          "target": "/opt/hostedtoolcache/Python/3.13.18/x64/lib/python3.13/site-packages/pkcs11_check/testcases/test_vendor_extensions.py",
+          "parent_nodeid": null,
+          "role": "unit",
+          "attempt": 0,
+          "termination": {
+            "kind": "exit",
+            "raw_code": 0,
+            "signal_name": null,
+            "windows_status": null
+          },
+          "memory": {
+            "peak_rss_bytes": null,
+            "limit_bytes": null
+          },
+          "oom": {
+            "status": "unknown",
+            "sources": []
+          }
+        }
+      ]
+    }
+  ],
+  "coverage": {
+    "function_coverage": {
+      "available": 68,
+      "called": 14,
+      "called_names": [
+        "C_Decrypt",
+        "C_DecryptInit",
+        "C_DestroyObject",
+        "C_Encrypt",
+        "C_EncryptInit",
+        "C_GenerateKey",
+        "C_GenerateRandom",
+        "C_GetMechanismInfo",
+        "C_GetMechanismList",
+        "C_GetSlotList",
+        "C_GetTokenInfo",
+        "C_Initialize",
+        "C_Login",
+        "C_OpenSession"
+      ],
+      "called_counts": {
+        "C_Decrypt": 2,
+        "C_DecryptInit": 1,
+        "C_DestroyObject": 1,
+        "C_Encrypt": 2,
+        "C_EncryptInit": 1,
+        "C_GenerateKey": 1,
+        "C_GenerateRandom": 5,
+        "C_GetMechanismList": 16,
+        "C_GetTokenInfo": 3,
+        "C_GetMechanismInfo": 10
+      },
+      "ok_counts": {
+        "C_Decrypt": 2,
+        "C_DecryptInit": 1,
+        "C_DestroyObject": 1,
+        "C_Encrypt": 2,
+        "C_EncryptInit": 1,
+        "C_GenerateKey": 1,
+        "C_GenerateRandom": 5,
+        "C_GetMechanismList": 16,
+        "C_GetTokenInfo": 3,
+        "C_GetMechanismInfo": 10
+      },
+      "bootstrap_counts": {
+        "C_Initialize": 4,
+        "C_GetSlotList": 14,
+        "C_OpenSession": 4,
+        "C_Login": 4
+      },
+      "module_session_health": {
+        "checks": 0,
+        "duration_s": 0.0
+      },
+      "uncalled_names": [
+        "C_CancelFunction",
+        "C_CloseAllSessions",
+        "C_CloseSession",
+        "C_CopyObject",
+        "C_CreateObject",
+        "C_DecryptDigestUpdate",
+        "C_DecryptFinal",
+        "C_DecryptUpdate",
+        "C_DecryptVerifyUpdate",
+        "C_DeriveKey",
+        "C_Digest",
+        "C_DigestEncryptUpdate",
+        "C_DigestFinal",
+        "C_DigestInit",
+        "C_DigestKey",
+        "C_DigestUpdate",
+        "C_EncryptFinal",
+        "C_EncryptUpdate",
+        "C_Finalize",
+        "C_FindObjects",
+        "C_FindObjectsFinal",
+        "C_FindObjectsInit",
+        "C_GenerateKeyPair",
+        "C_GetAttributeValue",
+        "C_GetFunctionList",
+        "C_GetFunctionStatus",
+        "C_GetInfo",
+        "C_GetObjectSize",
+        "C_GetOperationState",
+        "C_GetSessionInfo",
+        "C_GetSlotInfo",
+        "C_InitPIN",
+        "C_InitToken",
+        "C_Logout",
+        "C_SeedRandom",
+        "C_SetAttributeValue",
+        "C_SetOperationState",
+        "C_SetPIN",
+        "C_Sign",
+        "C_SignEncryptUpdate",
+        "C_SignFinal",
+        "C_SignInit",
+        "C_SignRecover",
+        "C_SignRecoverInit",
+        "C_SignUpdate",
+        "C_UnwrapKey",
+        "C_Verify",
+        "C_VerifyFinal",
+        "C_VerifyInit",
+        "C_VerifyRecover",
+        "C_VerifyRecoverInit",
+        "C_VerifyUpdate",
+        "C_WaitForSlotEvent",
+        "C_WrapKey"
+      ]
+    },
+    "mechanism_coverage": {
+      "available": 71,
+      "available_names": [
+        "CKM_AES_CBC",
+        "CKM_AES_CBC_ENCRYPT_DATA",
+        "CKM_AES_CBC_PAD",
+        "CKM_AES_CMAC",
+        "CKM_AES_CTR",
+        "CKM_AES_ECB",
+        "CKM_AES_ECB_ENCRYPT_DATA",
+        "CKM_AES_GCM",
+        "CKM_AES_KEY_GEN",
+        "CKM_AES_KEY_WRAP",
+        "CKM_AES_KEY_WRAP_PAD",
+        "CKM_DES2_KEY_GEN",
+        "CKM_DES3_CBC",
+        "CKM_DES3_CBC_ENCRYPT_DATA",
+        "CKM_DES3_CBC_PAD",
+        "CKM_DES3_CMAC",
+        "CKM_DES3_ECB",
+        "CKM_DES3_ECB_ENCRYPT_DATA",
+        "CKM_DES3_KEY_GEN",
+        "CKM_DES_CBC",
+        "CKM_DES_CBC_ENCRYPT_DATA",
+        "CKM_DES_CBC_PAD",
+        "CKM_DES_ECB",
+        "CKM_DES_ECB_ENCRYPT_DATA",
+        "CKM_DES_KEY_GEN",
+        "CKM_DH_PKCS_DERIVE",
+        "CKM_DH_PKCS_KEY_PAIR_GEN",
+        "CKM_DH_PKCS_PARAMETER_GEN",
+        "CKM_DSA",
+        "CKM_DSA_KEY_PAIR_GEN",
+        "CKM_DSA_PARAMETER_GEN",
+        "CKM_DSA_SHA1",
+        "CKM_DSA_SHA224",
+        "CKM_DSA_SHA256",
+        "CKM_DSA_SHA384",
+        "CKM_DSA_SHA512",
+        "CKM_ECDH1_DERIVE",
+        "CKM_ECDSA",
+        "CKM_ECDSA_KEY_PAIR_GEN",
+        "CKM_EC_EDWARDS_KEY_PAIR_GEN",
+        "CKM_EC_KEY_PAIR_GEN",
+        "CKM_EDDSA",
+        "CKM_GENERIC_SECRET_KEY_GEN",
+        "CKM_MD5",
+        "CKM_MD5_HMAC",
+        "CKM_MD5_RSA_PKCS",
+        "CKM_RSA_PKCS",
+        "CKM_RSA_PKCS_KEY_PAIR_GEN",
+        "CKM_RSA_PKCS_OAEP",
+        "CKM_RSA_PKCS_PSS",
+        "CKM_RSA_X_509",
+        "CKM_SHA1_RSA_PKCS",
+        "CKM_SHA1_RSA_PKCS_PSS",
+        "CKM_SHA224",
+        "CKM_SHA224_HMAC",
+        "CKM_SHA224_RSA_PKCS",
+        "CKM_SHA224_RSA_PKCS_PSS",
+        "CKM_SHA256",
+        "CKM_SHA256_HMAC",
+        "CKM_SHA256_RSA_PKCS",
+        "CKM_SHA256_RSA_PKCS_PSS",
+        "CKM_SHA384",
+        "CKM_SHA384_HMAC",
+        "CKM_SHA384_RSA_PKCS",
+        "CKM_SHA384_RSA_PKCS_PSS",
+        "CKM_SHA512",
+        "CKM_SHA512_HMAC",
+        "CKM_SHA512_RSA_PKCS",
+        "CKM_SHA512_RSA_PKCS_PSS",
+        "CKM_SHA_1",
+        "CKM_SHA_1_HMAC"
+      ],
+      "advertised_names": [
+        "CKM_AES_CBC",
+        "CKM_AES_CBC_ENCRYPT_DATA",
+        "CKM_AES_CBC_PAD",
+        "CKM_AES_CMAC",
+        "CKM_AES_CTR",
+        "CKM_AES_ECB",
+        "CKM_AES_ECB_ENCRYPT_DATA",
+        "CKM_AES_GCM",
+        "CKM_AES_KEY_GEN",
+        "CKM_AES_KEY_WRAP",
+        "CKM_AES_KEY_WRAP_PAD",
+        "CKM_DES2_KEY_GEN",
+        "CKM_DES3_CBC",
+        "CKM_DES3_CBC_ENCRYPT_DATA",
+        "CKM_DES3_CBC_PAD",
+        "CKM_DES3_CMAC",
+        "CKM_DES3_ECB",
+        "CKM_DES3_ECB_ENCRYPT_DATA",
+        "CKM_DES3_KEY_GEN",
+        "CKM_DES_CBC",
+        "CKM_DES_CBC_ENCRYPT_DATA",
+        "CKM_DES_CBC_PAD",
+        "CKM_DES_ECB",
+        "CKM_DES_ECB_ENCRYPT_DATA",
+        "CKM_DES_KEY_GEN",
+        "CKM_DH_PKCS_DERIVE",
+        "CKM_DH_PKCS_KEY_PAIR_GEN",
+        "CKM_DH_PKCS_PARAMETER_GEN",
+        "CKM_DSA",
+        "CKM_DSA_KEY_PAIR_GEN",
+        "CKM_DSA_PARAMETER_GEN",
+        "CKM_DSA_SHA1",
+        "CKM_DSA_SHA224",
+        "CKM_DSA_SHA256",
+        "CKM_DSA_SHA384",
+        "CKM_DSA_SHA512",
+        "CKM_ECDH1_DERIVE",
+        "CKM_ECDSA",
+        "CKM_ECDSA_KEY_PAIR_GEN",
+        "CKM_EC_EDWARDS_KEY_PAIR_GEN",
+        "CKM_EC_KEY_PAIR_GEN",
+        "CKM_EDDSA",
+        "CKM_GENERIC_SECRET_KEY_GEN",
+        "CKM_MD5",
+        "CKM_MD5_HMAC",
+        "CKM_MD5_RSA_PKCS",
+        "CKM_RSA_PKCS",
+        "CKM_RSA_PKCS_KEY_PAIR_GEN",
+        "CKM_RSA_PKCS_OAEP",
+        "CKM_RSA_PKCS_PSS",
+        "CKM_RSA_X_509",
+        "CKM_SHA1_RSA_PKCS",
+        "CKM_SHA1_RSA_PKCS_PSS",
+        "CKM_SHA224",
+        "CKM_SHA224_HMAC",
+        "CKM_SHA224_RSA_PKCS",
+        "CKM_SHA224_RSA_PKCS_PSS",
+        "CKM_SHA256",
+        "CKM_SHA256_HMAC",
+        "CKM_SHA256_RSA_PKCS",
+        "CKM_SHA256_RSA_PKCS_PSS",
+        "CKM_SHA384",
+        "CKM_SHA384_HMAC",
+        "CKM_SHA384_RSA_PKCS",
+        "CKM_SHA384_RSA_PKCS_PSS",
+        "CKM_SHA512",
+        "CKM_SHA512_HMAC",
+        "CKM_SHA512_RSA_PKCS",
+        "CKM_SHA512_RSA_PKCS_PSS",
+        "CKM_SHA_1",
+        "CKM_SHA_1_HMAC"
+      ],
+      "selected_names": [],
+      "selection_rejected_names": [],
+      "attempted_names": [
+        "CKM_AES_CBC_PAD",
+        "CKM_AES_KEY_GEN"
+      ],
+      "invoked": 2,
+      "invoked_names": [
+        "CKM_AES_CBC_PAD",
+        "CKM_AES_KEY_GEN"
+      ],
+      "invoked_counts": {
+        "CKM_AES_CBC_PAD": 2,
+        "CKM_AES_KEY_GEN": 1
+      },
+      "not_invoked": 69,
+      "not_invoked_names": [
+        "CKM_AES_CBC",
+        "CKM_AES_CBC_ENCRYPT_DATA",
+        "CKM_AES_CMAC",
+        "CKM_AES_CTR",
+        "CKM_AES_ECB",
+        "CKM_AES_ECB_ENCRYPT_DATA",
+        "CKM_AES_GCM",
+        "CKM_AES_KEY_WRAP",
+        "CKM_AES_KEY_WRAP_PAD",
+        "CKM_DES2_KEY_GEN",
+        "CKM_DES3_CBC",
+        "CKM_DES3_CBC_ENCRYPT_DATA",
+        "CKM_DES3_CBC_PAD",
+        "CKM_DES3_CMAC",
+        "CKM_DES3_ECB",
+        "CKM_DES3_ECB_ENCRYPT_DATA",
+        "CKM_DES3_KEY_GEN",
+        "CKM_DES_CBC",
+        "CKM_DES_CBC_ENCRYPT_DATA",
+        "CKM_DES_CBC_PAD",
+        "CKM_DES_ECB",
+        "CKM_DES_ECB_ENCRYPT_DATA",
+        "CKM_DES_KEY_GEN",
+        "CKM_DH_PKCS_DERIVE",
+        "CKM_DH_PKCS_KEY_PAIR_GEN",
+        "CKM_DH_PKCS_PARAMETER_GEN",
+        "CKM_DSA",
+        "CKM_DSA_KEY_PAIR_GEN",
+        "CKM_DSA_PARAMETER_GEN",
+        "CKM_DSA_SHA1",
+        "CKM_DSA_SHA224",
+        "CKM_DSA_SHA256",
+        "CKM_DSA_SHA384",
+        "CKM_DSA_SHA512",
+        "CKM_ECDH1_DERIVE",
+        "CKM_ECDSA",
+        "CKM_ECDSA_KEY_PAIR_GEN",
+        "CKM_EC_EDWARDS_KEY_PAIR_GEN",
+        "CKM_EC_KEY_PAIR_GEN",
+        "CKM_EDDSA",
+        "CKM_GENERIC_SECRET_KEY_GEN",
+        "CKM_MD5",
+        "CKM_MD5_HMAC",
+        "CKM_MD5_RSA_PKCS",
+        "CKM_RSA_PKCS",
+        "CKM_RSA_PKCS_KEY_PAIR_GEN",
+        "CKM_RSA_PKCS_OAEP",
+        "CKM_RSA_PKCS_PSS",
+        "CKM_RSA_X_509",
+        "CKM_SHA1_RSA_PKCS",
+        "CKM_SHA1_RSA_PKCS_PSS",
+        "CKM_SHA224",
+        "CKM_SHA224_HMAC",
+        "CKM_SHA224_RSA_PKCS",
+        "CKM_SHA224_RSA_PKCS_PSS",
+        "CKM_SHA256",
+        "CKM_SHA256_HMAC",
+        "CKM_SHA256_RSA_PKCS",
+        "CKM_SHA256_RSA_PKCS_PSS",
+        "CKM_SHA384",
+        "CKM_SHA384_HMAC",
+        "CKM_SHA384_RSA_PKCS",
+        "CKM_SHA384_RSA_PKCS_PSS",
+        "CKM_SHA512",
+        "CKM_SHA512_HMAC",
+        "CKM_SHA512_RSA_PKCS",
+        "CKM_SHA512_RSA_PKCS_PSS",
+        "CKM_SHA_1",
+        "CKM_SHA_1_HMAC"
+      ],
+      "invoked_detail": [],
+      "invoked_detail_counts": {},
+      "accepted_names": [
+        "CKM_AES_CBC_PAD",
+        "CKM_AES_KEY_GEN"
+      ],
+      "rejected_cleanly_names": [],
+      "skipped_by_capability_names": [],
+      "crashed_names": [],
+      "timeout_names": []
+    }
+  },
+  "call_counters": {
+    "complete": true,
+    "total_calls": 256,
+    "by_module": {
+      "total_calls": 256,
+      "by_module": {
+        "/usr/lib/softhsm/libsofthsm2.so": {
+          "calls": 256,
+          "buckets": {
+            "module_init": {
+              "calls": 12,
+              "by_fn": {
+                "C_Finalize": {
+                  "calls": 4,
+                  "by_rv": {
+                    "0": {
+                      "name": "CKR_OK",
+                      "count": 4
+                    }
+                  }
+                },
+                "C_GetFunctionList": {
+                  "calls": 4,
+                  "by_rv": {
+                    "0": {
+                      "name": "CKR_OK",
+                      "count": 4
+                    }
+                  }
+                },
+                "C_Initialize": {
+                  "calls": 4,
+                  "by_rv": {
+                    "0": {
+                      "name": "CKR_OK",
+                      "count": 4
+                    }
+                  }
+                }
+              }
+            },
+            "preflight": {
+              "calls": 85,
+              "by_fn": {
+                "C_CloseSession": {
+                  "calls": 1,
+                  "by_rv": {
+                    "0": {
+                      "name": "CKR_OK",
+                      "count": 1
+                    }
+                  }
+                },
+                "C_Finalize": {
+                  "calls": 1,
+                  "by_rv": {
+                    "0": {
+                      "name": "CKR_OK",
+                      "count": 1
+                    }
+                  }
+                },
+                "C_GetFunctionList": {
+                  "calls": 2,
+                  "by_rv": {
+                    "0": {
+                      "name": "CKR_OK",
+                      "count": 2
+                    }
+                  }
+                },
+                "C_GetMechanismInfo": {
+                  "calls": 70,
+                  "by_rv": {
+                    "0": {
+                      "name": "CKR_OK",
+                      "count": 70
+                    }
+                  }
+                },
+                "C_GetMechanismList": {
+                  "calls": 2,
+                  "by_rv": {
+                    "0": {
+                      "name": "CKR_OK",
+                      "count": 2
+                    }
+                  }
+                },
+                "C_GetSlotList": {
+                  "calls": 4,
+                  "by_rv": {
+                    "0": {
+                      "name": "CKR_OK",
+                      "count": 4
+                    }
+                  }
+                },
+                "C_Initialize": {
+                  "calls": 2,
+                  "by_rv": {
+                    "0": {
+                      "name": "CKR_OK",
+                      "count": 2
+                    }
+                  }
+                },
+                "C_Login": {
+                  "calls": 1,
+                  "by_rv": {
+                    "0": {
+                      "name": "CKR_OK",
+                      "count": 1
+                    }
+                  }
+                },
+                "C_Logout": {
+                  "calls": 1,
+                  "by_rv": {
+                    "0": {
+                      "name": "CKR_OK",
+                      "count": 1
+                    }
+                  }
+                },
+                "C_OpenSession": {
+                  "calls": 1,
+                  "by_rv": {
+                    "0": {
+                      "name": "CKR_OK",
+                      "count": 1
+                    }
+                  }
+                }
+              }
+            },
+            "session_provisioning": {
+              "calls": 68,
+              "by_fn": {
+                "C_GetSlotList": {
+                  "calls": 34,
+                  "by_rv": {
+                    "0": {
+                      "name": "CKR_OK",
+                      "count": 34
+                    }
+                  }
+                },
+                "C_Login": {
+                  "calls": 17,
+                  "by_rv": {
+                    "0": {
+                      "name": "CKR_OK",
+                      "count": 17
+                    }
+                  }
+                },
+                "C_OpenSession": {
+                  "calls": 17,
+                  "by_rv": {
+                    "0": {
+                      "name": "CKR_OK",
+                      "count": 17
+                    }
+                  }
+                }
+              }
+            },
+            "setup_teardown": {
+              "calls": 43,
+              "by_fn": {
+                "C_CloseSession": {
+                  "calls": 17,
+                  "by_rv": {
+                    "0": {
+                      "name": "CKR_OK",
+                      "count": 17
+                    }
+                  }
+                },
+                "C_GetFunctionList": {
+                  "calls": 1,
+                  "by_rv": {
+                    "0": {
+                      "name": "CKR_OK",
+                      "count": 1
+                    }
+                  }
+                },
+                "C_GetMechanismList": {
+                  "calls": 8,
+                  "by_rv": {
+                    "0": {
+                      "name": "CKR_OK",
+                      "count": 8
+                    }
+                  }
+                },
+                "C_Logout": {
+                  "calls": 17,
+                  "by_rv": {
+                    "0": {
+                      "name": "CKR_OK",
+                      "count": 17
+                    }
+                  }
+                }
+              }
+            },
+            "test": {
+              "calls": 48,
+              "by_fn": {
+                "C_Decrypt": {
+                  "calls": 2,
+                  "by_rv": {
+                    "0": {
+                      "name": "CKR_OK",
+                      "count": 2
+                    }
+                  }
+                },
+                "C_DecryptInit": {
+                  "calls": 1,
+                  "by_rv": {
+                    "0": {
+                      "name": "CKR_OK",
+                      "count": 1
+                    }
+                  },
+                  "by_mechanism": {
+                    "0x00001085": {
+                      "name": "CKM_AES_CBC_PAD",
+                      "calls": 1,
+                      "by_rv": {
+                        "0": {
+                          "name": "CKR_OK",
+                          "count": 1
+                        }
+                      }
+                    }
+                  }
+                },
+                "C_DestroyObject": {
+                  "calls": 1,
+                  "by_rv": {
+                    "0": {
+                      "name": "CKR_OK",
+                      "count": 1
+                    }
+                  }
+                },
+                "C_Encrypt": {
+                  "calls": 2,
+                  "by_rv": {
+                    "0": {
+                      "name": "CKR_OK",
+                      "count": 2
+                    }
+                  }
+                },
+                "C_EncryptInit": {
+                  "calls": 1,
+                  "by_rv": {
+                    "0": {
+                      "name": "CKR_OK",
+                      "count": 1
+                    }
+                  },
+                  "by_mechanism": {
+                    "0x00001085": {
+                      "name": "CKM_AES_CBC_PAD",
+                      "calls": 1,
+                      "by_rv": {
+                        "0": {
+                          "name": "CKR_OK",
+                          "count": 1
+                        }
+                      }
+                    }
+                  }
+                },
+                "C_GenerateKey": {
+                  "calls": 1,
+                  "by_rv": {
+                    "0": {
+                      "name": "CKR_OK",
+                      "count": 1
+                    }
+                  },
+                  "by_mechanism": {
+                    "0x00001080": {
+                      "name": "CKM_AES_KEY_GEN",
+                      "calls": 1,
+                      "by_rv": {
+                        "0": {
+                          "name": "CKR_OK",
+                          "count": 1
+                        }
+                      }
+                    }
+                  }
+                },
+                "C_GenerateRandom": {
+                  "calls": 5,
+                  "by_rv": {
+                    "0": {
+                      "name": "CKR_OK",
+                      "count": 5
+                    }
+                  }
+                },
+                "C_GetMechanismInfo": {
+                  "calls": 10,
+                  "by_rv": {
+                    "0": {
+                      "name": "CKR_OK",
+                      "count": 10
+                    }
+                  }
+                },
+                "C_GetMechanismList": {
+                  "calls": 16,
+                  "by_rv": {
+                    "0": {
+                      "name": "CKR_OK",
+                      "count": 16
+                    }
+                  }
+                },
+                "C_GetSlotList": {
+                  "calls": 6,
+                  "by_rv": {
+                    "0": {
+                      "name": "CKR_OK",
+                      "count": 6
+                    }
+                  }
+                },
+                "C_GetTokenInfo": {
+                  "calls": 3,
+                  "by_rv": {
+                    "0": {
+                      "name": "CKR_OK",
+                      "count": 3
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "probes_lost": 0,
+    "by_process": [
+      {
+        "pid": 2796,
+        "isolation": "none",
+        "total_calls": 76,
+        "complete": true,
+        "worker_uuid": "7ab506d6844c425a93908c039c77bb3b",
+        "role": "preflight"
+      },
+      {
+        "pid": 2797,
+        "isolation": "none",
+        "total_calls": 9,
+        "complete": true,
+        "worker_uuid": "4eb443773435438b8cbc7533804ba3e3",
+        "role": "preflight"
+      },
+      {
+        "pid": 2807,
+        "isolation": "auto",
+        "total_calls": 37,
+        "complete": true,
+        "worker_uuid": "c82a6bc692f74f1b8b10c990b817c5b3"
+      },
+      {
+        "pid": 2821,
+        "isolation": "auto",
+        "total_calls": 18,
+        "complete": true,
+        "worker_uuid": "f7a09fc5bea140b096067d2d12e7e5b1"
+      },
+      {
+        "pid": 2934,
+        "isolation": "auto",
+        "total_calls": 54,
+        "complete": true,
+        "worker_uuid": "e82396f6b38d4918a9439e7bd62cd267"
+      },
+      {
+        "pid": 2943,
+        "isolation": "auto",
+        "total_calls": 62,
+        "complete": true,
+        "worker_uuid": "945b5fe4afee4c9dad3848688b571b97"
+      }
+    ],
+    "by_round": {
+      "20261203T101850821790Z-p2795-670d75b7": {
+        "complete": true,
+        "total_calls": 256,
+        "by_module": {
+          "total_calls": 256,
+          "by_module": {
+            "/usr/lib/softhsm/libsofthsm2.so": {
+              "calls": 256,
+              "buckets": {
+                "module_init": {
+                  "calls": 12,
+                  "by_fn": {
+                    "C_Finalize": {
+                      "calls": 4,
+                      "by_rv": {
+                        "0": {
+                          "name": "CKR_OK",
+                          "count": 4
+                        }
+                      }
+                    },
+                    "C_GetFunctionList": {
+                      "calls": 4,
+                      "by_rv": {
+                        "0": {
+                          "name": "CKR_OK",
+                          "count": 4
+                        }
+                      }
+                    },
+                    "C_Initialize": {
+                      "calls": 4,
+                      "by_rv": {
+                        "0": {
+                          "name": "CKR_OK",
+                          "count": 4
+                        }
+                      }
+                    }
+                  }
+                },
+                "preflight": {
+                  "calls": 85,
+                  "by_fn": {
+                    "C_CloseSession": {
+                      "calls": 1,
+                      "by_rv": {
+                        "0": {
+                          "name": "CKR_OK",
+                          "count": 1
+                        }
+                      }
+                    },
+                    "C_Finalize": {
+                      "calls": 1,
+                      "by_rv": {
+                        "0": {
+                          "name": "CKR_OK",
+                          "count": 1
+                        }
+                      }
+                    },
+                    "C_GetFunctionList": {
+                      "calls": 2,
+                      "by_rv": {
+                        "0": {
+                          "name": "CKR_OK",
+                          "count": 2
+                        }
+                      }
+                    },
+                    "C_GetMechanismInfo": {
+                      "calls": 70,
+                      "by_rv": {
+                        "0": {
+                          "name": "CKR_OK",
+                          "count": 70
+                        }
+                      }
+                    },
+                    "C_GetMechanismList": {
+                      "calls": 2,
+                      "by_rv": {
+                        "0": {
+                          "name": "CKR_OK",
+                          "count": 2
+                        }
+                      }
+                    },
+                    "C_GetSlotList": {
+                      "calls": 4,
+                      "by_rv": {
+                        "0": {
+                          "name": "CKR_OK",
+                          "count": 4
+                        }
+                      }
+                    },
+                    "C_Initialize": {
+                      "calls": 2,
+                      "by_rv": {
+                        "0": {
+                          "name": "CKR_OK",
+                          "count": 2
+                        }
+                      }
+                    },
+                    "C_Login": {
+                      "calls": 1,
+                      "by_rv": {
+                        "0": {
+                          "name": "CKR_OK",
+                          "count": 1
+                        }
+                      }
+                    },
+                    "C_Logout": {
+                      "calls": 1,
+                      "by_rv": {
+                        "0": {
+                          "name": "CKR_OK",
+                          "count": 1
+                        }
+                      }
+                    },
+                    "C_OpenSession": {
+                      "calls": 1,
+                      "by_rv": {
+                        "0": {
+                          "name": "CKR_OK",
+                          "count": 1
+                        }
+                      }
+                    }
+                  }
+                },
+                "session_provisioning": {
+                  "calls": 68,
+                  "by_fn": {
+                    "C_GetSlotList": {
+                      "calls": 34,
+                      "by_rv": {
+                        "0": {
+                          "name": "CKR_OK",
+                          "count": 34
+                        }
+                      }
+                    },
+                    "C_Login": {
+                      "calls": 17,
+                      "by_rv": {
+                        "0": {
+                          "name": "CKR_OK",
+                          "count": 17
+                        }
+                      }
+                    },
+                    "C_OpenSession": {
+                      "calls": 17,
+                      "by_rv": {
+                        "0": {
+                          "name": "CKR_OK",
+                          "count": 17
+                        }
+                      }
+                    }
+                  }
+                },
+                "setup_teardown": {
+                  "calls": 43,
+                  "by_fn": {
+                    "C_CloseSession": {
+                      "calls": 17,
+                      "by_rv": {
+                        "0": {
+                          "name": "CKR_OK",
+                          "count": 17
+                        }
+                      }
+                    },
+                    "C_GetFunctionList": {
+                      "calls": 1,
+                      "by_rv": {
+                        "0": {
+                          "name": "CKR_OK",
+                          "count": 1
+                        }
+                      }
+                    },
+                    "C_GetMechanismList": {
+                      "calls": 8,
+                      "by_rv": {
+                        "0": {
+                          "name": "CKR_OK",
+                          "count": 8
+                        }
+                      }
+                    },
+                    "C_Logout": {
+                      "calls": 17,
+                      "by_rv": {
+                        "0": {
+                          "name": "CKR_OK",
+                          "count": 17
+                        }
+                      }
+                    }
+                  }
+                },
+                "test": {
+                  "calls": 48,
+                  "by_fn": {
+                    "C_Decrypt": {
+                      "calls": 2,
+                      "by_rv": {
+                        "0": {
+                          "name": "CKR_OK",
+                          "count": 2
+                        }
+                      }
+                    },
+                    "C_DecryptInit": {
+                      "calls": 1,
+                      "by_rv": {
+                        "0": {
+                          "name": "CKR_OK",
+                          "count": 1
+                        }
+                      },
+                      "by_mechanism": {
+                        "0x00001085": {
+                          "name": "CKM_AES_CBC_PAD",
+                          "calls": 1,
+                          "by_rv": {
+                            "0": {
+                              "name": "CKR_OK",
+                              "count": 1
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "C_DestroyObject": {
+                      "calls": 1,
+                      "by_rv": {
+                        "0": {
+                          "name": "CKR_OK",
+                          "count": 1
+                        }
+                      }
+                    },
+                    "C_Encrypt": {
+                      "calls": 2,
+                      "by_rv": {
+                        "0": {
+                          "name": "CKR_OK",
+                          "count": 2
+                        }
+                      }
+                    },
+                    "C_EncryptInit": {
+                      "calls": 1,
+                      "by_rv": {
+                        "0": {
+                          "name": "CKR_OK",
+                          "count": 1
+                        }
+                      },
+                      "by_mechanism": {
+                        "0x00001085": {
+                          "name": "CKM_AES_CBC_PAD",
+                          "calls": 1,
+                          "by_rv": {
+                            "0": {
+                              "name": "CKR_OK",
+                              "count": 1
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "C_GenerateKey": {
+                      "calls": 1,
+                      "by_rv": {
+                        "0": {
+                          "name": "CKR_OK",
+                          "count": 1
+                        }
+                      },
+                      "by_mechanism": {
+                        "0x00001080": {
+                          "name": "CKM_AES_KEY_GEN",
+                          "calls": 1,
+                          "by_rv": {
+                            "0": {
+                              "name": "CKR_OK",
+                              "count": 1
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "C_GenerateRandom": {
+                      "calls": 5,
+                      "by_rv": {
+                        "0": {
+                          "name": "CKR_OK",
+                          "count": 5
+                        }
+                      }
+                    },
+                    "C_GetMechanismInfo": {
+                      "calls": 10,
+                      "by_rv": {
+                        "0": {
+                          "name": "CKR_OK",
+                          "count": 10
+                        }
+                      }
+                    },
+                    "C_GetMechanismList": {
+                      "calls": 16,
+                      "by_rv": {
+                        "0": {
+                          "name": "CKR_OK",
+                          "count": 16
+                        }
+                      }
+                    },
+                    "C_GetSlotList": {
+                      "calls": 6,
+                      "by_rv": {
+                        "0": {
+                          "name": "CKR_OK",
+                          "count": 6
+                        }
+                      }
+                    },
+                    "C_GetTokenInfo": {
+                      "calls": 3,
+                      "by_rv": {
+                        "0": {
+                          "name": "CKR_OK",
+                          "count": 3
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "probes_lost": 0,
+        "by_process": [
+          {
+            "pid": 2796,
+            "isolation": "none",
+            "total_calls": 76,
+            "complete": true,
+            "worker_uuid": "7ab506d6844c425a93908c039c77bb3b",
+            "role": "preflight"
+          },
+          {
+            "pid": 2797,
+            "isolation": "none",
+            "total_calls": 9,
+            "complete": true,
+            "worker_uuid": "4eb443773435438b8cbc7533804ba3e3",
+            "role": "preflight"
+          },
+          {
+            "pid": 2807,
+            "isolation": "auto",
+            "total_calls": 37,
+            "complete": true,
+            "worker_uuid": "c82a6bc692f74f1b8b10c990b817c5b3"
+          },
+          {
+            "pid": 2821,
+            "isolation": "auto",
+            "total_calls": 18,
+            "complete": true,
+            "worker_uuid": "f7a09fc5bea140b096067d2d12e7e5b1"
+          },
+          {
+            "pid": 2934,
+            "isolation": "auto",
+            "total_calls": 54,
+            "complete": true,
+            "worker_uuid": "e82396f6b38d4918a9439e7bd62cd267"
+          },
+          {
+            "pid": 2943,
+            "isolation": "auto",
+            "total_calls": 62,
+            "complete": true,
+            "worker_uuid": "945b5fe4afee4c9dad3848688b571b97"
+          }
+        ]
+      }
+    }
+  },
+  "provenance": {
+    "framework": {
+      "version": "0.3.2",
+      "dirty": false,
+      "source": "package"
+    },
+    "test_data": [
+      {
+        "name": "wycheproof",
+        "repo": "C2SP/wycheproof",
+        "commit": "65ca494727a52944c204441c860b039e6786b99b",
+        "archive_sha256": "5a0cdcbf5550d7a67602bee4690edbd79e6ef7a12b6d3250fbc339d5735e06f2",
+        "present": false
+      },
+      {
+        "name": "cctv",
+        "repo": "C2SP/CCTV",
+        "commit": "b88c4b206254ac543df240097e0f1fcc6a664821",
+        "archive_sha256": "a7080633005170ccfed2a13c3bffdf4befe0052964d9792bfb43673954935601",
+        "present": false
+      },
+      {
+        "name": "acvp",
+        "repo": "usnistgov/ACVP-Server",
+        "commit": "975de31eb83d87039ec88934fdc47d8c312b892d",
+        "archive_sha256": "028f0d06f49d0f6cd7f69ae693623f93fc7d2edf29d2fa11465bc865dad6f278",
+        "present": false
+      },
+      {
+        "name": "x509-limbo",
+        "repo": "C2SP/x509-limbo",
+        "commit": "519f4bcf6a31d20e1b7011a0586e233dbbd3e732",
+        "archive_sha256": "eb712a77ca6dcee4cb74da108fce8156bde67d47fcf141dde7b3afd069e24da4",
+        "present": false
+      }
+    ],
+    "environment": {
+      "interface": "2.40",
+      "slots": 2,
+      "mechanisms": 70
+    }
+  }
+}

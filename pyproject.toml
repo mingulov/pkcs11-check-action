@@ -1,0 +1,13 @@
+# Dev tooling only: the action ships scripts/, it is not a Python package.
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["conftest", "report", "vectors"]
