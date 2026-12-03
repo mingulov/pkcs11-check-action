@@ -1,0 +1,48 @@
+# Store the report of each release on its GitHub Release (pkcs11-check-<identity>.zip), compared
+# with the previous release. Release assets do not expire, so `baseline: release` in
+# compare-over-time.yml keeps finding it. The release must exist when the job attaches; this
+# example creates it from the tag first (skip that step if your release process already does).
+# The job id and the action inputs match compare-over-time.yml, so the identities match.
+name: pkcs11-check (release evidence)
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write # create the release and attach the report
+  actions: read # find the previous release's report if it is a run artifact
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install SoftHSM2 and create a token
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y softhsm2
+          mkdir -p "$RUNNER_TEMP/tokens"
+          printf 'directories.tokendir = %s\nobjectstore.backend = file\n' "$RUNNER_TEMP/tokens" \
+            > "$RUNNER_TEMP/softhsm2.conf"
+          echo "SOFTHSM2_CONF=$RUNNER_TEMP/softhsm2.conf" >> "$GITHUB_ENV"
+          SOFTHSM2_CONF="$RUNNER_TEMP/softhsm2.conf" softhsm2-util \
+            --init-token --slot 0 --label ci --so-pin 87654321 --pin 1234
+
+      - uses: mingulov/pkcs11-check-action@v1
+        id: check
+        with:
+          module: /usr/lib/softhsm/libsofthsm2.so
+          baseline: release # the previous v* release; this tag is never its own reference
+          fail-on-findings: false # evidence, not a gate
+          pkcs11-check-version: "0.3.2"
+
+      - name: Create the release if it does not exist yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --verify-tag --generate-notes
+
+      - uses: mingulov/pkcs11-check-action/attach@v1
+        with:
+          report-dir: ${{ steps.check.outputs.report-dir }}
+          identity: ${{ steps.check.outputs.identity }}

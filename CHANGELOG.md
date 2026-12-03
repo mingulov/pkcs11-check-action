@@ -1,5 +1,34 @@
 # Changelog
 
+## v1.1.0 (unreleased)
+
+Comparisons over time, release evidence, and an early warning for tool changes.
+
+### Added
+
+- `baseline` keywords: `branch` / `branch:<name>` compare with the same check's report from
+  the target (or named) branch's latest trusted run; `release` / `release:<glob>` with the
+  newest matching release (a report attached to the release first, then the tag's run). A
+  missing reference is a warning and does not gate. Needs `permissions: actions: read`.
+- `identity` output: a stable identity per check (job, OS, architecture, inputs, matrix leg,
+  call). Default artifact names now start with it: `pkcs11-check-<identity>--<unique>`.
+- `attach` sub-action (`mingulov/pkcs11-check-action/attach@v1`): store a report on a GitHub
+  Release as `pkcs11-check-<identity>.zip`.
+- Examples: compare over time, release evidence.
+
+### Changed
+
+- A baseline made by a different pkcs11-check version is still compared and shown, but no
+  longer gates.
+- The install step fails clearly for pkcs11-check older than 0.3.2.
+- Default artifact names changed shape (see `identity`); set `artifact-name` if another job
+  downloads the report by a fixed name.
+
+### Project
+
+- Weekly canary against pkcs11-check `main`; CI cancels superseded pull-request runs, runs
+  weekly, and shares one SoftHSM token setup.
+
 ## v1.0.0 (unreleased)
 
 First stable release: a small action around a smart tool. The action wires pkcs11-check into a
