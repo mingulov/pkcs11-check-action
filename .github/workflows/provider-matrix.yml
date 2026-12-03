@@ -20,6 +20,9 @@ on:
     - cron: "23 4 * * 1" # weekly Monday - fork-health signal
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   provider:
     name: ${{ matrix.provider }}
@@ -69,7 +72,7 @@ jobs:
             marker: "not security"
             match: "test_encrypt or test_sign or test_digest"
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # --- softhsm2-apt: system SoftHSM2, action sanity baseline ---
       - name: Setup SoftHSM2 (apt)
@@ -91,7 +94,7 @@ jobs:
       # --- softhsm2-fork: build mingulov/SoftHSMv2 from source ---
       - name: Checkout SoftHSMv2 fork
         if: matrix.provider == 'softhsm2-fork'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: mingulov/SoftHSMv2
           path: fork-src
@@ -123,18 +126,18 @@ jobs:
       # --- kryoptic-fork: build mingulov/kryoptic from source ---
       - name: Checkout kryoptic fork
         if: matrix.provider == 'kryoptic-fork'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: mingulov/kryoptic
           path: fork-src
 
       - name: Install Rust
         if: matrix.provider == 'kryoptic-fork'
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
 
       - name: Cache cargo
         if: matrix.provider == 'kryoptic-fork'
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry

@@ -1,0 +1,15 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directories:
+      - "/"
+      - "/compare"
+      - "/.github/actions/context-probe"
+    schedule:
+      interval: weekly
+    # Let a release settle before adopting it (supply-chain hygiene).
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]

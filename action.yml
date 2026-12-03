@@ -139,7 +139,7 @@ runs:
 
     - name: Set up Python (private, caller's python untouched)
       id: py
-      uses: actions/setup-python@v7
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
       with:
         # Newest interpreter the tool officially supports (requires-python >=3.12).
         python-version: "3.13"
@@ -170,7 +170,7 @@ runs:
     - name: Restore test vectors from cache
       id: vrestore
       if: steps.vplan.outputs.vectors == 'missing'
-      uses: actions/cache/restore@v6
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.vplan.outputs.data-dir }}
         key: ${{ steps.vplan.outputs.key }}
@@ -193,7 +193,7 @@ runs:
       if: steps.vfetch.outputs.vectors == 'fetched'
       # Concurrent matrix legs race to save the same key; only one wins, which is fine.
       continue-on-error: true
-      uses: actions/cache/save@v6
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.vplan.outputs.data-dir }}
         key: ${{ steps.vplan.outputs.key }}
@@ -263,7 +263,7 @@ runs:
     - name: Upload report
       id: upload
       if: always() && inputs.upload-artifacts == 'true' && steps.prepare.outputs.report-dir != ''
-      uses: actions/upload-artifact@v7
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: ${{ steps.prepare.outputs.artifact-name }}
         path: |
