@@ -9,7 +9,10 @@ section, never to a failed step.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+import os
+import sys
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
 COUNT_KEYS = (
@@ -140,3 +143,332 @@ def read_quality(quality_path: Path) -> tuple[list[tuple[int, str, str]], list[s
         [str(item)[:200] for item in warnings_raw[:10]] if isinstance(warnings_raw, list) else []
     )
     return rows, warnings
+
+
+# --- baseline and provenance helpers -------------------------------------------------
+
+
+def resolve_results_path(path: Path) -> Path:
+    """A directory (e.g. a downloaded artifact) means its results.json."""
+    return path / "results.json" if path.is_dir() else path
+
+
+def baseline_shape_ok(path: Path) -> bool:
+    """True only for a JSON object with a dict summary and a list of units."""
+    doc = _read_json(path)
+    return (
+        isinstance(doc, dict)
+        and isinstance(doc.get("summary"), dict)
+        and isinstance(doc.get("units"), list)
+    )
+
+
+def _provenance(results_path: Path) -> dict:
+    doc = _read_json(results_path)
+    prov = doc.get("provenance") if isinstance(doc, dict) else None
+    return prov if isinstance(prov, dict) else {}
+
+
+def tool_version_of(results_path: Path) -> str | None:
+    """provenance.framework.version of a results.json, if recorded."""
+    framework = _provenance(results_path).get("framework")
+    version = framework.get("version") if isinstance(framework, dict) else None
+    return version if isinstance(version, str) else None
+
+
+def missing_vectors(results_path: Path, requested: list[str]) -> list[str]:
+    """Requested vector sources the run reports as not present."""
+    entries = _provenance(results_path).get("test_data")
+    absent = set()
+    if isinstance(entries, list):
+        for entry in entries:
+            if isinstance(entry, dict) and entry.get("present") is False:
+                absent.add(entry.get("name"))
+    return [name for name in requested if name in absent]
+
+
+def doctor_tail(path: Path, lines: int = 40) -> str:
+    """Last `lines` lines of the doctor transcript, or '' when absent."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    return "\n".join(text.splitlines()[-lines:])
+
+
+# --- failure policy ------------------------------------------------------------------
+
+
+def decide(
+    exit_code: str,
+    fail_on_findings: bool,
+    baseline_set: bool,
+    baseline_exit: str,
+    incomplete: bool,
+) -> tuple[int, str]:
+    """Final step verdict: (process exit code, message). See the design's policy table."""
+    code = exit_code.strip()
+    gating = baseline_set or fail_on_findings
+    if not code:
+        return 1, "pkcs11-check did not run (a previous step failed)"
+    if code in ("2", "3"):
+        return int(code), f"pkcs11-check could not produce evidence (exit {code})"
+    if code not in ("0", "1"):
+        return 2, f"pkcs11-check returned an unexpected exit code {code}"
+    if baseline_set and baseline_exit not in ("0", "1"):
+        return 2, "baseline comparison invalid (see the baseline-compare.txt report file)"
+    if incomplete and gating:
+        return 1, "run incomplete: evidence lost (see the job summary)"
+    if baseline_set:
+        if baseline_exit == "1":
+            if fail_on_findings:
+                return 1, "regressions vs baseline"
+            return 0, "regressions vs baseline (not gating: fail-on-findings is false)"
+        return 0, "no regressions vs baseline"
+    if code == "1":
+        if fail_on_findings:
+            return 1, "findings (fail-on-findings is true)"
+        return 0, "findings (fail-on-findings is false)"
+    return 0, "clean"
+
+
+# --- job summary ---------------------------------------------------------------------
+
+_FAILING_SUMMARY_CAP = 20
+_FAILING_ANNOTATION_CAP = 10
+_EXCERPT_LINES = 60
+
+
+@dataclass
+class SummaryContext:
+    result: str
+    exit_code: str
+    counts: dict[str, int]
+    incomplete: bool
+    module: str
+    slot: str
+    marker: str
+    tool_version: str
+    failing: list[str]
+    skip_rows: list[tuple[int, str, str]]
+    warnings: list[str]
+    doctor_failed: bool
+    doctor_text: str
+    baseline_path: str
+    baseline_exit: str
+    baseline_text: str
+    baseline_version: str | None
+    vectors: str
+    missing_vectors: list[str]
+
+
+def _basename(path: str) -> str:
+    return path.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1] or path
+
+
+def _code(text: str) -> str:
+    return "`" + text.replace("`", "") + "`"
+
+
+def build_summary(ctx: SummaryContext) -> str:
+    """Markdown for $GITHUB_STEP_SUMMARY."""
+    out = [f"## pkcs11-check: {ctx.result} (exit {ctx.exit_code or 'n/a'})", ""]
+    if ctx.incomplete:
+        out += [
+            "> **Run incomplete:** some evidence could not be verified or was lost; "
+            "treat the counts as a lower bound.",
+            "",
+        ]
+    marker = ctx.marker or "(full collection)"
+    out += [
+        f"{_code(_basename(ctx.module))} · slot {ctx.slot or '0'} · marker {_code(marker)}"
+        f" · pkcs11-check {ctx.tool_version or '?'} · vectors: {ctx.vectors}",
+        "",
+        "| outcome | count |",
+        "|---|---|",
+    ]
+    out += [f"| {key} | {value} |" for key, value in ctx.counts.items()]
+    if ctx.failing:
+        out += ["", "### Failing tests", ""]
+        out += [f"- {_code(n)}" for n in ctx.failing[:_FAILING_SUMMARY_CAP]]
+        if len(ctx.failing) > _FAILING_SUMMARY_CAP:
+            out.append(f"- …and {len(ctx.failing) - _FAILING_SUMMARY_CAP} more")
+    if ctx.skip_rows:
+        out += ["", "### Top skip reasons", "", "| count | category | reason |", "|---|---|---|"]
+        out += [
+            f"| {count} | {escape_cell(category)} | {escape_cell(reason)} |"
+            for count, category, reason in ctx.skip_rows
+        ]
+    if ctx.warnings:
+        out += ["", "### Data-quality warnings", ""]
+        out += [f"- {escape_cell(w)}" for w in ctx.warnings]
+    if ctx.missing_vectors:
+        out += [
+            "",
+            "**Vectors requested but not visible to the run:** "
+            + ", ".join(ctx.missing_vectors),
+        ]
+    if ctx.baseline_path:
+        verdict = {"0": "no regressions", "1": "regressions found"}.get(
+            ctx.baseline_exit, "comparison invalid"
+        )
+        out += ["", "### Baseline comparison", "", f"{_code(ctx.baseline_path)}: {verdict}"]
+        if ctx.baseline_version and ctx.tool_version and ctx.baseline_version != ctx.tool_version:
+            out += [
+                "",
+                f"> Baseline was produced by pkcs11-check {ctx.baseline_version}, this run used "
+                f"{ctx.tool_version}: counts can change for reasons other than the provider. "
+                "Pin `pkcs11-check-version` when gating on a baseline.",
+            ]
+        if ctx.baseline_text:
+            excerpt = "\n".join(ctx.baseline_text.splitlines()[:_EXCERPT_LINES])
+            out += ["", "````text", excerpt, "````"]
+    if ctx.doctor_failed and ctx.doctor_text:
+        out += [
+            "",
+            "### Setup diagnosis (doctor)",
+            "",
+            "<details><summary>doctor output (last 40 lines)</summary>",
+            "",
+            "````text",
+            ctx.doctor_text,
+            "````",
+            "",
+            "</details>",
+        ]
+    return "\n".join(out) + "\n"
+
+
+# --- CLI -----------------------------------------------------------------------------
+
+
+def _append(path: str | None, text: str) -> None:
+    if path:
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(text)
+
+
+def _annotate(level: str, title: str, message: str) -> None:
+    print(f"::{level} title={title}::{escape_annotation(message)}", flush=True)
+
+
+def _summarize(env: Mapping[str, str]) -> int:
+    report_dir = Path(env.get("P11CA_REPORT_DIR") or ".")
+    results = report_dir / "results.json"
+    counts, incomplete = load_counts(results)
+    exit_code = env.get("P11CA_EXIT_CODE", "").strip()
+    result = result_from_exit(exit_code)
+    failing = failing_nodeids(report_dir / "report.jsonl", results)
+    skip_rows, warnings = read_quality(report_dir / "quality.json")
+    baseline = env.get("P11CA_BASELINE", "")
+    baseline_exit = env.get("P11CA_BASELINE_EXIT", "").strip()
+    regressions = {"1": "true", "0": "false"}.get(baseline_exit, "") if baseline else ""
+    requested = env.get("P11CA_FETCH_DATA", "").replace(",", " ").split()
+    vectors = env.get("P11CA_VECTORS") or "none"
+    try:
+        baseline_text = (report_dir / "baseline-compare.txt").read_text(
+            encoding="utf-8", errors="replace"
+        )
+    except OSError:
+        baseline_text = ""
+    ctx = SummaryContext(
+        result=result,
+        exit_code=exit_code,
+        counts=counts,
+        incomplete=incomplete,
+        module=env.get("P11CA_MODULE", ""),
+        slot=env.get("P11CA_SLOT", ""),
+        marker=env.get("P11CA_MARKER", ""),
+        tool_version=env.get("P11CA_TOOL_VERSION") or tool_version_of(results) or "",
+        failing=failing,
+        skip_rows=skip_rows,
+        warnings=warnings,
+        doctor_failed=env.get("P11CA_DOCTOR_OUTCOME") == "failure",
+        doctor_text=doctor_tail(report_dir / "doctor.txt"),
+        baseline_path=baseline,
+        baseline_exit=baseline_exit,
+        baseline_text=baseline_text,
+        baseline_version=tool_version_of(resolve_results_path(Path(baseline)))
+        if baseline
+        else None,
+        vectors=vectors,
+        missing_vectors=missing_vectors(results, requested) if requested else [],
+    )
+
+    lines = [f"{key}={value}" for key, value in counts.items()]
+    lines += [
+        f"result={result}",
+        f"incomplete={'true' if incomplete else 'false'}",
+        f"regressions={regressions}",
+        f"vectors={vectors}",
+    ]
+    _append(env.get("GITHUB_OUTPUT"), "\n".join(lines) + "\n")
+
+    level = "notice" if result == "pass" else "warning"
+    _annotate(
+        level,
+        "pkcs11-check results",
+        f"result={result} exit={exit_code or 'n/a'} "
+        + " ".join(f"{k}={v}" for k, v in counts.items()),
+    )
+    if failing:
+        shown = "; ".join(n[:160] for n in failing[:_FAILING_ANNOTATION_CAP])
+        extra = len(failing) - _FAILING_ANNOTATION_CAP
+        suffix = f" (+{extra} more)" if extra > 0 else ""
+        _annotate("warning", "pkcs11-check failing tests", shown + suffix)
+    if incomplete:
+        _annotate("warning", "pkcs11-check incomplete run", "some evidence was lost or unverified")
+    if ctx.missing_vectors:
+        _annotate(
+            "warning",
+            "pkcs11-check vectors",
+            "requested but not visible to the run: " + ", ".join(ctx.missing_vectors),
+        )
+    _append(env.get("GITHUB_STEP_SUMMARY"), build_summary(ctx))
+    return 0
+
+
+def _policy(env: Mapping[str, str]) -> int:
+    url = env.get("P11CA_ARTIFACT_URL", "")
+    if url:
+        _append(env.get("GITHUB_STEP_SUMMARY"), f"\nReport artifact: {url}\n")
+    code, message = decide(
+        env.get("P11CA_EXIT_CODE", ""),
+        env.get("P11CA_FAIL_ON_FINDINGS", "true") == "true",
+        bool(env.get("P11CA_BASELINE", "")),
+        env.get("P11CA_BASELINE_EXIT", "").strip(),
+        env.get("P11CA_INCOMPLETE", "") == "true",
+    )
+    if code:
+        print(f"::error::{escape_annotation(message)}", flush=True)
+    else:
+        print(f"pkcs11-check: {message}", flush=True)
+    return code
+
+
+def _baseline_check(path_arg: str) -> int:
+    path = resolve_results_path(Path(path_arg))
+    if baseline_shape_ok(path):
+        return 0
+    print(f"::error::baseline {escape_annotation(str(path))} is not a pkcs11-check results.json")
+    return 2
+
+
+def main(argv: list[str] | None = None) -> int:
+    # A Windows console code page must never turn a non-ASCII nodeid into a crash.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    args = sys.argv[1:] if argv is None else argv
+    command = args[0] if args else ""
+    if command == "summarize":
+        return _summarize(os.environ)
+    if command == "policy":
+        return _policy(os.environ)
+    if command == "baseline-check" and len(args) == 2:
+        return _baseline_check(args[1])
+    print("usage: report.py summarize | policy | baseline-check PATH", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
