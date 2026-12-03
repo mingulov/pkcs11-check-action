@@ -8,7 +8,7 @@
 # Usage:
 #   1. Create an EMPTY repo on GitHub (no README/license/gitignore),
 #      e.g. mingulov/pqctoday-hsm-action-test (private recommended).
-#   2. ./scripts/create-test-mirror.sh git@github.com:mingulov/pqctoday-hsm-action-test.git
+#   2. ./.github/scripts/create-test-mirror.sh git@github.com:mingulov/pqctoday-hsm-action-test.git
 #
 # The script clones pqctoday-hsm, adds .github/workflows/pkcs11-check.yml
 # from examples/pqctoday-hsm.yml on a branch, and pushes everything.
@@ -21,7 +21,7 @@ WORK="$(mktemp -d)"
 cleanup() { rm -rf "$WORK"; }
 trap cleanup EXIT
 
-ACTION_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ACTION_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 EXAMPLE="$ACTION_REPO/examples/pqctoday-hsm.yml"
 test -f "$EXAMPLE" || { echo "example workflow not found: $EXAMPLE"; exit 1; }
 

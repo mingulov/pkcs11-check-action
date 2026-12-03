@@ -24,8 +24,28 @@ jobs:
           "
       - name: Syntax check for helper scripts
         run: |
-          bash -n scripts/create-test-mirror.sh
-          python3 -m py_compile scripts/init_softhsm_token.py
+          bash -n .github/scripts/create-test-mirror.sh
+          python3 -m py_compile .github/scripts/init_softhsm_token.py
+
+  unit:
+    # Unit tests for the scripts the action ships (scripts/*.py, scripts/*.sh).
+    name: Unit tests (Python ${{ matrix.python }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install test tooling
+        run: python -m pip install --quiet pytest ruff pkcs11-check
+      - name: Lint
+        run: ruff check scripts tests
+      - name: Test
+        run: pytest -q
 
   # End-to-end runs live in provider-matrix.yml (apt baseline + fork builds).
   fetch-robustness:

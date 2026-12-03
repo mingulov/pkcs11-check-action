@@ -212,7 +212,7 @@ jobs:
           "directories.tokendir = $PWD\tokens`nobjectstore.backend = file`nlog.level = ERROR" |
             Set-Content -Path $conf -Encoding ascii
           $env:SOFTHSM2_CONF = $conf
-          python scripts/init_softhsm_token.py "$module" ci 1234 87654321
+          python .github/scripts/init_softhsm_token.py "$module" ci 1234 87654321
           "MODULE_UNDER_TEST=$module" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "SOFTHSM2_CONF=$conf" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 

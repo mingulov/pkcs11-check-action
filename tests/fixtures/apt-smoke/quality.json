@@ -1,0 +1,1560 @@
+{
+  "schema_version": "1",
+  "summary": {
+    "crash_limited": 0,
+    "failed": 0,
+    "crashed": 0,
+    "xpassed": 0,
+    "error": 0,
+    "timeout": 0,
+    "xfailed": 0,
+    "skipped": 11,
+    "passed": 122,
+    "total": 133,
+    "units": 4,
+    "test_records": 133,
+    "selection_scenarios": 0,
+    "mechanisms_available": 71,
+    "mechanisms_invoked": 2
+  },
+  "file_skipped_units": [],
+  "never_passed_nodeids": [],
+  "framework_skip_candidates": [
+    {
+      "reason": "Destructive test (use --p11-destructive to enable",
+      "category": "framework_constraint",
+      "count": 6,
+      "nodeids": [
+        "opt/hostedtoolcache/Python/3.13.18/x64/lib/python3.13/site-packages/pkcs11_check/testcases/test_interface_negotiation.py::TestInterfaceVersion::test_auto_negotiation",
+        "opt/hostedtoolcache/Python/3.13.18/x64/lib/python3.13/site-packages/pkcs11_check/testcases/test_interface_negotiation.py::TestInterfaceVersion::test_module_functional_after_negotiation",
+        "opt/hostedtoolcache/Python/3.13.18/x64/lib/python3.13/site-packages/pkcs11_check/testcases/test_interface_negotiation.py::TestInterfaceVersion::test_v240_only_has_standard_functions"
+      ],
+      "sources": [
+        "results.skip_reasons",
+        "test_record"
+      ]
+    },
+    {
+      "reason": "No vendor mechanisms advertised",
+      "category": "unknown",
+      "count": 4,
+      "nodeids": [
+        "opt/hostedtoolcache/Python/3.13.18/x64/lib/python3.13/site-packages/pkcs11_check/testcases/test_vendor_extensions.py::TestVendorMechanismEnumeration::test_vendor_mechanism_flags_report",
+        "opt/hostedtoolcache/Python/3.13.18/x64/lib/python3.13/site-packages/pkcs11_check/testcases/test_vendor_extensions.py::TestVendorMechanismEnumeration::test_vendor_mechanisms_have_valid_info"
+      ],
+      "sources": [
+        "results.skip_reasons",
+        "test_record"
+      ]
+    },
+    {
+      "reason": "module did not negotiate v3.0+",
+      "category": "unknown",
+      "count": 4,
+      "nodeids": [
+        "opt/hostedtoolcache/Python/3.13.18/x64/lib/python3.13/site-packages/pkcs11_check/testcases/test_interface.py::TestInterfaceV30::test_v30_interface_negotiated",
+        "opt/hostedtoolcache/Python/3.13.18/x64/lib/python3.13/site-packages/pkcs11_check/testcases/test_interface.py::TestInterfaceV30::test_v30_session_opens"
+      ],
+      "sources": [
+        "results.skip_reasons",
+        "test_record"
+      ]
+    },
+    {
+      "reason": "module did not negotiate v3.2",
+      "category": "unknown",
+      "count": 4,
+      "nodeids": [
+        "opt/hostedtoolcache/Python/3.13.18/x64/lib/python3.13/site-packages/pkcs11_check/testcases/test_interface.py::TestInterfaceV32::test_v32_interface_negotiated",
+        "opt/hostedtoolcache/Python/3.13.18/x64/lib/python3.13/site-packages/pkcs11_check/testcases/test_interface.py::TestInterfaceV32::test_v32_session_opens"
+      ],
+      "sources": [
+        "results.skip_reasons",
+        "test_record"
+      ]
+    },
+    {
+      "reason": "Function C_GetInterfaceList not present in module",
+      "category": "unknown",
+      "count": 2,
+      "nodeids": [
+        "opt/hostedtoolcache/Python/3.13.18/x64/lib/python3.13/site-packages/pkcs11_check/testcases/test_interface.py::TestInterfaceV30::test_v30_get_interface_list"
+      ],
+      "sources": [
+        "results.skip_reasons",
+        "test_record"
+      ]
+    },
+    {
+      "reason": "v2.40 module - no C_GetInterfaceList",
+      "category": "unknown",
+      "count": 2,
+      "nodeids": [
+        "opt/hostedtoolcache/Python/3.13.18/x64/lib/python3.13/site-packages/pkcs11_check/testcases/test_interface_negotiation.py::TestGetInterfaceList::test_interface_list_on_v3_module"
+      ],
+      "sources": [
+        "results.skip_reasons",
+        "test_record"
+      ]
+    }
+  ],
+  "selection_findings": [],
+  "mechanism_findings": [
+    {
+      "mechanism": "CKM_AES_CBC",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_AES_CBC_ENCRYPT_DATA",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_AES_CBC_PAD",
+      "status": "accepted",
+      "telemetry_states": [
+        "advertised",
+        "attempted",
+        "invoked",
+        "accepted"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": true,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": true,
+      "accepted": true,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_AES_CMAC",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_AES_CTR",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_AES_ECB",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_AES_ECB_ENCRYPT_DATA",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_AES_GCM",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_AES_KEY_GEN",
+      "status": "accepted",
+      "telemetry_states": [
+        "advertised",
+        "attempted",
+        "invoked",
+        "accepted"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": true,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": true,
+      "accepted": true,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_AES_KEY_WRAP",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_AES_KEY_WRAP_PAD",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_DES2_KEY_GEN",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_DES3_CBC",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_DES3_CBC_ENCRYPT_DATA",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_DES3_CBC_PAD",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_DES3_CMAC",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_DES3_ECB",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_DES3_ECB_ENCRYPT_DATA",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_DES3_KEY_GEN",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_DES_CBC",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_DES_CBC_ENCRYPT_DATA",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_DES_CBC_PAD",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_DES_ECB",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_DES_ECB_ENCRYPT_DATA",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_DES_KEY_GEN",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_DH_PKCS_DERIVE",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_DH_PKCS_KEY_PAIR_GEN",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_DH_PKCS_PARAMETER_GEN",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_DSA",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_DSA_KEY_PAIR_GEN",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_DSA_PARAMETER_GEN",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_DSA_SHA1",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_DSA_SHA224",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_DSA_SHA256",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_DSA_SHA384",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_DSA_SHA512",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_ECDH1_DERIVE",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_ECDSA",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_ECDSA_KEY_PAIR_GEN",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_EC_EDWARDS_KEY_PAIR_GEN",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_EC_KEY_PAIR_GEN",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_EDDSA",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_GENERIC_SECRET_KEY_GEN",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_MD5",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_MD5_HMAC",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_MD5_RSA_PKCS",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_RSA_PKCS",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_RSA_PKCS_KEY_PAIR_GEN",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_RSA_PKCS_OAEP",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_RSA_PKCS_PSS",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_RSA_X_509",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_SHA1_RSA_PKCS",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_SHA1_RSA_PKCS_PSS",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_SHA224",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_SHA224_HMAC",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_SHA224_RSA_PKCS",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_SHA224_RSA_PKCS_PSS",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_SHA256",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_SHA256_HMAC",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_SHA256_RSA_PKCS",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_SHA256_RSA_PKCS_PSS",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_SHA384",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_SHA384_HMAC",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_SHA384_RSA_PKCS",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_SHA384_RSA_PKCS_PSS",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_SHA512",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_SHA512_HMAC",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_SHA512_RSA_PKCS",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_SHA512_RSA_PKCS_PSS",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_SHA_1",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    },
+    {
+      "mechanism": "CKM_SHA_1_HMAC",
+      "status": "not_invoked",
+      "telemetry_states": [
+        "advertised",
+        "not_invoked"
+      ],
+      "selected_in_scenarios": [],
+      "available": true,
+      "invoked": false,
+      "advertised": true,
+      "selected": false,
+      "selection_rejected": false,
+      "attempted": false,
+      "accepted": false,
+      "rejected_cleanly": false,
+      "skipped_by_capability": false,
+      "crashed": false,
+      "timeout": false
+    }
+  ],
+  "hollow_coverage": [],
+  "data_quality_warnings": [
+    "results.json unit lacks explicit test details; using aggregated skip_reasons only",
+    "results.json did not expose per-test details",
+    "selection telemetry not provided"
+  ],
+  "classification_observability": {
+    "contract_version": "1",
+    "source_artifact": "report.jsonl",
+    "status": "complete",
+    "status_reasons": [],
+    "expected_sources": 1,
+    "readable_sources": 1,
+    "missing_sources": 0,
+    "malformed_records": 0,
+    "malformed_markers": 0,
+    "malformed_properties": 0,
+    "malformed_entries": 0,
+    "count_semantics": "serialized_classification_occurrences",
+    "unclassified": {
+      "occurrences": 0,
+      "lower_bound": false,
+      "unique_testcases": 0,
+      "exact_duplicate_occurrences": 0,
+      "phase_counts": {},
+      "target_counts": {},
+      "attempt_counts": {},
+      "unattributed_occurrences": 0,
+      "per_file_counts": {},
+      "samples": []
+    }
+  }
+}
