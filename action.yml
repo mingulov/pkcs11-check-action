@@ -167,6 +167,14 @@ runs:
         bash "$GITHUB_ACTION_PATH/scripts/pristine.sh" \
           "$P11CA_VPY" "$GITHUB_ACTION_PATH/scripts/vectors.py" plan
 
+    - name: Restore test vectors from cache
+      id: vrestore
+      if: steps.vplan.outputs.vectors == 'missing'
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ steps.vplan.outputs.data-dir }}
+        key: ${{ steps.vplan.outputs.key }}
+
     - name: Fetch test vectors
       id: vfetch
       if: steps.vplan.outputs.vectors == 'missing'
@@ -179,6 +187,16 @@ runs:
       run: |
         bash "$GITHUB_ACTION_PATH/scripts/pristine.sh" \
           "$P11CA_VPY" "$GITHUB_ACTION_PATH/scripts/vectors.py" fetch
+
+    - name: Save test vectors to cache
+      id: vsave
+      if: steps.vfetch.outputs.vectors == 'fetched'
+      # Concurrent matrix legs race to save the same key; only one wins, which is fine.
+      continue-on-error: true
+      uses: actions/cache/save@v6
+      with:
+        path: ${{ steps.vplan.outputs.data-dir }}
+        key: ${{ steps.vplan.outputs.key }}
 
     - name: Diagnose the setup (doctor)
       id: doctor
