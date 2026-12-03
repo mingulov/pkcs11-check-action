@@ -275,10 +275,16 @@ def decide(
     baseline_exit: str,
     evidence_ok: bool,
     lost: bool,
+    *,
+    reference_missing: bool = False,
+    version_mismatch: bool = False,
 ) -> tuple[int, str]:
     """Final step verdict: (process exit code, message). See the design's policy table.
 
     evidence_ok: results.json is a readable results document. lost: see lost_evidence().
+    reference_missing: `baseline` named a reference (branch/release) that was not available;
+    nothing about findings gates then. version_mismatch: baseline and run used different
+    pkcs11-check versions; the comparison is reported but never gates.
     """
     code = exit_code.strip()
     if not code:
@@ -292,8 +298,17 @@ def decide(
             f"pkcs11-check exited {code} but left no readable results.json "
             "(does `args` override --output or --output-file?)"
         )
+    if reference_missing:
+        return 0, "no reference report to compare with: findings not gating"
     if baseline_set and baseline_exit not in ("0", "1"):
         return 2, "baseline comparison invalid (see the baseline-compare.txt report file)"
+    if baseline_set and version_mismatch:
+        if baseline_exit == "1" or lost:
+            return 0, (
+                "regressions vs baseline, not gating: the baseline used a different "
+                "pkcs11-check version"
+            )
+        return 0, "no regressions vs baseline (the baseline used a different pkcs11-check version)"
     if lost and fail_on_findings:
         if baseline_set:
             return 1, "run incomplete beyond the baseline: evidence lost (see the job summary)"
@@ -340,6 +355,8 @@ class SummaryContext:
     vectors: str
     missing_vectors: list[str]
     extra_counts: dict[str, int] = field(default_factory=dict)
+    baseline_spec: str = ""
+    reference_note: str = ""
 
 
 def _basename(path: str) -> str:
@@ -389,17 +406,24 @@ def build_summary(ctx: SummaryContext) -> str:
             "**Vectors requested but not visible to the run:** "
             + ", ".join(ctx.missing_vectors),
         ]
+    if ctx.baseline_spec and not ctx.baseline_path:
+        note = ctx.reference_note or "no reference"
+        out += ["", "### Baseline comparison", "",
+                f"{_code(ctx.baseline_spec)}: comparison not run: {note}"]
     if ctx.baseline_path:
         verdict = {"0": "no regressions", "1": "regressions found", "": "comparison not run"}.get(
             ctx.baseline_exit, "comparison invalid"
         )
-        out += ["", "### Baseline comparison", "", f"{_code(ctx.baseline_path)}: {verdict}"]
+        label = _code(ctx.baseline_path)
+        if ctx.baseline_spec:
+            label = f"{_code(ctx.baseline_spec)} → {ctx.reference_note}"
+        out += ["", "### Baseline comparison", "", f"{label}: {verdict}"]
         if ctx.baseline_version and ctx.tool_version and ctx.baseline_version != ctx.tool_version:
             out += [
                 "",
                 f"> Baseline was produced by pkcs11-check {ctx.baseline_version}, this run used "
-                f"{ctx.tool_version}: counts can change for reasons other than the provider. "
-                "Pin `pkcs11-check-version` when gating on a baseline.",
+                f"{ctx.tool_version}: counts can change for reasons other than the provider, "
+                "so regressions do not gate. Pin `pkcs11-check-version` to compare like with like.",
             ]
         if ctx.baseline_text:
             excerpt = "\n".join(ctx.baseline_text.splitlines()[:_EXCERPT_LINES])
@@ -431,6 +455,14 @@ def _append(path: str | None, text: str) -> None:
 
 def _annotate(level: str, title: str, message: str) -> None:
     print(f"::{level} title={title}::{escape_annotation(message)}", flush=True)
+
+
+def _reference_note(env: Mapping[str, str]) -> str:
+    """Why a named reference (baseline: branch/release) was or was not compared."""
+    note = env.get("P11CA_REFERENCE_NOTE", "")
+    if env.get("P11CA_REFERENCE_DOWNLOAD") == "failure":
+        return f"reference download failed ({note})"
+    return note or "not looked up (the run did not complete)"
 
 
 def _summarize(env: Mapping[str, str]) -> int:
@@ -482,6 +514,8 @@ def _summarize(env: Mapping[str, str]) -> int:
         vectors=vectors,
         missing_vectors=missing_vectors(results, requested) if requested else [],
         extra_counts=extra_counts(results),
+        baseline_spec=env.get("P11CA_BASELINE_SPEC", ""),
+        reference_note=_reference_note(env) if env.get("P11CA_BASELINE_SPEC") else "",
     )
 
     lines = [f"{key}={value}" for key, value in counts.items()]
@@ -507,6 +541,8 @@ def _summarize(env: Mapping[str, str]) -> int:
         _annotate("warning", "pkcs11-check failing tests", shown + suffix)
     if incomplete:
         _annotate("warning", "pkcs11-check incomplete run", "some evidence was lost or unverified")
+    if ctx.baseline_spec and env.get("P11CA_REFERENCE_DOWNLOAD") == "failure":
+        _annotate("warning", "pkcs11-check reference", ctx.reference_note)
     if ctx.missing_vectors:
         _annotate(
             "warning",
@@ -525,6 +561,9 @@ def _policy(env: Mapping[str, str]) -> int:
     baseline = env.get("P11CA_BASELINE", "")
     baseline_path = resolve_results_path(Path(baseline)) if baseline else None
     lost = lost_evidence(results, baseline_path)
+    spec = env.get("P11CA_BASELINE_SPEC", "")
+    current_version = tool_version_of(results) or env.get("P11CA_TOOL_VERSION", "")
+    base_version = tool_version_of(baseline_path) if baseline_path is not None else None
     code, message = decide(
         env.get("P11CA_EXIT_CODE", ""),
         env.get("P11CA_FAIL_ON_FINDINGS", "true") == "true",
@@ -532,7 +571,11 @@ def _policy(env: Mapping[str, str]) -> int:
         env.get("P11CA_BASELINE_EXIT", "").strip(),
         baseline_shape_ok(results),
         lost,
+        reference_missing=bool(spec) and not baseline,
+        version_mismatch=bool(current_version and base_version and current_version != base_version),
     )
+    if spec and not baseline and code == 0:
+        message += f" ({_reference_note(env)})"
     if code == 0 and baseline_path is not None and not lost and load_counts(results)[1]:
         message += " (run incomplete, as in the baseline)"
     if code:

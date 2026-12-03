@@ -57,6 +57,23 @@ def test_decide_exit_without_evidence_fails(exit_code, fail_on_findings, baselin
     assert "results.json" in message
 
 
+def test_decide_reference_missing_does_not_gate():
+    for lost in (False, True):
+        code, message = report.decide("1", T, F, "", True, lost, reference_missing=True)
+        assert code == 0
+        assert "no reference" in message
+    assert report.decide("2", T, F, "", True, False, reference_missing=True)[0] == 2
+    assert report.decide("0", T, F, "", False, False, reference_missing=True)[0] == 2
+
+
+def test_decide_tool_version_mismatch_does_not_gate():
+    code, message = report.decide("1", T, T, "1", True, False, version_mismatch=True)
+    assert code == 0
+    assert "different pkcs11-check" in message
+    assert report.decide("1", T, T, "0", True, True, version_mismatch=True)[0] == 0
+    assert report.decide("1", T, T, "2", True, False, version_mismatch=True)[0] == 2
+
+
 def _results(tmp_path, name, summary, units):
     path = tmp_path / name
     path.write_text(json.dumps({"summary": summary, "units": units}), encoding="utf-8")

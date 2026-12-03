@@ -42,7 +42,7 @@ inputs:
     required: false
     default: ""
   baseline:
-    description: Path to a previous results.json (or a directory holding one, such as a downloaded artifact). When set, only new failures against it count as findings. Pin pkcs11-check-version when gating on a baseline.
+    description: "What to compare with; when set, only new failures count as findings. A path to a previous results.json (or a directory holding one, such as a downloaded artifact); `branch` (the pull request's target branch, else the default branch) or `branch:<name>`, the same check's report from that branch's latest push, schedule or workflow_dispatch run (needs `permissions: actions: read`); `release` or `release:<glob>` (default v*), the report of the newest matching release. A reference that cannot be found is a warning, never a failure; a reference made by a different pkcs11-check version never gates."
     required: false
     default: ""
   fail-on-findings:
@@ -114,6 +114,9 @@ outputs:
   artifact-name:
     description: Name of the report artifact
     value: ${{ steps.prepare.outputs.artifact-name }}
+  identity:
+    description: "Stable identity of this check (job, OS, architecture, inputs, matrix leg, call number). The same check in another run has the same identity; baseline keywords (branch, release) find reference reports by it."
+    value: ${{ steps.prepare.outputs.identity }}
   artifact-url:
     description: URL of the uploaded report artifact (empty when not uploaded)
     value: ${{ steps.upload.outputs.artifact-url }}
@@ -232,14 +235,41 @@ runs:
         P11CA_DRY_RUN_ENV: ""
       run: bash "$GITHUB_ACTION_PATH/scripts/run.sh" test
 
+    # `baseline: branch | release[:glob]`: find the same check's report in an earlier trusted
+    # run (or on a GitHub Release). Missing or unreachable: a warning, never a failure.
+    - name: Find the reference report
+      id: ref
+      if: steps.prepare.outputs.baseline-spec != '' && (steps.test.outputs.exit-code == '0' || steps.test.outputs.exit-code == '1')
+      shell: bash
+      env:
+        P11CA_PY: ${{ steps.py.outputs.python-path }}
+        P11CA_BASELINE_SPEC: ${{ steps.prepare.outputs.baseline-spec }}
+        P11CA_IDENTITY: ${{ steps.prepare.outputs.identity }}
+        P11CA_ARTIFACT_EXACT: ${{ inputs.artifact-name }}
+        P11CA_TOKEN: ${{ github.token }}
+        P11CA_WORK_DIR: ${{ steps.prepare.outputs.work-dir }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/pristine.sh" "$P11CA_PY" "$GITHUB_ACTION_PATH/scripts/reference.py" resolve
+
+    - name: Download the reference report
+      id: refdl
+      if: steps.ref.outputs.source == 'artifact'
+      continue-on-error: true
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: ${{ steps.ref.outputs.artifact-name }}
+        run-id: ${{ steps.ref.outputs.run-id }}
+        github-token: ${{ github.token }}
+        repository: ${{ github.repository }}
+        path: ${{ steps.ref.outputs.path }}
+
     - name: Compare against baseline
       id: baseline
-      if: steps.prepare.outputs.baseline != '' && (steps.test.outputs.exit-code == '0' || steps.test.outputs.exit-code == '1')
+      if: (steps.prepare.outputs.baseline != '' || (steps.ref.outputs.found == 'true' && (steps.ref.outputs.source == 'asset' || steps.refdl.outcome == 'success'))) && (steps.test.outputs.exit-code == '0' || steps.test.outputs.exit-code == '1')
       shell: bash
       env:
         P11CA_PY: ${{ steps.py.outputs.python-path }}
         P11CA_BIN: ${{ steps.install.outputs.bin }}
-        P11CA_BASELINE: ${{ steps.prepare.outputs.baseline }}
+        P11CA_BASELINE: ${{ steps.prepare.outputs.baseline || steps.ref.outputs.path }}
         P11CA_REPORT_DIR: ${{ steps.prepare.outputs.report-dir }}
         P11CA_CURRENT: ${{ steps.prepare.outputs.report-dir }}/results.json
         P11CA_OUT: ${{ steps.prepare.outputs.report-dir }}/baseline-compare.txt
@@ -259,8 +289,11 @@ runs:
         P11CA_TOOL_VERSION: ${{ steps.install.outputs.tool-version }}
         P11CA_FETCH_DATA: ${{ steps.vplan.outputs.sources }}
         P11CA_VECTORS: ${{ steps.vfetch.outputs.vectors || steps.vplan.outputs.vectors || 'none' }}
-        P11CA_BASELINE: ${{ steps.prepare.outputs.baseline }}
+        P11CA_BASELINE: ${{ steps.baseline.outputs.baseline || steps.prepare.outputs.baseline }}
         P11CA_BASELINE_EXIT: ${{ steps.baseline.outputs.exit-code }}
+        P11CA_BASELINE_SPEC: ${{ steps.prepare.outputs.baseline-spec }}
+        P11CA_REFERENCE_NOTE: ${{ steps.ref.outputs.description }}
+        P11CA_REFERENCE_DOWNLOAD: ${{ steps.refdl.outcome }}
         P11CA_DOCTOR_OUTCOME: ${{ steps.doctor.outcome }}
       run: |
         py=${P11CA_PY:-$(command -v python3 || command -v python)}
@@ -285,8 +318,12 @@ runs:
         P11CA_PY: ${{ steps.py.outputs.python-path }}
         P11CA_EXIT_CODE: ${{ steps.test.outputs.exit-code }}
         P11CA_FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
-        P11CA_BASELINE: ${{ steps.prepare.outputs.baseline }}
+        P11CA_TOOL_VERSION: ${{ steps.install.outputs.tool-version }}
+        P11CA_BASELINE: ${{ steps.baseline.outputs.baseline || steps.prepare.outputs.baseline }}
         P11CA_BASELINE_EXIT: ${{ steps.baseline.outputs.exit-code }}
+        P11CA_BASELINE_SPEC: ${{ steps.prepare.outputs.baseline-spec }}
+        P11CA_REFERENCE_NOTE: ${{ steps.ref.outputs.description }}
+        P11CA_REFERENCE_DOWNLOAD: ${{ steps.refdl.outcome }}
         P11CA_REPORT_DIR: ${{ steps.prepare.outputs.report-dir }}
         P11CA_ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
       run: |

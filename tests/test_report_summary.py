@@ -119,6 +119,9 @@ def _env(monkeypatch, tmp_path, **values):
         "P11CA_FAIL_ON_FINDINGS": "true",
         "P11CA_INCOMPLETE": "false",
         "P11CA_ARTIFACT_URL": "",
+        "P11CA_BASELINE_SPEC": "",
+        "P11CA_REFERENCE_NOTE": "",
+        "P11CA_REFERENCE_DOWNLOAD": "",
     }
     defaults.update(values)
     for key, value in defaults.items():
@@ -377,3 +380,71 @@ def test_failing_tests_shown_testcases_relative(monkeypatch, tmp_path, write_run
     assert "`test_hang.py [timeout]`" in text
     assert "site-packages" not in text
     assert "acvp/test_acvp_eddsa.py::TestEdDsaKeyVer::test_keyver" in out
+
+
+def test_summary_names_the_reference():
+    text = report.build_summary(_ctx(
+        baseline_path="/rt/pkcs11-check-action/1/reference", baseline_exit="0",
+        baseline_spec="branch", reference_note="main run #6 (2026-12-01, push): https://x/6",
+    ))
+    assert "main run #6 (2026-12-01, push)" in text
+    assert "no regressions" in text
+    assert "/rt/pkcs11-check-action" not in text
+
+
+def test_summary_reference_missing():
+    text = report.build_summary(_ctx(
+        baseline_spec="branch", reference_note="no reference (none in the last 10 trusted runs)",
+    ))
+    assert "### Baseline comparison" in text
+    assert "comparison not run: no reference (none in the last 10 trusted runs)" in text
+
+
+def test_summary_version_mismatch_says_not_gating():
+    text = report.build_summary(
+        _ctx(baseline_path="b.json", baseline_exit="1", baseline_version="0.3.1")
+    )
+    assert "do not gate" in text
+
+
+def test_main_policy_reference_missing_passes(monkeypatch, tmp_path, capsys, write_run):
+    write_run(tmp_path, summary={"failed": 1, "total": 1})
+    _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1", P11CA_FAIL_ON_FINDINGS="true",
+         P11CA_BASELINE="", P11CA_BASELINE_SPEC="branch",
+         P11CA_REFERENCE_NOTE="no reference (none found)")
+    assert report.main(["policy"]) == 0
+    assert "no reference" in capsys.readouterr().out
+
+
+def test_main_policy_reference_download_failed_passes(monkeypatch, tmp_path, capsys, write_run):
+    write_run(tmp_path, summary={"failed": 1, "total": 1})
+    _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1", P11CA_FAIL_ON_FINDINGS="true",
+         P11CA_BASELINE="", P11CA_BASELINE_SPEC="branch",
+         P11CA_REFERENCE_NOTE="main run #6", P11CA_REFERENCE_DOWNLOAD="failure")
+    assert report.main(["policy"]) == 0
+    assert "download failed" in capsys.readouterr().out
+
+
+def test_main_summarize_reference_missing(monkeypatch, tmp_path, write_run, capsys):
+    write_run(tmp_path, summary={"failed": 1, "total": 1})
+    out, summary = _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1", P11CA_BASELINE="",
+                        P11CA_BASELINE_SPEC="branch", P11CA_REFERENCE_NOTE="main run #6",
+                        P11CA_REFERENCE_DOWNLOAD="failure")
+    assert report.main(["summarize"]) == 0
+    assert _outputs(out)["regressions"] == ""
+    assert "reference download failed (main run #6)" in summary.read_text(encoding="utf-8")
+    assert "reference download failed" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("base_version", "want"), [("0.3.2", 0), ("0.3.3", 1)])
+def test_main_policy_version_mismatch(monkeypatch, tmp_path, capsys, write_run, base_version,
+                                      want):
+    framework = {"framework": {"version": "0.3.3"}}
+    write_run(tmp_path, summary={"failed": 1, "total": 1}, provenance=framework)
+    base = tmp_path / "base.json"
+    base.write_text(json.dumps({"summary": {"total": 1}, "units": [],
+                                "provenance": {"framework": {"version": base_version}}}),
+                    encoding="utf-8")
+    _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1", P11CA_FAIL_ON_FINDINGS="true",
+         P11CA_BASELINE=str(base), P11CA_BASELINE_EXIT="1", P11CA_TOOL_VERSION="0.3.3")
+    assert report.main(["policy"]) == want

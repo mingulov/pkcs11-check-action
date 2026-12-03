@@ -30,8 +30,14 @@ single_line artifact-name "${P11CA_ARTIFACT_NAME-}"
 single_line baseline "${P11CA_BASELINE-}"
 single_line unique "${P11CA_UNIQUE-}"
 
+# `baseline` is a path, or a keyword naming a reference to look up after the run
+# (branch, branch:<name>, release, release:<glob>; scripts/reference.py).
 baseline=""
-if [ -n "${P11CA_BASELINE-}" ]; then
+baseline_spec=""
+case "${P11CA_BASELINE-}" in
+  branch | branch:* | release | release:*) baseline_spec=$P11CA_BASELINE ;;
+esac
+if [ -n "${P11CA_BASELINE-}" ] && [ -z "$baseline_spec" ]; then
   case "$P11CA_BASELINE" in
     /* | [A-Za-z]:[\\/]*) baseline=$P11CA_BASELINE ;;
     *) baseline="${GITHUB_WORKSPACE:?GITHUB_WORKSPACE is not set}/$P11CA_BASELINE" ;;
@@ -85,4 +91,5 @@ fi
   echo "artifact-name=$artifact"
   echo "identity=$identity"
   echo "baseline=$baseline"
+  echo "baseline-spec=$baseline_spec"
 } >>"${GITHUB_OUTPUT:?GITHUB_OUTPUT is not set}"
