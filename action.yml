@@ -133,6 +133,7 @@ runs:
         P11CA_BASELINE: ${{ inputs.baseline }}
         P11CA_ARTIFACT_NAME: ${{ inputs.artifact-name }}
         P11CA_UNIQUE: ${{ job.check_run_id }}
+        P11CA_LEG: ${{ toJSON(matrix) }}
         P11CA_MODULE: ${{ inputs.module }}
         P11CA_SLOT: ${{ inputs.slot }}
         P11CA_MARKER: ${{ inputs.marker }}

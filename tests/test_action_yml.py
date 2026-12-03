@@ -226,3 +226,10 @@ def test_composite_run_bodies_pass_shellcheck(tmp_path, action):
         proc = subprocess.run(["shellcheck", "-S", "info", str(script)],
                               capture_output=True, text=True, check=False)
         assert proc.returncode == 0, f"{action} step {step.get('id', index)}:\n{proc.stdout}"
+
+
+def test_prepare_hashes_the_matrix_leg():
+    # Probed in CI: a composite action reads the caller's matrix ({"leg": "one"}), so the
+    # identity follows the leg's values, not its position in the matrix.
+    prepare = next(s for s in STEPS if s.get("id") == "prepare")
+    assert prepare["env"]["P11CA_LEG"] == "${{ toJSON(matrix) }}"
