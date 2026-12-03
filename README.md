@@ -33,6 +33,7 @@ complete SoftHSM2 job). The default `smoke` profile takes a few minutes.
 | Store each release's report on its GitHub Release | [release-evidence.yml](examples/release-evidence.yml) |
 | Gate PRs on regressions against a committed baseline file | [baseline-gate.yml](examples/baseline-gate.yml) |
 | Hardware HSM on a self-hosted runner | [self-hosted-hsm.yml](examples/self-hosted-hsm.yml) |
+| Network HSM (NetHSM in a service container) | [network-hsm.yml](examples/network-hsm.yml) |
 | PIN-less provider (NSS softoken) | [pinless-nss.yml](examples/pinless-nss.yml) |
 | Linux, macOS and Windows | [multi-os.yml](examples/multi-os.yml) |
 
@@ -292,8 +293,8 @@ summary says so.
 [ci.yml](.github/workflows/ci.yml) adds lint (actionlint, zizmor, shellcheck, ruff), unit tests
 for `scripts/`, and behavior tests: hostile PIN and paths, no leaks across two calls, unique
 matrix artifact names, setup failure, vectors (fetch, present, restored, poisoned OpenSSL),
-baseline gating, the compare sub-action, reference lookup by identity, `baseline: branch`, and
-`attach` against a missing release.
+baseline gating, the compare sub-action, reference lookup by identity, `baseline: branch`,
+`attach` against a missing release, and a NetHSM network HSM in a service container.
 
 ## Versioning
 

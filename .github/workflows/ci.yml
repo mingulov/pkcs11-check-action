@@ -440,6 +440,99 @@ jobs:
           case "$BRANCH_REG" in "" | false) ;; *) exit 1 ;; esac
           test "$ATTACH_OUTCOME" = failure
 
+  network-hsm:
+    # A network HSM as a GitHub service container: NetHSM's test image, provisioned over REST,
+    # tested through Nitrokey's released PKCS#11 module (pinned by SHA-256). Same steps as
+    # examples/network-hsm.yml.
+    name: Network HSM (NetHSM service container)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      nethsm:
+        image: nitrokey/nethsm:testing-v5.1@sha256:aef3baf5c554d2cfd7b33e38414c9ea975229b81185d5fd126dcc06fc1a5f53c
+        ports:
+          - 8443:8443
+    env:
+      # Throwaway passphrases for an ephemeral test container.
+      NETHSM_UNLOCK_PASS: UnlockPassphrase1
+      NETHSM_ADMIN_PASS: Administrator1
+      NETHSM_OPERATOR_PASS: opPassphrase1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Provision the NetHSM (wait, provision, create the operator)
+        run: |
+          base=https://localhost:8443/api/v1
+          state() {
+            curl -sk "$base/health/state" |
+              python3 -c 'import json, sys; print(json.load(sys.stdin).get("state", ""))' 2>/dev/null
+          }
+          s=""
+          for _ in $(seq 1 120); do
+            s=$(state)
+            case "$s" in Unprovisioned | Operational) break ;; esac
+            sleep 1
+          done
+          echo "NetHSM state: $s"
+          if [ "$s" = Unprovisioned ]; then
+            now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+            curl -skf -X POST "$base/provision" -H 'content-type: application/json' -d \
+              "{\"unlockPassphrase\":\"$NETHSM_UNLOCK_PASS\",\"adminPassphrase\":\"$NETHSM_ADMIN_PASS\",\"systemTime\":\"$now\"}"
+          fi
+          for _ in $(seq 1 120); do
+            s=$(state)
+            if [ "$s" = Operational ]; then break; fi
+            sleep 1
+          done
+          test "$s" = Operational
+          curl -skf -u "admin:$NETHSM_ADMIN_PASS" -X PUT "$base/users/operator" \
+            -H 'content-type: application/json' \
+            -d "{\"realName\":\"pkcs11-check\",\"role\":\"Operator\",\"passphrase\":\"$NETHSM_OPERATOR_PASS\"}"
+
+      - name: Download the NetHSM PKCS#11 module (pinned, checksum verified)
+        run: |
+          url=https://github.com/Nitrokey/nethsm-pkcs11/releases/download/v3.0.1/nethsm-pkcs11-v3.0.1-x86_64-linux-glibc.so
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/nethsm-pkcs11.so" "$url"
+          echo "79e799a50080b24be3171d14e3db5c4e8a054215e16ec388cbcdd27a84fbe491  $RUNNER_TEMP/nethsm-pkcs11.so" |
+            sha256sum -c
+
+      - name: Write the module's client configuration
+        run: |
+          umask 077
+          cat > "$RUNNER_TEMP/p11nethsm.conf" <<CONF
+          slots:
+            - label: "pkcs11-check"
+              operator:
+                username: "operator"
+                password: "$NETHSM_OPERATOR_PASS"
+              administrator:
+                username: "admin"
+                password: "$NETHSM_ADMIN_PASS"
+              instances:
+                - url: "https://localhost:8443/api/v1"
+                  danger_insecure_cert: true
+          CONF
+
+      - name: Run this action against the NetHSM
+        id: run
+        uses: ./
+        env:
+          P11NETHSM_CONFIG_FILE: ${{ runner.temp }}/p11nethsm.conf
+        with:
+          module: ${{ runner.temp }}/nethsm-pkcs11.so
+          pin: ${{ env.NETHSM_OPERATOR_PASS }}
+          fail-on-findings: false
+
+      - name: Assert
+        env:
+          RESULT: ${{ steps.run.outputs.result }}
+          TOTAL: ${{ steps.run.outputs.total }}
+        run: |
+          echo "result=$RESULT total=$TOTAL"
+          case "$RESULT" in pass | findings) ;; *) exit 1 ;; esac
+          test "$TOTAL" -gt 0
+
   fetch-robustness:
     # Regression test: a consumer LD_LIBRARY_PATH pointing at a custom
     # OpenSSL (empty CA store, like pqctoday-hsm's /opt/openssl-3.6) must
