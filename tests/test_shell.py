@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -11,7 +13,7 @@ from pathlib import Path
 import pytest
 
 import vectors
-from conftest import SCRIPTS
+from conftest import FIXTURES, SCRIPTS
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="bash helpers tested on POSIX")
 
@@ -211,3 +213,105 @@ def test_pristine_unsets_exactly_the_python_list():
     names = {line.split("=", 1)[0] for line in proc.stdout.splitlines()}
     assert not names & set(vectors.PRISTINE_DROP)
     assert "HTTPS_PROXY" in names
+
+
+def tool_script(tmp_path: Path, body: str) -> str:
+    path = tmp_path / "fake-compare"
+    path.write_text("#!/usr/bin/env bash\n" + body + "\n", encoding="utf-8")
+    path.chmod(path.stat().st_mode | stat.S_IEXEC)
+    return str(path)
+
+
+def baseline_run(tmp_path: Path, baseline: str, tool: str):
+    report = tmp_path / "report"
+    report.mkdir(exist_ok=True)
+    (report / "results.json").write_text('{"summary": {}, "units": []}', encoding="utf-8")
+    out = tmp_path / "out.txt"
+    out.write_text("", encoding="utf-8")
+    env = {
+        "P11CA_PY": sys.executable, "P11CA_BIN": tool, "P11CA_BASELINE": baseline,
+        "P11CA_REPORT_DIR": str(report), "GITHUB_OUTPUT": str(out),
+    }
+    proc = sh("baseline.sh", env=env)
+    compare_txt = report / "baseline-compare.txt"
+    text = compare_txt.read_text(encoding="utf-8") if compare_txt.exists() else ""
+    return proc, out.read_text(encoding="utf-8"), text
+
+
+GOOD = '{"summary": {}, "units": []}'
+
+
+def test_baseline_sh_directory_form_and_regression(tmp_path):
+    base = tmp_path / "base"
+    base.mkdir()
+    (base / "results.json").write_text(GOOD, encoding="utf-8")
+    tool = tool_script(tmp_path, 'echo "args: $*"; echo "RESULT: REGRESSIONS DETECTED"; exit 1')
+    proc, outputs, text = baseline_run(tmp_path, str(base), tool)
+    assert proc.returncode == 0, proc.stderr
+    assert outputs == "exit-code=1\n"
+    assert f"args: compare-results {base}/results.json {tmp_path}/report/results.json" in text
+    assert "REGRESSIONS DETECTED" in proc.stdout
+
+
+def test_baseline_sh_no_regression(tmp_path):
+    (tmp_path / "b.json").write_text(GOOD, encoding="utf-8")
+    tool = tool_script(tmp_path, 'echo "RESULT: NO REGRESSIONS"; exit 0')
+    _, outputs, _ = baseline_run(tmp_path, str(tmp_path / "b.json"), tool)
+    assert outputs == "exit-code=0\n"
+
+
+def test_baseline_sh_wrong_shape_skips_compare(tmp_path):
+    (tmp_path / "b.json").write_text('{"x": 1}', encoding="utf-8")
+    tool = tool_script(tmp_path, f'touch {tmp_path}/compare-was-called; exit 1')
+    proc, outputs, text = baseline_run(tmp_path, str(tmp_path / "b.json"), tool)
+    assert outputs == "exit-code=2\n"
+    assert not (tmp_path / "compare-was-called").exists()
+    assert "::error::" in proc.stdout
+    assert "not a pkcs11-check results.json" in text
+
+
+def test_baseline_sh_crash_is_invalid_not_regression(tmp_path):
+    # An uncaught exception also exits 1; it must not read as "regressions".
+    (tmp_path / "b.json").write_text(GOOD, encoding="utf-8")
+    tool = tool_script(
+        tmp_path, 'echo "Traceback (most recent call last):"; echo "KeyError: x"; exit 1'
+    )
+    _, outputs, _ = baseline_run(tmp_path, str(tmp_path / "b.json"), tool)
+    assert outputs == "exit-code=2\n"
+
+
+def test_baseline_sh_unexpected_code_is_invalid(tmp_path):
+    (tmp_path / "b.json").write_text(GOOD, encoding="utf-8")
+    tool = tool_script(tmp_path, "exit 7")
+    _, outputs, _ = baseline_run(tmp_path, str(tmp_path / "b.json"), tool)
+    assert outputs == "exit-code=2\n"
+
+
+REAL_TOOL = shutil.which("pkcs11-check", path=str(Path(sys.executable).parent))
+
+
+@pytest.mark.skipif(REAL_TOOL is None, reason="pkcs11-check not installed next to python")
+def test_baseline_sh_real_compare_results(tmp_path):
+    fixture = FIXTURES / "apt-smoke" / "results.json"
+    doc = json.loads(fixture.read_text(encoding="utf-8"))
+    prefix = doc["units"][0]["target"].rsplit("/testcases/", 1)[0]
+    doc["units"].append(
+        {"target": prefix + "/testcases/test_zz_fake.py", "status": "passed", "returncode": 0}
+    )
+    (tmp_path / "extra.json").write_text(json.dumps(doc), encoding="utf-8")
+    (tmp_path / "report").mkdir()
+    shutil.copy(fixture, tmp_path / "same.json")
+
+    def run(baseline: str) -> str:
+        shutil.copy(fixture, tmp_path / "report" / "results.json")
+        out = tmp_path / "out.txt"
+        out.write_text("", encoding="utf-8")
+        env = {
+            "P11CA_PY": sys.executable, "P11CA_BIN": REAL_TOOL, "P11CA_BASELINE": baseline,
+            "P11CA_REPORT_DIR": str(tmp_path / "report"), "GITHUB_OUTPUT": str(out),
+        }
+        assert sh("baseline.sh", env=env).returncode == 0
+        return out.read_text(encoding="utf-8")
+
+    assert run(str(tmp_path / "same.json")) == "exit-code=0\n"
+    assert run(str(tmp_path / "extra.json")) == "exit-code=1\n"

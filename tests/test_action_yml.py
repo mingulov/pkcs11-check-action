@@ -97,3 +97,18 @@ def test_doctor_and_test_see_the_vector_dir():
     by_id = {s.get("id"): s for s in STEPS}
     for step_id in ("doctor", "test"):
         assert by_id[step_id]["env"]["P11CA_DATA_DIR"] == "${{ steps.vplan.outputs.data-dir }}"
+
+
+def test_baseline_step():
+    by_id = {s.get("id"): s for s in STEPS}
+    step = by_id["baseline"]
+    assert step["if"] == (
+        "steps.prepare.outputs.baseline != '' && "
+        "(steps.test.outputs.exit-code == '0' || steps.test.outputs.exit-code == '1')"
+    )
+    assert step["env"]["P11CA_BASELINE"] == "${{ steps.prepare.outputs.baseline }}"
+    assert "scripts/baseline.sh" in step["run"]
+    for consumer in ("report", "policy"):
+        env = by_id[consumer]["env"]
+        assert env["P11CA_BASELINE_EXIT"] == "${{ steps.baseline.outputs.exit-code }}"
+        assert env["P11CA_BASELINE"] == "${{ steps.prepare.outputs.baseline }}"

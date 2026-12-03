@@ -230,10 +230,14 @@ runs:
 
     - name: Compare against baseline
       id: baseline
-      # Wired in a later commit.
-      if: ${{ false }}
+      if: steps.prepare.outputs.baseline != '' && (steps.test.outputs.exit-code == '0' || steps.test.outputs.exit-code == '1')
       shell: bash
-      run: "true"
+      env:
+        P11CA_PY: ${{ steps.py.outputs.python-path }}
+        P11CA_BIN: ${{ steps.install.outputs.bin }}
+        P11CA_BASELINE: ${{ steps.prepare.outputs.baseline }}
+        P11CA_REPORT_DIR: ${{ steps.prepare.outputs.report-dir }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/baseline.sh"
 
     - name: Report (outputs, job summary, annotations)
       id: report
