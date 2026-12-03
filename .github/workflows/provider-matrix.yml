@@ -20,6 +20,11 @@ on:
     - cron: "23 4 * * 1" # weekly Monday - fork-health signal
   workflow_dispatch:
 
+concurrency:
+  # One run per workflow and ref; a newer push to a pull request cancels the older run.
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 

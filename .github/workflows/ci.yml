@@ -6,6 +6,13 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: "17 5 * * 2" # weekly Tuesday: runner image and tool drift
+
+concurrency:
+  # One run per workflow and ref; a newer push to a pull request cancels the older run.
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -77,23 +84,12 @@ jobs:
       HOSTILE_PIN: "p$$a\"b'c`d e"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install SoftHSM2
-        run: |
-          attempt=0
-          until sudo apt-get update -qq && sudo apt-get install -y softhsm2; do
-            attempt=$((attempt + 1))
-            if [ "$attempt" -ge 5 ]; then exit 1; fi
-            sleep 30
-          done
       - name: Init token with the hostile PIN; module under a path with a space
-        run: |
-          mkdir -p "$RUNNER_TEMP/tokens" "$RUNNER_TEMP/mod dir"
-          printf 'directories.tokendir = %s\nobjectstore.backend = file\n' "$RUNNER_TEMP/tokens" \
-            > "$RUNNER_TEMP/softhsm2.conf"
-          echo "SOFTHSM2_CONF=$RUNNER_TEMP/softhsm2.conf" >> "$GITHUB_ENV"
-          SOFTHSM2_CONF="$RUNNER_TEMP/softhsm2.conf" softhsm2-util \
-            --init-token --slot 0 --label ci --so-pin 87654321 --pin "$HOSTILE_PIN"
-          cp /usr/lib/softhsm/libsofthsm2.so "$RUNNER_TEMP/mod dir/"
+        id: token
+        uses: ./.github/actions/softhsm-token
+        with:
+          pin: ${{ env.HOSTILE_PIN }}
+          module-copy-dir: ${{ runner.temp }}/mod dir
       - name: Run this action
         id: run
         uses: ./
@@ -116,22 +112,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install SoftHSM2
-        run: |
-          attempt=0
-          until sudo apt-get update -qq && sudo apt-get install -y softhsm2; do
-            attempt=$((attempt + 1))
-            if [ "$attempt" -ge 5 ]; then exit 1; fi
-            sleep 30
-          done
       - name: Init token
-        run: |
-          mkdir -p "$RUNNER_TEMP/tokens"
-          printf 'directories.tokendir = %s\nobjectstore.backend = file\n' "$RUNNER_TEMP/tokens" \
-            > "$RUNNER_TEMP/softhsm2.conf"
-          echo "SOFTHSM2_CONF=$RUNNER_TEMP/softhsm2.conf" >> "$GITHUB_ENV"
-          SOFTHSM2_CONF="$RUNNER_TEMP/softhsm2.conf" softhsm2-util \
-            --init-token --slot 0 --label ci --so-pin 87654321 --pin 1234
+        uses: ./.github/actions/softhsm-token
       - name: Record the caller's Python
         run: |
           { command -v python; python --version; command -v python3; } > "$RUNNER_TEMP/python-before.txt"
@@ -185,22 +167,8 @@ jobs:
       - name: Probe the job context inside a composite action
         continue-on-error: true
         uses: ./.github/actions/context-probe
-      - name: Install SoftHSM2
-        run: |
-          attempt=0
-          until sudo apt-get update -qq && sudo apt-get install -y softhsm2; do
-            attempt=$((attempt + 1))
-            if [ "$attempt" -ge 5 ]; then exit 1; fi
-            sleep 30
-          done
       - name: Init token
-        run: |
-          mkdir -p "$RUNNER_TEMP/tokens"
-          printf 'directories.tokendir = %s\nobjectstore.backend = file\n' "$RUNNER_TEMP/tokens" \
-            > "$RUNNER_TEMP/softhsm2.conf"
-          echo "SOFTHSM2_CONF=$RUNNER_TEMP/softhsm2.conf" >> "$GITHUB_ENV"
-          SOFTHSM2_CONF="$RUNNER_TEMP/softhsm2.conf" softhsm2-util \
-            --init-token --slot 0 --label ci --so-pin 87654321 --pin 1234
+        uses: ./.github/actions/softhsm-token
       - name: Run this action (default artifact name)
         uses: ./
         with:
@@ -238,22 +206,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install SoftHSM2
-        run: |
-          attempt=0
-          until sudo apt-get update -qq && sudo apt-get install -y softhsm2; do
-            attempt=$((attempt + 1))
-            if [ "$attempt" -ge 5 ]; then exit 1; fi
-            sleep 30
-          done
       - name: Init token
-        run: |
-          mkdir -p "$RUNNER_TEMP/tokens"
-          printf 'directories.tokendir = %s\nobjectstore.backend = file\n' "$RUNNER_TEMP/tokens" \
-            > "$RUNNER_TEMP/softhsm2.conf"
-          echo "SOFTHSM2_CONF=$RUNNER_TEMP/softhsm2.conf" >> "$GITHUB_ENV"
-          SOFTHSM2_CONF="$RUNNER_TEMP/softhsm2.conf" softhsm2-util \
-            --init-token --slot 0 --label ci --so-pin 87654321 --pin 1234
+        uses: ./.github/actions/softhsm-token
       - name: First call
         id: first
         uses: ./
@@ -294,22 +248,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install SoftHSM2
-        run: |
-          attempt=0
-          until sudo apt-get update -qq && sudo apt-get install -y softhsm2; do
-            attempt=$((attempt + 1))
-            if [ "$attempt" -ge 5 ]; then exit 1; fi
-            sleep 30
-          done
       - name: Init token
-        run: |
-          mkdir -p "$RUNNER_TEMP/tokens"
-          printf 'directories.tokendir = %s\nobjectstore.backend = file\n' "$RUNNER_TEMP/tokens" \
-            > "$RUNNER_TEMP/softhsm2.conf"
-          echo "SOFTHSM2_CONF=$RUNNER_TEMP/softhsm2.conf" >> "$GITHUB_ENV"
-          SOFTHSM2_CONF="$RUNNER_TEMP/softhsm2.conf" softhsm2-util \
-            --init-token --slot 0 --label ci --so-pin 87654321 --pin 1234
+        uses: ./.github/actions/softhsm-token
       - name: Call with fetch-data
         id: run
         uses: ./
@@ -328,22 +268,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install SoftHSM2
-        run: |
-          attempt=0
-          until sudo apt-get update -qq && sudo apt-get install -y softhsm2; do
-            attempt=$((attempt + 1))
-            if [ "$attempt" -ge 5 ]; then exit 1; fi
-            sleep 30
-          done
       - name: Init token
-        run: |
-          mkdir -p "$RUNNER_TEMP/tokens"
-          printf 'directories.tokendir = %s\nobjectstore.backend = file\n' "$RUNNER_TEMP/tokens" \
-            > "$RUNNER_TEMP/softhsm2.conf"
-          echo "SOFTHSM2_CONF=$RUNNER_TEMP/softhsm2.conf" >> "$GITHUB_ENV"
-          SOFTHSM2_CONF="$RUNNER_TEMP/softhsm2.conf" softhsm2-util \
-            --init-token --slot 0 --label ci --so-pin 87654321 --pin 1234
+        uses: ./.github/actions/softhsm-token
       - name: Reference run
         id: ref
         uses: ./
@@ -461,22 +387,10 @@ jobs:
           make install_sw > /dev/null 2>&1
           echo "LD_LIBRARY_PATH=$HOME/decoy-ssl/lib64:$HOME/decoy-ssl/lib" >> "$GITHUB_ENV"
 
-      - name: Install SoftHSM2
-        run: |
-          attempt=0
-          until sudo apt-get update -qq && sudo apt-get install -y softhsm2; do
-            attempt=$((attempt + 1))
-            if [ "$attempt" -ge 5 ]; then exit 1; fi
-            sleep 30
-          done
-
       - name: Init token
-        run: |
-          mkdir -p /tmp/tokens
-          printf 'directories.tokendir = /tmp/tokens\nobjectstore.backend = file\n' > /tmp/softhsm2.conf
-          SOFTHSM2_CONF=/tmp/softhsm2.conf softhsm2-util \
-            --init-token --slot 0 --label ci --so-pin 87654321 --pin 1234
-          echo "SOFTHSM2_CONF=/tmp/softhsm2.conf" >> "$GITHUB_ENV"
+        uses: ./.github/actions/softhsm-token
+        with:
+          token-dir: /tmp/tokens
 
       - name: Run this action (fetch under poisoned env)
         uses: ./
@@ -554,19 +468,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install SoftHSM2 and init a token
-        run: |
-          attempt=0
-          until sudo apt-get update -qq && sudo apt-get install -y softhsm2; do
-            attempt=$((attempt + 1))
-            if [ "$attempt" -ge 5 ]; then exit 1; fi
-            sleep 30
-          done
-          mkdir -p "$RUNNER_TEMP/tokens"
-          printf 'directories.tokendir = %s\nobjectstore.backend = file\n' "$RUNNER_TEMP/tokens" \
-            > "$RUNNER_TEMP/softhsm2.conf"
-          echo "SOFTHSM2_CONF=$RUNNER_TEMP/softhsm2.conf" >> "$GITHUB_ENV"
-          SOFTHSM2_CONF="$RUNNER_TEMP/softhsm2.conf" softhsm2-util \
-            --init-token --slot 0 --label ci --so-pin 87654321 --pin 1234
+        uses: ./.github/actions/softhsm-token
 
       - name: Run with the JSON report redirected (must fail)
         id: check
