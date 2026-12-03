@@ -26,6 +26,8 @@ jobs:
         run: |
           bash -n .github/scripts/create-test-mirror.sh
           python3 -m py_compile .github/scripts/init_softhsm_token.py
+      - name: Shellcheck
+        run: shellcheck scripts/*.sh .github/scripts/*.sh
 
   unit:
     # Unit tests for the scripts the action ships (scripts/*.py, scripts/*.sh).

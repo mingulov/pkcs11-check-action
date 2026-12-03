@@ -1,0 +1,213 @@
+"""Shell helpers: run.sh (doctor/test argv + env scoping), prepare.sh, pristine.sh."""
+
+from __future__ import annotations
+
+import os
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+import vectors
+from conftest import SCRIPTS
+
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="bash helpers tested on POSIX")
+
+BASE_ENV = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": os.environ.get("HOME", "/")}
+
+
+def sh(script: str, *args: str, env: dict[str, str] | None = None, cwd: Path | None = None):
+    return subprocess.run(
+        ["bash", str(SCRIPTS / script), *args],
+        env=BASE_ENV | (env or {}),
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def dry(mode: str, tmp_path: Path, **env: str) -> list[str]:
+    values = {
+        "P11CA_DRY_RUN": "1",
+        "P11CA_BIN": "/v/bin/pkcs11-check",
+        "P11CA_MODULE": "m.so",
+        "P11CA_SLOT": "0",
+        "P11CA_REPORT_DIR": str(tmp_path),
+        "GITHUB_OUTPUT": str(tmp_path / "out.txt"),
+    } | env
+    proc = sh("run.sh", mode, env=values, cwd=tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    return proc.stdout.splitlines()
+
+
+def test_run_sh_module_with_space(tmp_path):
+    argv = dry("test", tmp_path, P11CA_MODULE="/tmp/a b/m.so")
+    index = argv.index("--module")
+    assert argv[index + 1] == "/tmp/a b/m.so"
+
+
+def test_run_sh_test_argv(tmp_path):
+    argv = dry(
+        "test", tmp_path, P11CA_MARKER="not (slow or fuzz)", P11CA_MATCH="test_a or test_b",
+        P11CA_ARGS="--timeout 300 --skip-slow",
+    )
+    assert argv == [
+        "/v/bin/pkcs11-check", "test", "--module", "m.so", "--slot", "0",
+        "--output", "json", "--output-file", f"{tmp_path}/results.json",
+        "--state-file", f"{tmp_path}/.pkcs11-check-isolation-state.json",
+        "--policy-file", f"{tmp_path}/.pkcs11-check-isolation-policy.json",
+        "--marker", "not (slow or fuzz)", "--match", "test_a or test_b",
+        "--timeout", "300", "--skip-slow",
+    ]
+
+
+def test_run_sh_args_no_glob(tmp_path):
+    (tmp_path / "a.txt").write_text("x", encoding="utf-8")
+    argv = dry("test", tmp_path, P11CA_ARGS="--match *")
+    assert argv[-2:] == ["--match", "*"]
+
+
+def test_run_sh_args_multiline(tmp_path):
+    argv = dry("test", tmp_path, P11CA_ARGS="--timeout 300\n--skip-slow")
+    assert argv[-3:] == ["--timeout", "300", "--skip-slow"]
+
+
+@pytest.mark.parametrize("args", ["--timeout 300 -i 2.40", "--interface 2.40", "--interface=2.40"])
+def test_run_sh_interface_forwarded(tmp_path, args):
+    argv = dry("doctor", tmp_path, P11CA_ARGS=args)
+    assert argv[-2:] == ["--interface", "2.40"]
+
+
+def test_run_sh_doctor_argv(tmp_path):
+    argv = dry("doctor", tmp_path, P11CA_ARGS="--timeout 300")
+    assert argv == ["/v/bin/pkcs11-check", "doctor", "--module", "m.so", "--slot", "0"]
+
+
+def test_run_sh_pin_not_exported_when_empty(tmp_path):
+    lines = dry("test", tmp_path, P11CA_DRY_RUN_ENV="1", P11CA_PIN="", P11TEST_PIN="amb")
+    assert "P11TEST_PIN=amb" in lines
+    assert "P11TEST_SO_PIN=<unset>" in lines
+    assert "PKCS11_CHECK_DATA_DIR=<unset>" in lines
+
+
+def test_run_sh_pin_exported_literally(tmp_path):
+    lines = dry(
+        "doctor", tmp_path, P11CA_DRY_RUN_ENV="1", P11CA_PIN="p$$a\"b'c`d e",
+        P11CA_DATA_DIR="/data dir",
+    )
+    assert "P11TEST_PIN=p$$a\"b'c`d e" in lines
+    assert "PKCS11_CHECK_DATA_DIR=/data dir" in lines
+
+
+def fake_tool(tmp_path: Path, code: int, text: str = "") -> str:
+    path = tmp_path / "fake-tool"
+    path.write_text(f"#!/usr/bin/env bash\necho {text!r}\nexit {code}\n", encoding="utf-8")
+    path.chmod(path.stat().st_mode | stat.S_IEXEC)
+    return str(path)
+
+
+def test_run_sh_test_records_exit_code(tmp_path):
+    out = tmp_path / "out.txt"
+    env = {
+        "P11CA_BIN": fake_tool(tmp_path, 1), "P11CA_MODULE": "m.so", "P11CA_SLOT": "0",
+        "P11CA_REPORT_DIR": str(tmp_path), "GITHUB_OUTPUT": str(out),
+    }
+    proc = sh("run.sh", "test", env=env)
+    assert proc.returncode == 0
+    assert out.read_text(encoding="utf-8") == "exit-code=1\n"
+
+
+def test_run_sh_doctor_preserves_exit_and_tees(tmp_path):
+    env = {
+        "P11CA_BIN": fake_tool(tmp_path, 3, "module file  not found"), "P11CA_MODULE": "m.so",
+        "P11CA_SLOT": "0", "P11CA_REPORT_DIR": str(tmp_path),
+    }
+    proc = sh("run.sh", "doctor", env=env)
+    assert proc.returncode == 3
+    assert "module file  not found" in proc.stdout
+    assert "module file  not found" in (tmp_path / "doctor.txt").read_text(encoding="utf-8")
+
+
+def prep(tmp_path: Path, **env: str):
+    out = tmp_path / "out.txt"
+    out.touch()
+    values = {
+        "RUNNER_TEMP": str(tmp_path / "rt"), "GITHUB_OUTPUT": str(out),
+        "GITHUB_WORKSPACE": str(tmp_path / "ws"), "GITHUB_JOB": "Build",
+        "RUNNER_OS": "Linux", "RUNNER_ARCH": "X64",
+        "P11CA_FAIL_ON_FINDINGS": "true", "P11CA_UPLOAD": "true",
+        "P11CA_BASELINE": "", "P11CA_ARTIFACT_NAME": "", "P11CA_UNIQUE": "123",
+    } | env
+    proc = sh("prepare.sh", env=values)
+    outputs = dict(
+        line.split("=", 1) for line in out.read_text(encoding="utf-8").splitlines() if line
+    )
+    out.write_text("", encoding="utf-8")
+    return proc, outputs
+
+
+def test_prepare_bool_validation(tmp_path):
+    proc, _ = prep(tmp_path, P11CA_FAIL_ON_FINDINGS="yes")
+    assert proc.returncode == 2
+    assert "::error::fail-on-findings must be true or false, got 'yes'" in proc.stdout
+    proc, _ = prep(tmp_path, P11CA_UPLOAD="True")
+    assert proc.returncode == 2
+
+
+def test_prepare_invocations_distinct(tmp_path):
+    first_proc, first = prep(tmp_path)
+    second_proc, second = prep(tmp_path)
+    assert first_proc.returncode == 0 and second_proc.returncode == 0
+    assert first["report-dir"].endswith("/1/report")
+    assert second["report-dir"].endswith("/2/report")
+    assert Path(first["report-dir"]).is_dir()
+    assert first["artifact-name"] == "pkcs11-check-build-linux-x64-123"
+    assert second["artifact-name"] == "pkcs11-check-build-linux-x64-123-2"
+
+
+def test_prepare_auto_name_without_unique_is_stable_hash(tmp_path):
+    dirs = [tmp_path / name for name in ("a", "again", "b")]
+    for path in dirs:
+        path.mkdir()
+    _, a = prep(dirs[0], P11CA_UNIQUE="", RUNNER_NAME="r1")
+    _, again = prep(dirs[1], P11CA_UNIQUE="", RUNNER_NAME="r1")
+    _, b = prep(dirs[2], P11CA_UNIQUE="", RUNNER_NAME="r2")
+    assert a["artifact-name"].startswith("pkcs11-check-build-linux-x64-")
+    assert a["artifact-name"] == again["artifact-name"]
+    assert a["artifact-name"] != b["artifact-name"]
+
+
+def test_prepare_explicit_artifact_name_kept(tmp_path):
+    prep(tmp_path)
+    _, second = prep(tmp_path, P11CA_ARTIFACT_NAME="My-Results")
+    assert second["artifact-name"] == "My-Results"
+
+
+def test_prepare_baseline_relative(tmp_path):
+    (tmp_path / "ws" / "b").mkdir(parents=True)
+    (tmp_path / "ws" / "b" / "r.json").write_text("{}", encoding="utf-8")
+    proc, outputs = prep(tmp_path, P11CA_BASELINE="b/r.json")
+    assert proc.returncode == 0, proc.stdout
+    assert outputs["baseline"] == f"{tmp_path}/ws/b/r.json"
+
+
+def test_prepare_baseline_missing(tmp_path):
+    proc, _ = prep(tmp_path, P11CA_BASELINE="nope.json")
+    assert proc.returncode == 2
+    assert "::error::baseline not found:" in proc.stdout
+
+
+def test_prepare_rejects_newline_values(tmp_path):
+    proc, _ = prep(tmp_path, P11CA_ARTIFACT_NAME="a\nresult=pass")
+    assert proc.returncode == 2
+
+
+def test_pristine_unsets_exactly_the_python_list():
+    env = {name: "x" for name in vectors.PRISTINE_DROP} | {"HTTPS_PROXY": "p"}
+    proc = sh("pristine.sh", "env", env=env)
+    names = {line.split("=", 1)[0] for line in proc.stdout.splitlines()}
+    assert not names & set(vectors.PRISTINE_DROP)
+    assert "HTTPS_PROXY" in names
