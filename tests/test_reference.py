@@ -444,3 +444,88 @@ def test_resolve_release_excludes_the_tag_being_built(tmp_path, capsys):
     assert reference.main(["resolve"], env=env, fetch=fake) == 0
     assert outputs_of(env)["found"] == "false"
     assert "no reference report found" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "routes",
+    [
+        {RUNS: (200, None)},  # a 200 with a null body
+        {RUNS: (200, {"workflow_runs": [run(5)]}), arts_path(5): (200, {"artifacts": None})},
+    ],
+)
+def test_resolve_unexpected_payload_warns_and_exits_0(tmp_path, capsys, routes):
+    env = resolve_env(tmp_path)
+    _, fake = api_for(routes)
+    assert reference.main(["resolve"], env=env, fetch=fake) == 0
+    assert outputs_of(env)["found"] == "false"
+    assert "no reference report found" in capsys.readouterr().out
+
+
+def test_resolve_unexpected_exception_warns_and_exits_0(tmp_path, capsys):
+    env = resolve_env(tmp_path)
+
+    def broken(url, headers):
+        raise RuntimeError("IncompleteRead(0 bytes read)")
+
+    assert reference.main(["resolve"], env=env, fetch=broken) == 0
+    assert outputs_of(env)["found"] == "false"
+    assert "IncompleteRead" in capsys.readouterr().out
+
+
+def test_resolve_corrupt_release_asset_warns_and_exits_0(tmp_path, capsys):
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("results.json", "x" * 4096)
+    blob = bytearray(buf.getvalue())
+    blob[60:90] = b"\xff" * 30  # corrupt the deflate stream, keep the directory readable
+    releases = [release("v1.1.0", "2026-11-01T00:00:00Z", assets=[ASSET])]
+
+    def fetch(url, headers):
+        path = urlsplit(url).path
+        if path == RELEASES:
+            return 200, {}, json.dumps(releases).encode()
+        if path.endswith("/releases/assets/1"):
+            return 200, {}, bytes(blob)
+        return 404, {}, b"{}"
+
+    env = resolve_env(tmp_path, P11CA_BASELINE_SPEC="release")
+    assert reference.main(["resolve"], env=env, fetch=fetch) == 0
+    assert outputs_of(env)["found"] == "false"
+    assert "no reference report found" in capsys.readouterr().out
+
+
+def jobs_path(run_id: int) -> str:
+    return f"/repos/{REPO}/actions/runs/{run_id}/jobs"
+
+
+def test_identity_collision_is_no_reference(tmp_path, capsys):
+    # Two different checks with one identity (e.g. a reusable workflow called twice): never
+    # pick one of them silently.
+    env = resolve_env(tmp_path)
+    _, fake = api_for(
+        {
+            RUNS: (200, {"workflow_runs": [run(5, number=5)]}),
+            arts_path(5): (200, artifacts(PREFIX + "101", PREFIX + "102")),
+            jobs_path(5): (200, {"jobs": [{"id": 101}, {"id": 102}]}),
+        }
+    )
+    assert reference.main(["resolve"], env=env, fetch=fake) == 0
+    assert outputs_of(env)["found"] == "false"
+    out = capsys.readouterr().out
+    assert "not unique" in out and "artifact-name" in out
+    assert next(q for p, _, q in fake.calls if p == jobs_path(5))["filter"] == ["latest"]
+
+
+def test_rerun_attempt_is_not_a_collision():
+    api, _ = api_for(
+        {
+            RUNS: (200, {"workflow_runs": [run(5, number=5)]}),
+            arts_path(5): (200, artifacts(PREFIX + "201", PREFIX + "101")),
+            jobs_path(5): (200, {"jobs": [{"id": 201}, {"id": 300}]}),
+        }
+    )
+    ref = reference.find_branch_reference(api, REPO, "ci.yml", "main", Matcher(prefix=PREFIX), 9)
+    assert ref is not None and ref.artifact_name == PREFIX + "201"

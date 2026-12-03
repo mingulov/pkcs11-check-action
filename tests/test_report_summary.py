@@ -448,3 +448,22 @@ def test_main_policy_version_mismatch(monkeypatch, tmp_path, capsys, write_run, 
     _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1", P11CA_FAIL_ON_FINDINGS="true",
          P11CA_BASELINE=str(base), P11CA_BASELINE_EXIT="1", P11CA_TOOL_VERSION="0.3.3")
     assert report.main(["policy"]) == want
+
+
+def test_main_summarize_warns_when_found_reference_is_unusable(monkeypatch, tmp_path, write_run,
+                                                              capsys):
+    write_run(tmp_path, summary={"failed": 1, "total": 1})
+    _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1", P11CA_BASELINE=str(tmp_path / "ref"),
+         P11CA_BASELINE_EXIT="2", P11CA_BASELINE_SPEC="branch",
+         P11CA_REFERENCE_NOTE="main run #6")
+    assert report.main(["summarize"]) == 0
+    assert "reference report could not be compared" in capsys.readouterr().out
+
+
+def test_main_policy_unusable_found_reference_passes(monkeypatch, tmp_path, capsys, write_run):
+    write_run(tmp_path, summary={"failed": 1, "total": 1})
+    _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1", P11CA_BASELINE=str(tmp_path / "ref"),
+         P11CA_BASELINE_EXIT="2", P11CA_BASELINE_SPEC="branch",
+         P11CA_REFERENCE_NOTE="main run #6")
+    assert report.main(["policy"]) == 0
+    assert "not gating" in capsys.readouterr().out

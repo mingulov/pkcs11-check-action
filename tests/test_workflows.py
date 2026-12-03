@@ -99,3 +99,16 @@ def test_matrix_non_linux_legs_exercise_vectors_baseline_and_compare():
     assert again["with"]["baseline"] == "${{ steps.check.outputs.report-dir }}"
     parity = next(s for s in steps if s.get("id") == "parity")
     assert parity["uses"] == "./compare" and parity["if"] == "runner.os != 'Linux'"
+
+
+def test_ci_reference_job_can_find_a_real_reference():
+    # `branch:<this branch>` finds the previous trusted (push/dispatch) run of the same branch,
+    # so the found -> download -> compare path runs on real runners, not only "no reference".
+    job = _load("ci.yml")["jobs"]["reference"]
+    calls = [s for s in job["steps"] if s.get("uses") == "./"]
+    own = [
+        s
+        for s in calls
+        if s["with"].get("baseline") == "branch:${{ github.head_ref || github.ref_name }}"
+    ]
+    assert len(own) == 1 and own[0]["with"].get("upload-artifacts", "true") != "false"

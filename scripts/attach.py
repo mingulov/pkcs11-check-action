@@ -20,7 +20,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from urllib.parse import quote
 
-from reference import asset_name
+from reference import _NoRedirect, asset_name
 
 Request = Callable[[str, str, dict[str, str], bytes | None], tuple[int, Mapping[str, str], bytes]]
 
@@ -30,9 +30,11 @@ __all__ = ["asset_name", "main", "upload", "zip_report"]
 def urllib_request(
     method: str, url: str, headers: dict[str, str], body: bytes | None
 ) -> tuple[int, Mapping[str, str], bytes]:
+    """One request, redirects not followed: the token never travels to another host."""
+    opener = urllib.request.build_opener(_NoRedirect)
     req = urllib.request.Request(url, data=body, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=120) as response:
+        with opener.open(req, timeout=120) as response:
             return response.status, dict(response.headers), response.read()
     except urllib.error.HTTPError as exc:
         return exc.code, dict(exc.headers or {}), exc.read() or b""

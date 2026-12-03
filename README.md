@@ -136,9 +136,13 @@ itself: the report of the **same check** from an earlier, trusted run.
 | `release:<glob>` | The same with your tag pattern, e.g. `release:engines-*` |
 
 - **Same check.** Every call has an `identity` output: job id, OS, architecture, a hash of the
-  module, slot, marker, match, args, matrix leg and call number. Default artifact names start
-  with it (`pkcs11-check-<identity>--<run unique>`), so the reference is found by name. With an
-  explicit `artifact-name`, that name is the identity: keep it unique per matrix leg.
+  module, slot, marker, match, args, fetch-data, whether an SO PIN is set, the matrix leg's
+  values and the call number. Default artifact names start with it
+  (`pkcs11-check-<identity>--<run unique>`), so the reference is found by name. With an
+  explicit `artifact-name`, that name is the identity: keep it unique per matrix leg. Set
+  `artifact-name` yourself when checks differ only in ways the action cannot see: a reusable
+  workflow called several times, or calls that differ only in environment variables. If two
+  reports in the reference run share an identity, nothing is compared and a warning says so.
 - **Trusted runs only.** For `branch`, only `push`, `schedule` and `workflow_dispatch` runs of
   the same workflow file count, never pull requests or forks, and at most the last 10. For
   `release`, a report attached to the release (see [Release evidence](#release-evidence-attach))
@@ -183,7 +187,8 @@ Output: `asset-url`.
 | With baseline: regressions (new failures, crashes, lost coverage) | fails if `fail-on-findings: true`, else passes with a warning |
 | With baseline: no regressions | passes |
 | `baseline: branch` / `release` and no reference found | passes with a warning (nothing to compare, findings do not gate) |
-| Baseline made by a different pkcs11-check version | regressions shown with a warning, never gating |
+| `baseline: branch` / `release` found a reference that cannot be compared (its run failed early) | passes with a warning |
+| Baseline made by a different pkcs11-check version | comparison shown with a warning, never gating |
 | Incomplete run (a unit timed out, hit the crash limit, or could not be verified) | fails if `fail-on-findings: true`, else passes with a warning. With a baseline, only incompleteness the baseline did not have counts, so a provider's known hang does not keep the gate red |
 
 A newer pkcs11-check adds tests and changes counts, so pin `pkcs11-check-version` when gating

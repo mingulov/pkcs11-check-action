@@ -136,6 +136,20 @@ def workflow_file(workflow_ref: str) -> str:
     return workflow_ref.split("@", 1)[0].rsplit("/", 1)[-1]
 
 
+class IdentityCollision(Exception):
+    """Two different checks in one reference run share an identity: no safe pairing."""
+
+
+def _latest_job_ids(api: GitHubApi, repo: str, run_id: int) -> set[str] | None:
+    try:
+        listing = api.get_json(
+            f"/repos/{repo}/actions/runs/{run_id}/jobs", {"filter": "latest", "per_page": "100"}
+        )
+        return {str(job.get("id")) for job in listing.get("jobs", [])}
+    except (ApiError, OSError, ValueError, AttributeError, TypeError):
+        return None
+
+
 def _newest_match(api: GitHubApi, repo: str, run_id: int, match: Matcher) -> str | None:
     listing = api.get_json(f"/repos/{repo}/actions/runs/{run_id}/artifacts", {"per_page": "100"})
     hits = [
@@ -143,6 +157,20 @@ def _newest_match(api: GitHubApi, repo: str, run_id: int, match: Matcher) -> str
         for a in listing.get("artifacts", [])
         if not a.get("expired") and match.matches(str(a.get("name", "")))
     ]
+    if len(hits) > 1 and match.prefix:
+        # Default names end in the uploading job's check run id. Several matches are either
+        # re-run attempts (only the latest attempt's job counts) or different checks sharing
+        # one identity, which must never be paired silently.
+        suffixes = [str(a["name"])[len(match.prefix) :] for a in hits]
+        jobs = _latest_job_ids(api, repo, run_id) if all(x.isdigit() for x in suffixes) else None
+        if jobs is not None:
+            current = [a for a, x in zip(hits, suffixes, strict=True) if x in jobs]
+            if len(current) > 1:
+                raise IdentityCollision(
+                    f"identity {match.prefix[len('pkcs11-check-') : -2]} is not unique in run "
+                    f"{run_id} ({len(current)} reports): give each call a distinct artifact-name"
+                )
+            hits = current or hits
     if not hits:
         return None
     # A re-run attempt uploads a second artifact for the same check: take the newest.
@@ -404,14 +432,18 @@ def resolve(env: Mapping[str, str], fetch: Fetch) -> int:
                 try:
                     download_asset(api, ref.asset_url, archive)
                     safe_extract(archive, Path(path))
-                except (ApiError, OSError, ValueError, zipfile.BadZipFile) as exc:
-                    reason = f"{ref.artifact_name} on release {ref.tag} unusable: {exc}"
+                except Exception as exc:  # any broken asset: no reference, never a failure
+                    reason = f"{ref.artifact_name} on release {ref.tag} unusable: {exc!r}"
                     ref = None
         else:
             print(f"::error::reference.py: unsupported baseline kind {kind!r}")
             return 2
+    except IdentityCollision as exc:
+        reason = str(exc)
     except (ApiError, OSError, ValueError, KeyError, TypeError) as exc:
         reason = _reason(exc)
+    except Exception as exc:  # a lookup must never fail the caller's job
+        reason = f"unexpected error during the lookup: {exc!r}"
     if ref is None:
         message = _escape(f"no reference report found ({reason})")
         print(f"::warning title=pkcs11-check reference::{message}")

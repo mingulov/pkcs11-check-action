@@ -134,3 +134,48 @@ def test_attach_needs_results_json(tmp_path, capsys):
     (Path(env["P11CA_REPORT_DIR"]) / "results.json").unlink()
     assert attach.main(env=env, request=FakeApi(release())) == 2
     assert "results.json" in capsys.readouterr().out
+
+
+def test_urllib_request_does_not_follow_redirects_with_the_token():
+    import http.server
+    import threading
+
+    seen: list[str] = []
+
+    class Target(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            seen.append(self.headers.get("Authorization", ""))
+            self.send_response(200)
+            self.end_headers()
+
+        do_POST = do_GET  # noqa: N815
+
+        def log_message(self, *args):
+            pass
+
+    target = http.server.HTTPServer(("127.0.0.1", 0), Target)
+
+    class Redirect(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            self.send_response(302)
+            self.send_header("Location", f"http://127.0.0.1:{target.server_port}/x")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    redirect = http.server.HTTPServer(("127.0.0.1", 0), Redirect)
+    for server in (target, redirect):
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        status, _, _ = attach.urllib_request(
+            "GET",
+            f"http://127.0.0.1:{redirect.server_port}/release",
+            {"Authorization": "Bearer secret"},
+            None,
+        )
+    finally:
+        target.shutdown()
+        redirect.shutdown()
+    assert status == 302
+    assert seen == []

@@ -71,7 +71,7 @@ def test_decide_tool_version_mismatch_does_not_gate():
     assert code == 0
     assert "different pkcs11-check" in message
     assert report.decide("1", T, T, "0", True, True, version_mismatch=True)[0] == 0
-    assert report.decide("1", T, T, "2", True, False, version_mismatch=True)[0] == 2
+    assert report.decide("1", T, T, "2", True, False, version_mismatch=True)[0] == 0
 
 
 def _results(tmp_path, name, summary, units):
@@ -153,3 +153,19 @@ def test_missing_vectors(write_run, tmp_path):
 def test_missing_vectors_no_provenance(write_run, tmp_path):
     write_run(tmp_path)
     assert report.missing_vectors(tmp_path / "results.json", ["cctv"]) == []
+
+
+def test_decide_unusable_found_reference_does_not_gate():
+    # A reference the action found by itself (baseline: branch/release) that cannot be compared
+    # (its run failed in doctor, or the tool changed format) must not fail the pull request.
+    code, message = report.decide("1", T, T, "2", True, False, from_reference=True)
+    assert code == 0
+    assert "reference" in message and "not gating" in message
+    # A path the user configured that cannot be compared is still a misconfiguration.
+    assert report.decide("1", T, T, "2", True, False)[0] == 2
+
+
+def test_decide_invalid_cross_version_comparison_does_not_gate():
+    code, message = report.decide("1", T, T, "2", True, False, version_mismatch=True)
+    assert code == 0
+    assert "different pkcs11-check" in message
