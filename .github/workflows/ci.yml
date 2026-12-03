@@ -7,12 +7,15 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   validate:
     name: Validate action metadata
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Parse action.yml and workflows as YAML
         run: |
           pip install --quiet pyyaml
@@ -28,6 +31,22 @@ jobs:
           python3 -m py_compile .github/scripts/init_softhsm_token.py
       - name: Shellcheck
         run: shellcheck scripts/*.sh .github/scripts/*.sh
+      - name: actionlint (workflows and examples)
+        env:
+          ACTIONLINT_VERSION: "1.7.12"
+          ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+        run: |
+          tarball="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSLO "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${tarball}"
+          echo "${ACTIONLINT_SHA256}  ${tarball}" | sha256sum -c -
+          tar xzf "$tarball" actionlint
+          ./actionlint .github/workflows/*.yml examples/*.yml
+      - name: zizmor (Actions security lint)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # Examples use readable @v1 / @vN tags on purpose (copy-paste templates); actionlint
+        # covers them. Everything this repo runs is audited here.
+        run: pipx run zizmor==1.33.1 --min-severity medium action.yml compare/action.yml .github/
 
   unit:
     # Unit tests for the scripts the action ships (scripts/*.py, scripts/*.sh).
@@ -38,8 +57,8 @@ jobs:
       matrix:
         python: ["3.12", "3.13"]
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
       - name: Install test tooling
@@ -57,7 +76,7 @@ jobs:
     env:
       HOSTILE_PIN: "p$$a\"b'c`d e"
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install SoftHSM2
         run: |
           attempt=0
@@ -96,7 +115,7 @@ jobs:
     name: No leaks into the caller's job
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install SoftHSM2
         run: |
           attempt=0
@@ -162,7 +181,7 @@ jobs:
       matrix:
         leg: [one, two]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Probe the job context inside a composite action
         continue-on-error: true
         uses: ./.github/actions/context-probe
@@ -218,7 +237,7 @@ jobs:
     name: Vectors - fetch, then present
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install SoftHSM2
         run: |
           attempt=0
@@ -274,7 +293,7 @@ jobs:
     needs: vectors-warm
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install SoftHSM2
         run: |
           attempt=0
@@ -308,7 +327,7 @@ jobs:
     name: Baseline gating and compare
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install SoftHSM2
         run: |
           attempt=0
@@ -430,7 +449,7 @@ jobs:
     name: Fetch under shadowed OpenSSL
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Build decoy OpenSSL (empty CA store)
         run: |
@@ -498,7 +517,7 @@ jobs:
     name: Setup errors fail the step
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Run against a nonexistent module (must fail)
         id: check

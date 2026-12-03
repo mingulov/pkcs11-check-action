@@ -1,0 +1,4 @@
+self-hosted-runner:
+  # Custom label used by examples/self-hosted-hsm.yml.
+  labels:
+    - hsm

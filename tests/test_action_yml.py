@@ -134,3 +134,11 @@ def test_compare_contract():
     summary = next(s for s in steps if s.get("id") == "summary")
     assert summary["if"] == "always()"
     assert "../scripts/report.py" in summary["run"]
+
+
+@pytest.mark.parametrize("doc", [ACTION, COMPARE], ids=["action", "compare"])
+def test_third_party_actions_pinned_to_sha(doc):
+    for step in doc["runs"]["steps"]:
+        uses = step.get("uses", "")
+        if uses and not uses.startswith("./"):
+            assert re.fullmatch(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}", uses), uses
