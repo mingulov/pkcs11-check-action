@@ -181,15 +181,45 @@ runs:
         exit_code = r"${{ steps.test.outputs.exit-code }}".strip()
 
         summary = None
+        units: object = []
         if results_path.is_file():
             try:
-                summary = json.loads(results_path.read_text(encoding="utf-8"))["summary"]
+                results_doc = json.loads(results_path.read_text(encoding="utf-8"))
+                summary = results_doc["summary"]
+                units = results_doc.get("units", [])
             except (ValueError, KeyError, OSError):
                 summary = None
         if isinstance(summary, dict):
             for key in counts:
                 value = summary.get(key, 0)
                 counts[key] = value if isinstance(value, int) else 0
+
+        # Failing nodeids (best-effort): failed test records from report.jsonl
+        # plus crashed/timed-out units from results.json.
+        bad_nodeids: list[str] = []
+        try:
+            with (report_dir / "report.jsonl").open(encoding="utf-8") as fh:
+                for line in fh:
+                    try:
+                        record = json.loads(line)
+                    except ValueError:
+                        continue
+                    if (
+                        isinstance(record, dict)
+                        and record.get("outcome") == "failed"
+                        and isinstance(record.get("nodeid"), str)
+                    ):
+                        bad_nodeids.append(record["nodeid"])
+        except OSError:
+            pass
+        if isinstance(units, list):
+            for unit in units:
+                if (
+                    isinstance(unit, dict)
+                    and unit.get("status") in {"crashed", "timeout", "crash_limited"}
+                    and isinstance(unit.get("target"), str)
+                ):
+                    bad_nodeids.append(f"{unit['target']} [{unit['status']}]")
 
         if exit_code == "0":
             result = "pass"
@@ -212,6 +242,10 @@ runs:
             f"result={result} exit={exit_code or 'n/a'} {findings}",
             flush=True,
         )
+        if bad_nodeids:
+            shown = "; ".join(n[:160] for n in bad_nodeids[:10])
+            extra = f" (+{len(bad_nodeids) - 10} more)" if len(bad_nodeids) > 10 else ""
+            print(f"::warning title=pkcs11-check failing tests::{shown}{extra}", flush=True)
 
         # Best-effort skip insight from quality.json (shape-tolerant: any
         # surprise here degrades to no extra section, never a failure).
@@ -251,6 +285,14 @@ runs:
                 )
             if warning_lines:
                 text += "\n### Data-quality warnings\n\n" + "\n".join(warning_lines) + "\n"
+            if bad_nodeids:
+                shown = "\n".join(f"- `{n}`" for n in bad_nodeids[:20])
+                extra = (
+                    f"\n- …and {len(bad_nodeids) - 20} more"
+                    if len(bad_nodeids) > 20
+                    else ""
+                )
+                text += f"\n### Failing tests\n\n{shown}{extra}\n"
             with open(summary_path, "a", encoding="utf-8") as fh:
                 fh.write(text + "\n")
 
