@@ -1,0 +1,64 @@
+# The same provider on Linux, macOS and Windows. Default artifact names are unique per matrix
+# leg, so no artifact-name juggling is needed. On Windows the module is a .dll; the token is
+# provisioned with a small ctypes script (softhsm2-util's library search is unreliable there).
+name: pkcs11-check (multi-OS)
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: SoftHSM2 (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y softhsm2
+          echo "MODULE=/usr/lib/softhsm/libsofthsm2.so" >> "$GITHUB_ENV"
+
+      - name: SoftHSM2 (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install softhsm
+          echo "MODULE=$(brew --prefix)/lib/softhsm/libsofthsm2.so" >> "$GITHUB_ENV"
+
+      - name: Token (Linux, macOS)
+        if: runner.os != 'Windows'
+        run: |
+          mkdir -p "$RUNNER_TEMP/tokens"
+          printf 'directories.tokendir = %s\nobjectstore.backend = file\n' "$RUNNER_TEMP/tokens" \
+            > "$RUNNER_TEMP/softhsm2.conf"
+          echo "SOFTHSM2_CONF=$RUNNER_TEMP/softhsm2.conf" >> "$GITHUB_ENV"
+          SOFTHSM2_CONF="$RUNNER_TEMP/softhsm2.conf" softhsm2-util \
+            --init-token --slot 0 --label ci --so-pin 87654321 --pin 1234
+
+      - name: SoftHSM2 and token (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $url = 'https://github.com/disig/SoftHSM2-for-Windows/releases/download/v2.5.0/SoftHSM2-2.5.0-portable.zip'
+          Invoke-WebRequest -Uri $url -OutFile sh2.zip
+          if ((Get-FileHash sh2.zip -Algorithm SHA256).Hash -ne '85273bcc1a6b90e877f7bb4f7e90221d57103d8f5241d154a79dd730a135b910') { throw 'sha256 mismatch' }
+          Expand-Archive -Path sh2.zip -DestinationPath sh2 -Force
+          $module = "$PWD\sh2\SoftHSM2\lib\softhsm2-x64.dll"
+          New-Item -ItemType Directory -Force tokens | Out-Null
+          "directories.tokendir = $PWD\tokens`nobjectstore.backend = file" | Set-Content softhsm2.conf -Encoding ascii
+          $env:SOFTHSM2_CONF = "$PWD\softhsm2.conf"
+          Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/mingulov/pkcs11-check-action/v1/.github/scripts/init_softhsm_token.py' -OutFile init_token.py
+          python init_token.py "$module" ci 1234 87654321
+          "MODULE=$module" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "SOFTHSM2_CONF=$env:SOFTHSM2_CONF" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - uses: mingulov/pkcs11-check-action@v1
+        with:
+          module: ${{ env.MODULE }}
+          marker: not security
+          match: test_encrypt or test_sign or test_digest

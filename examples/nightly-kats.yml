@@ -1,0 +1,35 @@
+# Nightly known-answer tests: Wycheproof, C2SP CCTV and NIST ACVP vectors against your
+# provider. Vectors are cached per OS and pinned vector version (no cache step needed here);
+# a provider with known findings still produces a green run and an uploaded report.
+name: pkcs11-check nightly KATs
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kats:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Install SoftHSM2 and create a token
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y softhsm2
+          mkdir -p "$RUNNER_TEMP/tokens"
+          printf 'directories.tokendir = %s\nobjectstore.backend = file\n' "$RUNNER_TEMP/tokens" \
+            > "$RUNNER_TEMP/softhsm2.conf"
+          echo "SOFTHSM2_CONF=$RUNNER_TEMP/softhsm2.conf" >> "$GITHUB_ENV"
+          SOFTHSM2_CONF="$RUNNER_TEMP/softhsm2.conf" softhsm2-util \
+            --init-token --slot 0 --label ci --so-pin 87654321 --pin 1234
+
+      - uses: mingulov/pkcs11-check-action@v1
+        with:
+          module: /usr/lib/softhsm/libsofthsm2.so
+          fetch-data: wycheproof cctv acvp
+          marker: wycheproof or cctv or acvp
+          # Report, don't gate: a nightly is evidence, not a merge check.
+          fail-on-findings: false

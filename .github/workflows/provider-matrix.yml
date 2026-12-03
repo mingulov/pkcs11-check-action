@@ -154,7 +154,7 @@ jobs:
           cd fork-src
           # Runner OpenSSL is 3.0: use kryoptic's own 3.0 feature set from its
           # openssl_versions CI (minimal+dynamic). pqc/eddsa need OpenSSL
-          # >= 3.5/3.2 built from source (see pkcs11-check-ws docker/kryoptic).
+          # >= 3.5/3.2 built from source.
           cargo build --release --no-default-features \
             --features ossl/rfc9580,minimal,dynamic --jobs "$(nproc)"
           MOD="$PWD/target/release/libkryoptic_pkcs11.so"

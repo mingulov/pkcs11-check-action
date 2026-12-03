@@ -1,0 +1,50 @@
+# Your own provider, built in the same job: build it, provision a token, point the action at
+# the built module. Provider-specific environment (config files, state dirs, custom OpenSSL on
+# LD_LIBRARY_PATH) set via GITHUB_ENV reaches the test run; the action installs its own Python
+# tooling in a clean environment, so it is not affected by it.
+name: pkcs11-check (my provider)
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  pkcs11-check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build the provider
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j"$(nproc)"
+
+      - name: Provision a token
+        run: |
+          # Replace with your provider's init tool. Anything the provider needs at run time
+          # goes to GITHUB_ENV so the action's test step sees it.
+          echo "MYPROVIDER_CONF=$GITHUB_WORKSPACE/ci/provider.conf" >> "$GITHUB_ENV"
+          ./build/bin/my-token-init --label ci --so-pin 87654321 --pin 1234
+
+      - name: pkcs11-check
+        id: check
+        uses: mingulov/pkcs11-check-action@v1
+        with:
+          module: ./build/lib/libmyprovider.so
+          pin: ${{ secrets.TOKEN_PIN || '1234' }}
+          # Version 2.40 / 3.x interface selection is passed to doctor as well.
+          args: --interface 3.0 --timeout 300
+
+      - name: Use the outputs
+        if: always()
+        env:
+          RESULT: ${{ steps.check.outputs.result }}
+          FAILED: ${{ steps.check.outputs.failed }}
+          REPORT_DIR: ${{ steps.check.outputs.report-dir }}
+        run: |
+          echo "result=$RESULT failed=$FAILED"
+          jq -r '.units[] | select(.status != "passed") | "\(.status)\t\(.target)"' \
+            "$REPORT_DIR/results.json" || true

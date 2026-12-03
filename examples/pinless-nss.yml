@@ -1,0 +1,28 @@
+# A PIN-less provider: the NSS softoken (libsoftokn3) on its internal key slot. An empty pin
+# means no P11TEST_PIN is set (unless your job sets one), so login-only tests skip instead of
+# failing. slot is a 0-based index into token-present slots, not the provider's slot ID.
+name: pkcs11-check (NSS softoken, PIN-less)
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  nss:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Install NSS
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y libnss3
+          echo "NSS_MODULE=$(dpkg -L libnss3 | grep 'libsoftokn3\.so$' | head -n 1)" >> "$GITHUB_ENV"
+
+      - uses: mingulov/pkcs11-check-action@v1
+        with:
+          module: ${{ env.NSS_MODULE }}
+          slot: "1"
+          pin: ""
+          marker: not security
+          match: test_encrypt or test_sign or test_digest

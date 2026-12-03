@@ -1,170 +1,125 @@
 # pkcs11-check-action
 
-Run [pkcs11-check](https://github.com/mingulov/pkcs11-check) — a broad,
-vendor-neutral PKCS#11 behavioral test client — against your PKCS#11 module in
-GitHub Actions. The action installs a pinned pkcs11-check from PyPI, optionally
-downloads the vector corpora, diagnoses your setup with `doctor`, runs the
-suite, uploads the machine-readable report, and exposes the counts as outputs.
+Run [pkcs11-check](https://github.com/mingulov/pkcs11-check), a broad, vendor-neutral PKCS#11
+behavioral test client, against your PKCS#11 module in GitHub Actions. The action installs
+pkcs11-check into a private environment, makes known-answer vectors available (cached),
+diagnoses your setup with `doctor`, runs the suite, uploads the machine-readable report,
+summarizes it on the run page, and exposes the counts as outputs.
+
+It is deliberately thin: the tool does the testing, the action wires it into a job without
+side effects on the rest of that job.
 
 ## Quick start
 
-Your job must provide two things before calling this action: the built module
-and an initialized token the module can see. Token setup is provider-specific,
-so the action deliberately does not do it — see the examples below.
-
 ```yaml
-jobs:
-  pkcs11-check:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-
-      # ... build your module, init a token ...
-
-      - name: Run pkcs11-check (smoke)
-        uses: mingulov/pkcs11-check-action@v1
-        with:
-          module: ./build/src/lib/libsofthsmv3.so
-          pin: ${{ secrets.PKCS11_PIN }}
+- uses: mingulov/pkcs11-check-action@v1
+  with:
+    module: /usr/lib/softhsm/libsofthsm2.so   # your .so / .dylib / .dll
+    pin: ${{ secrets.TOKEN_PIN }}              # default "1234"
 ```
 
-The default run profile is the `smoke` marker subset — fast and safe for
-per-push CI. For nightly coverage, widen the profile (see below).
+The token must exist before the step runs (see [examples/smoke.yml](examples/smoke.yml) for a
+complete SoftHSM2 job). The default `smoke` profile takes a few minutes.
+
+## Scenarios
+
+| Scenario | Example |
+|---|---|
+| Smoke check on every push | [smoke.yml](examples/smoke.yml) |
+| Build your own provider, provision a token, check it | [build-your-own.yml](examples/build-your-own.yml) |
+| Two engines of one provider (C++ and Rust) plus a parity report | [two-backends.yml](examples/two-backends.yml) |
+| Nightly known-answer tests (Wycheproof, CCTV, ACVP) | [nightly-kats.yml](examples/nightly-kats.yml) |
+| Gate PRs on regressions only (provider with known findings) | [baseline-gate.yml](examples/baseline-gate.yml) |
+| Hardware HSM on a self-hosted runner | [self-hosted-hsm.yml](examples/self-hosted-hsm.yml) |
+| PIN-less provider (NSS softoken) | [pinless-nss.yml](examples/pinless-nss.yml) |
+| Linux, macOS and Windows | [multi-os.yml](examples/multi-os.yml) |
 
 ## Inputs
 
-| Input | Default | Description |
+| Input | Default | Meaning |
 |---|---|---|
-| `module` | *(required)* | Path to the PKCS#11 module (`.so` / `.dylib` / `.dll`) |
-| `pin` | `1234` | User PIN (exported as `P11TEST_PIN`, never passed as a CLI flag); `""` inherits the environment (unset = PIN-less, e.g. NSS softoken) |
-| `so-pin` | `""` | SO PIN for `CKU_SO` tests (exported as `P11TEST_SO_PIN`) |
-| `slot` | `0` | 0-based index into token-present slots (not the provider's slot ID) |
-| `marker` | `smoke` | Pytest marker expression; empty runs the full collection |
-| `match` | `""` | Test name pattern, passed quoted as one `-k` expression (e.g. `test_encrypt or test_sign`); empty disables |
-| `fetch-data` | `""` | Vector corpora to download first (`all`, `wycheproof`, `cctv`, `acvp`, `x509-limbo`); empty skips |
-| `fail-on-findings` | `true` | Fail the step when the run completes with failures/crashes/timeouts |
-| `upload-artifacts` | `true` | Upload the report directory |
-| `artifact-name` | `pkcs11-check-results` | Artifact name |
-| `args` | `""` | Extra `pkcs11-check test` arguments, e.g. `--timeout 300 --match test_sign --skip-slow --destructive` (space-separated words; marker expressions stay in `marker`) |
-| `pkcs11-check-version` | `latest` | Tool version from PyPI; pin one (e.g. `0.3.2`) when runs must be reproducible |
+| `module` | required | Path to the module under test. Relative paths are resolved from the workspace. |
+| `pin` | `1234` | User PIN, set as `P11TEST_PIN` for the doctor and test steps only. `""` uses your job's own `P11TEST_PIN`, if any (none = PIN-less). |
+| `so-pin` | `""` | SO PIN (`P11TEST_SO_PIN`), same scoping. |
+| `slot` | `0` | 0-based index into token-present slots, not the provider's slot ID. |
+| `marker` | `smoke` | Marker expression selecting the profile, e.g. `not (wycheproof or acvp or cctv or stress or fuzz or slow)`. `""` runs everything. |
+| `match` | `""` | Test-name expression (`-k`), e.g. `test_encrypt or test_sign`. |
+| `fetch-data` | `""` | Vector sources, separated by spaces or commas (`wycheproof cctv`), or `all`. |
+| `args` | `""` | Extra `pkcs11-check test` arguments, split on whitespace (no globbing, no quotes). `--interface X` / `-i X` is also passed to doctor. |
+| `baseline` | `""` | A previous `results.json`, or a directory holding one. Findings then mean *new* findings. |
+| `fail-on-findings` | `true` | `true` or `false` (anything else is an error). |
+| `upload-artifacts` | `true` | `true` or `false`. |
+| `artifact-name` | `""` | Empty: a name unique per job, matrix leg and invocation. |
+| `pkcs11-check-version` | `latest` | A PyPI version such as `0.3.2`. Pin it for reproducible runs and always when gating on a baseline. |
 
-Anything else the tool accepts can go through `args` or via `P11TEST_*`
-environment variables, which pkcs11-check reads natively (see its
-[configuration docs](https://github.com/mingulov/pkcs11-check/blob/main/docs/configuration.md)).
-`doctor` always runs first and fails fast on a broken setup.
+What the action guarantees about your job:
 
-## Outputs
+- **Inputs are data.** Every value reaches the shell through environment variables, so quotes,
+  `$`, backticks and spaces in a PIN or path are passed through unchanged.
+- **No leftovers.** The PIN is visible to the doctor and test steps only; nothing is written to
+  `GITHUB_ENV` or `GITHUB_PATH`; your `python` is untouched (the tool lives in its own venv).
+- **Several calls per job work.** Each call gets its own report directory and artifact name.
+- **Your provider environment reaches the tests.** Variables such as `SOFTHSM2_CONF` or an
+  `LD_LIBRARY_PATH` pointing at a custom OpenSSL apply to doctor and test. Install and vector
+  downloads ignore `LD_LIBRARY_PATH`, `DYLD_LIBRARY_PATH`, `OPENSSL_CONF`, `OPENSSL_MODULES`,
+  `PYTHONPATH` and `PYTHONHOME` so they cannot break HTTPS; proxy and CA-bundle variables are
+  kept.
 
-| Output | Description |
+## Outputs and report files
+
+| Output | Meaning |
 |---|---|
-| `exit-code` | Tool exit code: `0` clean, `1` findings, `2` usage/harness error, `3` module not loadable |
-| `result` | `pass`, `findings`, or `error` (mapped from the exit code) |
-| `report-dir` | Directory with `results.json`, `report.jsonl`, `quality.json` (+ `coverage.json` when collected) |
-| `passed`, `failed`, `crashed`, `timeout`, `xfailed`, `skipped`, `total` | Counts from the `results.json` summary |
+| `result` | `pass` (exit 0), `findings` (exit 1), `error` (exit 2/3, or the run never started) |
+| `exit-code` | pkcs11-check's exit code: 0 clean, 1 findings, 2 usage/harness error, 3 module not loadable |
+| `passed` `failed` `crashed` `timeout` `xfailed` `xpassed` `skipped` `error` `total` | Counts from `results.json` |
+| `incomplete` | `true` when the run lost evidence (a unit could not be verified) |
+| `regressions` | `true`/`false` against `baseline`; empty without one |
+| `vectors` | `none`, `present` (already current), `restored` (cache), `fetched` (downloaded) |
+| `tool-version` | The pkcs11-check version that ran |
+| `report-dir` | This call's report directory (under `RUNNER_TEMP`) |
+| `artifact-name`, `artifact-url` | The uploaded report |
 
-The action also appends a counts table to the job summary, plus the
-top skip reasons (with categories) and any data-quality warnings from
-`quality.json` — so a large `skipped` count always comes with its
-explanation attached. Note on
-interpretation: pkcs11-check records every behavioral difference as evidence,
-not a verdict — large `xfailed`/`failed` counts are normal for a first run
-against a new provider (one capability gap multiplies across thousands of
-vectors). Read
-[interpreting-results](https://github.com/mingulov/pkcs11-check/blob/main/docs/interpreting-results.md)
-before tuning the gate.
+The report directory holds `results.json` (summary, per-unit status, provenance),
+`report.jsonl` (one record per test phase), `quality.json` (skip reasons, data-quality
+warnings), `doctor.txt`, and `baseline-compare.txt` when a baseline is set.
+
+```yaml
+- uses: mingulov/pkcs11-check-action@v1
+  id: check
+  with:
+    module: ./build/libmyprovider.so
+    fail-on-findings: false
+- env:
+    REPORT_DIR: ${{ steps.check.outputs.report-dir }}
+  run: |
+    jq '.summary' "$REPORT_DIR/results.json"
+    jq -r '.units[] | select(.status != "passed") | "\(.status)\t\(.target)"' "$REPORT_DIR/results.json"
+    jq -r 'select(."$report_type" == "TestReport" and .outcome == "failed") | .nodeid' \
+      "$REPORT_DIR/report.jsonl" | sort -u
+```
+
+The job summary shows the counts, failing tests, top skip reasons, the vectors line, the
+baseline comparison and, when setup fails, the last lines of `doctor` output.
 
 ## Failure policy
 
-- Exit `1` (completed with findings) fails the step unless `fail-on-findings`
-  is `false` — useful while baselining a new provider.
-- Exit `2`/`3` (usage error, harness error, module not loadable, or a failed
-  `doctor`) always fails: the run never produced evidence.
-- The report artifact uploads in all cases (`if-no-files-found: warn`).
+| Situation | Step |
+|---|---|
+| Setup failed, or pkcs11-check exited 2 or 3 | fails |
+| Invalid baseline (missing, not JSON, not a results file) | fails |
+| Exit 0, no baseline | passes |
+| Exit 1, no baseline | fails if `fail-on-findings: true` |
+| With baseline: regressions (new failures, crashes, lost coverage) | fails if `fail-on-findings: true`, else passes with a warning |
+| With baseline: no regressions | passes |
+| Incomplete run | fails when gating (`baseline` set or `fail-on-findings: true`), else passes with a warning |
 
-## Examples
-
-### Minimal: system SoftHSM2 token
-
-```yaml
-- name: Install SoftHSM2
-  run: |
-    sudo apt-get update -qq
-    sudo apt-get install -y softhsm2
-
-- name: Init token
-  run: |
-    mkdir -p /tmp/tokens
-    printf 'directories.tokendir = /tmp/tokens\nobjectstore.backend = file\n' > /tmp/softhsm2.conf
-    SOFTHSM2_CONF=/tmp/softhsm2.conf softhsm2-util \
-      --init-token --slot 0 --label ci --so-pin 87654321 --pin 1234
-    echo "SOFTHSM2_CONF=/tmp/softhsm2.conf" >> "$GITHUB_ENV"
-
-- uses: mingulov/pkcs11-check-action@v1
-  with:
-    module: /usr/lib/softhsm/libsofthsm2.so
-```
-
-Full file: [examples/softhsm2-minimal.yml](examples/softhsm2-minimal.yml).
-
-### Testing your own module (build → token → check)
-
-The pattern for any provider that builds a loadable module: build it, init a
-token with its own tooling, point the action at it. A complete workflow for
-[pqctoday-hsm](https://github.com/pqctoday-org/pqctoday-hsm) (SoftHSMv3 fork,
-builds `libsofthsmv3.so`) is in
-[examples/pqctoday-hsm.yml](examples/pqctoday-hsm.yml) — CMake build, token
-init via the just-built `softhsm2-util`, then the action.
-
-### Nightly full suite with vectors (~800 MB, cached)
-
-```yaml
-- name: Restore vector cache
-  uses: actions/cache@v6
-  with:
-    path: ~/.local/share/pkcs11-check/data
-    key: pkcs11-vectors-2026-01
-
-- uses: mingulov/pkcs11-check-action@v1
-  with:
-    module: ./build/libmymodule.so
-    pin: ${{ secrets.PKCS11_PIN }}
-    marker: ""              # full collection
-    fetch-data: all         # skipped per-source when already cached
-    artifact-name: pkcs11-check-full
-```
-
-### Self-hosted runner against a real HSM
-
-```yaml
-- uses: mingulov/pkcs11-check-action@v1
-  with:
-    module: /opt/vendor/libhsm.so
-    slot: 1
-    pin: ${{ secrets.HSM_USER_PIN }}
-    so-pin: ${{ secrets.HSM_SO_PIN }}
-    marker: "not (wycheproof or acvp or cctv or stress or fuzz or slow)"
-    args: --timeout 300
-```
-
-Keep PINs in secrets; the action only ever passes them through environment
-variables, and GitHub masks secret values in logs.
-
-### Non-blocking findings (baseline a new provider)
-
-```yaml
-- uses: mingulov/pkcs11-check-action@v1
-  with:
-    module: ./build/libmymodule.so
-    fail-on-findings: false
-```
+A newer pkcs11-check adds tests and changes counts, so pin `pkcs11-check-version` when gating
+on a baseline; the summary warns when the baseline came from a different version.
 
 ### Deselecting known crashers
 
-Tests that crash or hang a provider can be excluded up front so the
-rest of the suite still runs. Two mechanisms, pick by need:
-
-**1. `match` exclusion (recommended for CI gates).** Test-name based,
-so it survives install layouts and most renames:
+Tests that crash or hang a provider can be excluded so the rest of the suite still runs.
+**`match` exclusion** is test-name based and survives install layouts:
 
 ```yaml
 - uses: mingulov/pkcs11-check-action@v1
@@ -174,64 +129,70 @@ so it survives install layouts and most renames:
     match: "(test_encrypt or test_sign or test_digest) and not (test_digest_init_null_mechanism or test_sign_flag_callable)"
 ```
 
-**2. Disabled-tests file (exact node-ids).** One pytest node-id per
-line, pointed at via the environment:
+A **disabled-tests file** (`P11TEST_DISABLED_TESTS_FILE`, one node id per line) matches exact
+node ids, and an installed tool's node ids are absolute `site-packages` paths
+([pkcs11-check#128](https://github.com/mingulov/pkcs11-check/issues/128)): copy them from a
+real run's job summary or failing-tests annotation.
 
-```yaml
-- uses: mingulov/pkcs11-check-action@v1
-  with:
-    module: ./build/libmymodule.so
-  env:
-    P11TEST_DISABLED_TESTS_FILE: /tmp/disabled.txt
-```
+## Vectors and caching
 
-Caveat: entries match by **exact node-id**, and the action runs an
-installed tool whose node-ids are absolute `site-packages` paths —
-the `src/pkcs11_check/…` forms from the tool's docs match source
-checkouts only and silently deselect nothing here. Always copy exact
-node-ids from a real run: this action prints failing tests in the job
-summary and in the `pkcs11-check failing tests` annotation.
+`fetch-data` makes the requested sources available before the run. For each source the action
+checks whether the data directory already holds exactly the version the installed tool pins:
+
+1. **present**: already current (a persistent `PKCS11_CHECK_DATA_DIR` on a self-hosted runner,
+   or a second call in the same job). Nothing is downloaded.
+2. **restored**: an `actions/cache` entry keyed on OS, sources and the tool's vector pins.
+3. **fetched**: downloaded (with retries), then saved to the cache for later runs.
+
+A new pkcs11-check release that moves a pin changes the key, so stale vectors are never used.
+No cache step is needed in your workflow. If a requested source is not visible to the run, the
+summary says so.
+
+## Upstream pending
+
+| pkcs11-check issue | What changes here when it lands |
+|---|---|
+| [#128](https://github.com/mingulov/pkcs11-check/issues/128) disabled-file node ids | Caveat above removed |
+| [#132](https://github.com/mingulov/pkcs11-check/issues/132) fetch freshness, retry, JSON status | The action's own freshness check and retry go away |
+| [#133](https://github.com/mingulov/pkcs11-check/issues/133) native sharding | `shards` / `shard-index` inputs and a merge sub-action |
+| [#134](https://github.com/mingulov/pkcs11-check/issues/134) JUnit alongside JSON | JUnit XML in the report for test-report integrations |
 
 ## Provider matrix (this repo's own CI)
 
-[provider-matrix.yml](.github/workflows/provider-matrix.yml) dogfoods the
-action on every push against:
+[provider-matrix.yml](.github/workflows/provider-matrix.yml) runs the action on every push:
 
 | Entry | What it proves |
 |---|---|
-| `softhsm2-apt` | Action sanity baseline on system SoftHSM2 |
+| `softhsm2-apt` | Baseline on system SoftHSM2 |
 | `softhsm2-fork` | [mingulov/SoftHSMv2](https://github.com/mingulov/SoftHSMv2) builds from source and serves a token |
-| `kryoptic-fork` | [mingulov/kryoptic](https://github.com/mingulov/kryoptic) builds (OpenSSL 3.0 feature set from its own CI) and serves a token |
-| `nss-arm64` | System NSS softoken on `ubuntu-24.04-arm` (PIN-less, slot 1, known crashers excluded via `-k`) — mirrors upstream's `smoke-nss-arm64` trial gate |
-| `softhsm2-macos` | Homebrew SoftHSM2 on `macos-latest` — replicates upstream's `meta-macos` functional smoke |
-| `softhsm2-windows` | Disig portable SoftHSM2 2.5.0 on `windows-latest` (pinned SHA-256, ctypes token init) — replicates upstream's `smoke-windows` functional smoke |
+| `kryoptic-fork` | [mingulov/kryoptic](https://github.com/mingulov/kryoptic) builds and serves a token |
+| `nss-arm64` | NSS softoken on `ubuntu-24.04-arm` (PIN-less, slot 1, crashers excluded with `match`) |
+| `softhsm2-macos` | Homebrew SoftHSM2 on `macos-latest` |
+| `softhsm2-windows` | Portable SoftHSM2 2.5.0 on `windows-latest` (pinned SHA-256, ctypes token init) |
 
-Matrix jobs run with `fail-on-findings: false` and assert only that the run
-completed with evidence (`results.json` + `total > 0`): green means the
-action works and the fork is usable, while the behavioral evidence itself
-stays in the uploaded artifact and job summary. The matrix also runs weekly
-on a schedule plus on demand (`workflow_dispatch`) as a fork-health signal.
-Next candidates: `opencryptoki` (soft token via `pkcsslotd`) and
-`wolfPKCS11` (needs a wolfSSL build first) — see the setup recipes in
-[docker/](https://github.com/mingulov/pkcs11-check-ws/tree/main/docker).
+[ci.yml](.github/workflows/ci.yml) adds lint (actionlint, zizmor, shellcheck, ruff), unit tests
+for `scripts/`, and behavior tests: hostile PIN and paths, no leaks across two calls, unique
+matrix artifact names, setup failure, vectors (fetch, present, restored, poisoned OpenSSL),
+baseline gating and the compare sub-action.
 
 ## Versioning
 
-This action follows the `vX` major-tag convention: pin consumer workflows to
-`mingulov/pkcs11-check-action@v1` (moving tag) or to an immutable `v1.2.3` tag.
-The action tag is the only version most users need: the tool itself defaults
-to `latest` from PyPI. Pin `pkcs11-check-version` (e.g. `0.3.2`) only when
-runs must be reproducible.
+Pin `mingulov/pkcs11-check-action@v1` (moving major tag) or an exact `v1.x.y`. The action tag
+is the only version most users need: the tool defaults to `latest` from PyPI. See
+[CHANGELOG.md](CHANGELOG.md).
 
-## Roadmap
+## Development
 
-- JUnit output alongside JSON for Checks-UI test reporting.
-- Baseline support: `compare-with` a checked-in `results.json` via
-  `compare-results` for regression gating instead of absolute pass/fail.
-- `pkcs11-check-ref` input to dogfood unreleased tool builds from git.
+```sh
+python -m pip install pytest ruff pyyaml pkcs11-check
+pytest -q && ruff check scripts tests
+shellcheck scripts/*.sh .github/scripts/*.sh
+```
+
+`action.yml` only wires steps together; logic lives in `scripts/` (stdlib Python and bash,
+unit-tested in `tests/`). CI-only helpers live in `.github/scripts/`.
 
 ## License
 
-MIT OR Apache-2.0 — same as
-[pkcs11-check](https://github.com/mingulov/pkcs11-check).
+MIT OR Apache-2.0, same as [pkcs11-check](https://github.com/mingulov/pkcs11-check).
 See [LICENSE-MIT](LICENSE-MIT) and [LICENSE-APACHE](LICENSE-APACHE).

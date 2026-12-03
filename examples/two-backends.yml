@@ -1,0 +1,115 @@
+# One provider, two engines: pqctoday-hsm's C++ library (libsofthsmv3.so) and its Rust cdylib
+# (libsofthsmrustv3.so). Each engine gets a smoke run; the compare sub-action diffs the two
+# reports for parity evidence. Parity is report-only by default: set fail-on-regressions: true
+# to gate on it. The C++ engine needs OpenSSL 3.6 on LD_LIBRARY_PATH; the action's own tooling
+# ignores that on purpose, while the tests see it.
+name: pkcs11-check (C++ vs Rust engines)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cpp:
+    name: pkcs11-check (C++ engine smoke)
+    runs-on: ubuntu-24.04
+    env:
+      PKG_CONFIG_PATH: /opt/openssl-3.6/lib64/pkgconfig:/opt/openssl-3.6/lib/pkgconfig
+      LD_LIBRARY_PATH: /opt/openssl-3.6/lib64:/opt/openssl-3.6/lib
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y cmake g++ pkg-config libcppunit-dev
+
+      - uses: ./.github/actions/setup-openssl
+
+      - name: Build
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTS=ON -DOPENSSL_ROOT_DIR=/opt/openssl-3.6
+          cmake --build build -j"$(nproc)"
+
+      - name: Init token
+        run: |
+          mkdir -p "$RUNNER_TEMP/tokens"
+          printf 'directories.tokendir = %s\nobjectstore.backend = file\n' "$RUNNER_TEMP/tokens" \
+            > "$RUNNER_TEMP/softhsm2.conf"
+          echo "SOFTHSM2_CONF=$RUNNER_TEMP/softhsm2.conf" >> "$GITHUB_ENV"
+          # --module: the util defaults to the install path, not the just-built library.
+          SOFTHSM2_CONF="$RUNNER_TEMP/softhsm2.conf" ./build/src/bin/util/softhsm2-util \
+            --module "$GITHUB_WORKSPACE/build/src/lib/libsofthsmv3.so" \
+            --init-token --slot 0 --label ci --so-pin 87654321 --pin 1234
+
+      - name: Run pkcs11-check
+        uses: mingulov/pkcs11-check-action@v1
+        with:
+          module: ./build/src/lib/libsofthsmv3.so
+          artifact-name: pkcs11-check-cpp
+
+  rust:
+    name: pkcs11-check (Rust engine smoke)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: hsm-rust-cdylib-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: hsm-rust-cdylib-
+
+      - name: Build Rust engine cdylib
+        run: cd rust && cargo build --release --jobs "$(nproc)"
+
+      - name: Init token
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y opensc
+          MOD="$GITHUB_WORKSPACE/rust/target/release/libsofthsmrustv3.so"
+          # File-backed token state (a missing file is a fresh empty token), one slot.
+          export SOFTHSMRUST_STATE_FILE="$RUNNER_TEMP/rust-state.bin" SOFTHSMRUST_SLOTS=1
+          pkcs11-tool --module "$MOD" --init-token --label ci --so-pin 87654321
+          pkcs11-tool --module "$MOD" --init-pin --pin 1234 --so-pin 87654321
+          echo "SOFTHSMRUST_STATE_FILE=$SOFTHSMRUST_STATE_FILE" >> "$GITHUB_ENV"
+          echo "SOFTHSMRUST_SLOTS=1" >> "$GITHUB_ENV"
+
+      - name: Run pkcs11-check
+        uses: mingulov/pkcs11-check-action@v1
+        with:
+          module: ./rust/target/release/libsofthsmrustv3.so
+          artifact-name: pkcs11-check-rust
+
+  parity:
+    name: Compare C++ vs Rust results
+    needs: [cpp, rust]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: pkcs11-check-cpp
+          path: cpp
+      - uses: actions/download-artifact@v8
+        with:
+          name: pkcs11-check-rust
+          path: rust
+      - uses: mingulov/pkcs11-check-action/compare@v1
+        with:
+          baseline: cpp
+          current: rust
