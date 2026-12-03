@@ -75,7 +75,10 @@ def test_always_steps():
     assert by_id["report"]["if"] == "always()"
     assert by_id["policy"]["if"] == "always()"
     assert by_id["upload"]["if"].startswith("always() && inputs.upload-artifacts == 'true'")
-    assert "steps.report.outputs.incomplete" in by_id["policy"]["env"]["P11CA_INCOMPLETE"]
+    # The policy reads the evidence itself, so it holds even when the report step crashed.
+    policy_env = by_id["policy"]["env"]
+    assert policy_env["P11CA_REPORT_DIR"] == "${{ steps.prepare.outputs.report-dir }}"
+    assert "P11CA_INCOMPLETE" not in policy_env
 
 
 def test_vector_cache_wiring():

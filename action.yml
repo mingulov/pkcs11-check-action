@@ -67,7 +67,7 @@ outputs:
     description: "pkcs11-check test exit code: 0 ran clean, 1 completed with findings, 2 usage/harness error, 3 module not loadable. Empty when the run never started."
     value: ${{ steps.test.outputs.exit-code }}
   result:
-    description: "pass (exit 0), findings (exit 1), or error (exit 2/3, or the run never started)"
+    description: "pass (exit 0), findings (exit 1), or error (exit 2/3, the run never started, or it left no readable results.json)"
     value: ${{ steps.report.outputs.result }}
   report-dir:
     description: Absolute path of this invocation's report directory (results.json, report.jsonl, quality.json, doctor.txt, ...), under RUNNER_TEMP.
@@ -281,7 +281,7 @@ runs:
         P11CA_FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
         P11CA_BASELINE: ${{ steps.prepare.outputs.baseline }}
         P11CA_BASELINE_EXIT: ${{ steps.baseline.outputs.exit-code }}
-        P11CA_INCOMPLETE: ${{ steps.report.outputs.incomplete }}
+        P11CA_REPORT_DIR: ${{ steps.prepare.outputs.report-dir }}
         P11CA_ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
       run: |
         py=${P11CA_PY:-$(command -v python3 || command -v python)}

@@ -274,6 +274,7 @@ manifest):
 |---|---|
 | Test did not run (earlier step failed) | fail |
 | Exit 2 or 3 | fail |
+| Exit 0 or 1 without a readable `results.json` (e.g. `args` redirected the report) | fail, `result=error` |
 | Baseline compare exit 2 (invalid baseline) | fail |
 | Exit 0, no baseline | pass |
 | Exit 0 or 1 with baseline: regressions found | fail if `fail-on-findings: true`, else pass with warning |
@@ -284,11 +285,14 @@ With `baseline` set, "findings" means "new findings vs the baseline". The README
 pinning `pkcs11-check-version` when gating on a baseline, because a newer tool adds tests and
 changes counts.
 
-**Incomplete runs** (`summary.incomplete: true`, or units with `completion_verified: false`):
-the run lost evidence, and `compare-results` does not look at completeness. When the run is
-gating (`baseline` set, or `fail-on-findings: true`), an incomplete run fails even if there are
-no regressions. When it is not gating (`fail-on-findings: false` and no baseline, the nightly
-pattern), it passes with a warning annotation and a banner at the top of the summary. Either
+**Incomplete runs** (`summary.incomplete: true`, or units with `completion_verified: false`).
+pkcs11-check sets `incomplete` for timed-out and crash-limited units (provider findings) as well
+as for unverifiable ones (lost evidence), and `compare-results` does not look at completeness.
+An incomplete run fails only with `fail-on-findings: true`; otherwise it passes with a warning
+annotation and a banner at the top of the summary. With a baseline, only incompleteness the
+baseline did not have counts: units are keyed testcases-relative, as `compare-results` keys
+them, plus summary-level timeout/crash-limit markers. Without this, a provider whose known hang
+is in the baseline could never pass a baseline gate (final-review ruling, 2026-12-03). Either
 way, the `incomplete` output says so.
 
 **Baseline shape guard:** before calling `compare-results`, check that the baseline JSON has a
@@ -426,8 +430,8 @@ Then confirm one green smoke run and one full run.
 6. A small interim vector-freshness check in the action until #132 ships.
 7. "Extractable" = easy-to-extract results + copy-paste scenario workflows.
 8. Python stays 3.13; caching has no on/off input (always on when `fetch-data` is set).
-9. An incomplete run fails when gating (`baseline` set or `fail-on-findings: true`), otherwise
-   it warns.
+9. An incomplete run fails with `fail-on-findings: true`, otherwise it warns; with a baseline,
+   only incompleteness the baseline did not have counts (revised at final review).
 10. Delivery goes through a feature branch and PR, then a merge to `main`; tags, release and
     Marketplace wait for the owner.
 

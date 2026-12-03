@@ -72,7 +72,7 @@ What the action guarantees about your job:
 | `result` | `pass` (exit 0), `findings` (exit 1), `error` (exit 2/3, or the run never started) |
 | `exit-code` | pkcs11-check's exit code: 0 clean, 1 findings, 2 usage/harness error, 3 module not loadable |
 | `passed` `failed` `crashed` `timeout` `xfailed` `xpassed` `skipped` `error` `total` | Counts from `results.json` |
-| `incomplete` | `true` when the run lost evidence (a unit could not be verified) |
+| `incomplete` | `true` when pkcs11-check marked the run incomplete (a unit timed out, hit the crash limit, or could not be verified) |
 | `regressions` | `true`/`false` against `baseline`; empty without one |
 | `vectors` | `none`, `present` (already current), `restored` (cache), `fetched` (downloaded) |
 | `tool-version` | The pkcs11-check version that ran |
@@ -106,12 +106,13 @@ baseline comparison and, when setup fails, the last lines of `doctor` output.
 | Situation | Step |
 |---|---|
 | Setup failed, or pkcs11-check exited 2 or 3 | fails |
+| Exit 0 or 1 but no readable `results.json` (for example `args` redirected the report) | fails (`result=error`) |
 | Invalid baseline (missing, not JSON, not a results file) | fails |
 | Exit 0, no baseline | passes |
 | Exit 1, no baseline | fails if `fail-on-findings: true` |
 | With baseline: regressions (new failures, crashes, lost coverage) | fails if `fail-on-findings: true`, else passes with a warning |
 | With baseline: no regressions | passes |
-| Incomplete run | fails when gating (`baseline` set or `fail-on-findings: true`), else passes with a warning |
+| Incomplete run (a unit timed out, hit the crash limit, or could not be verified) | fails if `fail-on-findings: true`, else passes with a warning. With a baseline, only incompleteness the baseline did not have counts, so a provider's known hang does not keep the gate red |
 
 A newer pkcs11-check adds tests and changes counts, so pin `pkcs11-check-version` when gating
 on a baseline; the summary warns when the baseline came from a different version.

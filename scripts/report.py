@@ -163,6 +163,61 @@ def baseline_shape_ok(path: Path) -> bool:
     )
 
 
+def normalize_target(target: str) -> str:
+    """A unit target keyed testcases-relative, as pkcs11-check compare-results keys it.
+
+    Targets embed the absolute checkout path, so two runs of the same suite from different
+    machines only match once that prefix is dropped.
+    """
+    head, sep, rest = target.partition("::")
+    segments = head.replace("\\", "/").split("/")
+    if "testcases" in segments:
+        head = "/".join(segments[segments.index("testcases") + 1 :])
+    return head + sep + rest if sep else head
+
+
+def incomplete_markers(results_path: Path) -> set[str]:
+    """What makes a run incomplete, keyed so two runs can be compared.
+
+    pkcs11-check marks a run incomplete for timed-out or crash-limited units (provider
+    findings) as well as for units whose completion it could not verify (lost evidence).
+    """
+    doc = _read_json(results_path)
+    if not isinstance(doc, dict):
+        return set()
+    markers: set[str] = set()
+    units = doc.get("units")
+    for unit in units if isinstance(units, list) else []:
+        if isinstance(unit, dict) and (
+            unit.get("status") in ("timeout", "crash_limited")
+            or unit.get("incomplete") is True
+            or unit.get("completion_verified") is False
+        ):
+            markers.add(normalize_target(str(unit.get("target", ""))))
+    summary = doc.get("summary")
+    if isinstance(summary, dict):
+        for key in ("timeout", "crash_limited"):
+            value = summary.get(key)
+            if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+                markers.add(f"<summary {key}>")
+        if summary.get("incomplete") is True and not markers:
+            markers.add("<summary incomplete>")
+    return markers
+
+
+def lost_evidence(results_path: Path, baseline_path: Path | None) -> bool:
+    """Incomplete run; with a baseline, only incompleteness the baseline did not have.
+
+    A provider whose known hang is in the baseline would otherwise never pass a baseline
+    gate; compare-results already reports new timeouts and crashes as regressions.
+    """
+    if not load_counts(results_path)[1]:
+        return False
+    if baseline_path is None:
+        return True
+    return bool(incomplete_markers(results_path) - incomplete_markers(baseline_path))
+
+
 def _provenance(results_path: Path) -> dict:
     doc = _read_json(results_path)
     prov = doc.get("provenance") if isinstance(doc, dict) else None
@@ -204,20 +259,30 @@ def decide(
     fail_on_findings: bool,
     baseline_set: bool,
     baseline_exit: str,
-    incomplete: bool,
+    evidence_ok: bool,
+    lost: bool,
 ) -> tuple[int, str]:
-    """Final step verdict: (process exit code, message). See the design's policy table."""
+    """Final step verdict: (process exit code, message). See the design's policy table.
+
+    evidence_ok: results.json is a readable results document. lost: see lost_evidence().
+    """
     code = exit_code.strip()
-    gating = baseline_set or fail_on_findings
     if not code:
         return 1, "pkcs11-check did not run (a previous step failed)"
     if code in ("2", "3"):
         return int(code), f"pkcs11-check could not produce evidence (exit {code})"
     if code not in ("0", "1"):
         return 2, f"pkcs11-check returned an unexpected exit code {code}"
+    if not evidence_ok:
+        return 2, (
+            f"pkcs11-check exited {code} but left no readable results.json "
+            "(does `args` override --output or --output-file?)"
+        )
     if baseline_set and baseline_exit not in ("0", "1"):
         return 2, "baseline comparison invalid (see the baseline-compare.txt report file)"
-    if incomplete and gating:
+    if lost and fail_on_findings:
+        if baseline_set:
+            return 1, "run incomplete beyond the baseline: evidence lost (see the job summary)"
         return 1, "run incomplete: evidence lost (see the job summary)"
     if baseline_set:
         if baseline_exit == "1":
@@ -360,6 +425,8 @@ def _summarize(env: Mapping[str, str]) -> int:
     counts, incomplete = load_counts(results)
     exit_code = env.get("P11CA_EXIT_CODE", "").strip()
     result = result_from_exit(exit_code)
+    if not baseline_shape_ok(results):
+        result = "error"  # an exit code without evidence is not a pass
     failing = failing_nodeids(report_dir / "report.jsonl", results)
     skip_rows, warnings = read_quality(report_dir / "quality.json")
     baseline = env.get("P11CA_BASELINE", "")
@@ -434,13 +501,20 @@ def _policy(env: Mapping[str, str]) -> int:
     url = env.get("P11CA_ARTIFACT_URL", "")
     if url:
         _append(env.get("GITHUB_STEP_SUMMARY"), f"\nReport artifact: {url}\n")
+    results = Path(env.get("P11CA_REPORT_DIR") or os.devnull) / "results.json"
+    baseline = env.get("P11CA_BASELINE", "")
+    baseline_path = resolve_results_path(Path(baseline)) if baseline else None
+    lost = lost_evidence(results, baseline_path)
     code, message = decide(
         env.get("P11CA_EXIT_CODE", ""),
         env.get("P11CA_FAIL_ON_FINDINGS", "true") == "true",
-        bool(env.get("P11CA_BASELINE", "")),
+        bool(baseline),
         env.get("P11CA_BASELINE_EXIT", "").strip(),
-        env.get("P11CA_INCOMPLETE", "") == "true",
+        baseline_shape_ok(results),
+        lost,
     )
+    if code == 0 and baseline_path is not None and not lost and load_counts(results)[1]:
+        message += " (run incomplete, as in the baseline)"
     if code:
         print(f"::error::{escape_annotation(message)}", flush=True)
     else:
