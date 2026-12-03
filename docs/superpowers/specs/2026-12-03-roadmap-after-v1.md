@@ -68,8 +68,8 @@ provider at an old version.
 | Request | Why |
 |---|---|
 | [#138](https://github.com/mingulov/pkcs11-check/issues/138): what was tested, on what, with which data, when (C_GetInfo, module sha256, platform/arch/libc, timestamps, documented build-provenance file) | Report identity and "compare the same provider" (today: interface version, slot and mechanism counts only) |
-| Accepted findings file ("expected to fail; tell me when it starts passing") | Clearer than a baseline for providers with known gaps; generalizes the per-provider `disabled-tests.txt` the workspace keeps |
-| `compare-results` JSON output | The action stops matching the text `RESULT: REGRESSIONS DETECTED` |
+| [#140](https://github.com/mingulov/pkcs11-check/issues/140): accepted findings file ("expected to fail; tell me when it starts passing") | Clearer than a baseline for providers with known gaps; generalizes the per-provider `disabled-tests.txt` the workspace keeps |
+| [#139](https://github.com/mingulov/pkcs11-check/issues/139): `compare-results` JSON output | The action stops matching the text `RESULT: REGRESSIONS DETECTED` |
 | #128 disabled-file paths, #132 fetch freshness/status, #133 sharding, #134 JUnit + JSON | Already filed; none required to use the action |
 
 ## 6. Keeping the action trustworthy (maintenance)
@@ -94,7 +94,7 @@ provider at an old version.
   defaults (`destructive` needs `--p11-destructive`; `hardware` marker = safe on real HSMs), a
   workflow `concurrency` group per server, smaller profiles and longer timeouts, report-only
   comparisons.
-- Upstream question: does the tool label its objects per run and always clean them up (two CI
+- Upstream question ([#141](https://github.com/mingulov/pkcs11-check/issues/141)): does the tool label its objects per run and always clean them up (two CI
   runs sharing one server)? Server/firmware version in reports: covered by #138.
 
 ## 7. With p11lab, later
