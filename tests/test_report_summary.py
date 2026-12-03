@@ -1,0 +1,224 @@
+"""report.py job summary and CLI (summarize / policy / baseline-check)."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+
+import report
+from conftest import SCRIPTS, make_test_report
+
+
+def _ctx(**overrides) -> report.SummaryContext:
+    base = dict(
+        result="findings",
+        exit_code="1",
+        counts={key: 0 for key in report.COUNT_KEYS} | {"failed": 1, "total": 1},
+        incomplete=False,
+        module="/w/build/libfoo.so",
+        slot="0",
+        marker="smoke",
+        tool_version="0.3.2",
+        failing=["t::a"],
+        skip_rows=[],
+        warnings=[],
+        doctor_failed=False,
+        doctor_text="",
+        baseline_path="",
+        baseline_exit="",
+        baseline_text="",
+        baseline_version=None,
+        vectors="none",
+        missing_vectors=[],
+    )
+    base.update(overrides)
+    return report.SummaryContext(**base)
+
+
+def test_summary_header_and_counts():
+    text = report.build_summary(_ctx())
+    assert "## pkcs11-check: findings (exit 1)" in text
+    assert "libfoo.so" in text
+    assert "/w/build" not in text
+    assert "| xpassed |" in text
+    assert "| error |" in text
+    assert "pkcs11-check 0.3.2" in text
+    assert "`t::a`" in text
+
+
+def test_summary_escapes_pipe_in_reason():
+    text = report.build_summary(_ctx(skip_rows=[(3, "cat", "a|b")]))
+    assert "a\\|b" in text
+
+
+def test_summary_strips_backticks_from_nodeids():
+    text = report.build_summary(_ctx(failing=["t::x[`y`]"]))
+    assert "`t::x[y]`" in text
+
+
+def test_summary_caps_failing_list():
+    text = report.build_summary(_ctx(failing=[f"t::{i}" for i in range(25)]))
+    assert "`t::19`" in text
+    assert "`t::20`" not in text
+    assert "5 more" in text
+
+
+def test_summary_doctor_tail_only_on_failure():
+    failed = report.build_summary(_ctx(doctor_failed=True, doctor_text="module file: not found"))
+    assert "<details>" in failed
+    assert "module file: not found" in failed
+    assert "<details>" not in report.build_summary(_ctx(doctor_text="all good"))
+
+
+def test_summary_baseline_version_warning():
+    text = report.build_summary(
+        _ctx(baseline_path="b.json", baseline_exit="0", baseline_version="0.3.1")
+    )
+    assert any("0.3.1" in line and "0.3.2" in line for line in text.splitlines())
+
+
+def test_summary_baseline_excerpt():
+    text = report.build_summary(
+        _ctx(baseline_path="b.json", baseline_exit="1", baseline_text="NEW FAILURE: t::z")
+    )
+    assert "NEW FAILURE: t::z" in text
+
+
+def test_summary_incomplete_banner():
+    text = report.build_summary(_ctx(incomplete=True))
+    assert "incomplete" in "\n".join(text.splitlines()[:3]).lower()
+
+
+def test_summary_missing_vectors_warning():
+    text = report.build_summary(_ctx(vectors="restored", missing_vectors=["cctv"]))
+    assert "cctv" in text
+
+
+def _env(monkeypatch, tmp_path, **values):
+    out, summary = tmp_path / "out.txt", tmp_path / "summary.md"
+    out.touch()
+    summary.touch()
+    defaults = {
+        "GITHUB_OUTPUT": str(out),
+        "GITHUB_STEP_SUMMARY": str(summary),
+        "P11CA_REPORT_DIR": str(tmp_path),
+        "P11CA_EXIT_CODE": "",
+        "P11CA_MODULE": "m.so",
+        "P11CA_SLOT": "0",
+        "P11CA_MARKER": "smoke",
+        "P11CA_TOOL_VERSION": "0.3.2",
+        "P11CA_FETCH_DATA": "",
+        "P11CA_VECTORS": "",
+        "P11CA_BASELINE": "",
+        "P11CA_BASELINE_EXIT": "",
+        "P11CA_DOCTOR_OUTCOME": "success",
+        "P11CA_FAIL_ON_FINDINGS": "true",
+        "P11CA_INCOMPLETE": "false",
+        "P11CA_ARTIFACT_URL": "",
+    }
+    defaults.update(values)
+    for key, value in defaults.items():
+        monkeypatch.setenv(key, value)
+    return out, summary
+
+
+def _outputs(path) -> dict[str, str]:
+    pairs = (line.split("=", 1) for line in path.read_text(encoding="utf-8").splitlines())
+    return {key: value for key, value in pairs}
+
+
+def test_main_summarize_writes_outputs(monkeypatch, tmp_path, write_run):
+    write_run(
+        tmp_path,
+        summary={"failed": 1, "total": 1, "incomplete": False},
+        records=[make_test_report("a::x", "failed")],
+    )
+    out, summary = _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1")
+    assert report.main(["summarize"]) == 0
+    outputs = _outputs(out)
+    assert outputs["result"] == "findings"
+    assert outputs["failed"] == "1"
+    assert outputs["incomplete"] == "false"
+    assert outputs["regressions"] == ""
+    assert outputs["vectors"] == "none"
+    assert set(report.COUNT_KEYS) <= set(outputs)
+    assert "a::x" in summary.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(("baseline_exit", "want"), [("1", "true"), ("0", "false"), ("2", "")])
+def test_main_summarize_regressions(monkeypatch, tmp_path, write_run, baseline_exit, want):
+    write_run(tmp_path, summary={"total": 1})
+    out, _ = _env(
+        monkeypatch, tmp_path, P11CA_EXIT_CODE="1",
+        P11CA_BASELINE="/b/results.json", P11CA_BASELINE_EXIT=baseline_exit,
+    )
+    report.main(["summarize"])
+    assert _outputs(out)["regressions"] == want
+
+
+def test_main_summarize_missing_results(monkeypatch, tmp_path):
+    out, _ = _env(monkeypatch, tmp_path, P11CA_DOCTOR_OUTCOME="failure")
+    (tmp_path / "doctor.txt").write_text("module file  not found: /x.so\n", encoding="utf-8")
+    assert report.main(["summarize"]) == 0
+    outputs = _outputs(out)
+    assert outputs["result"] == "error"
+    assert outputs["total"] == "0"
+
+
+def test_main_summarize_non_ascii_cp1252(tmp_path, write_run):
+    write_run(
+        tmp_path,
+        summary={"failed": 1, "total": 1},
+        records=[make_test_report("t::x[π]", "failed")],
+    )
+    out, summary = tmp_path / "out.txt", tmp_path / "summary.md"
+    env = dict(os.environ)
+    env.update(
+        PYTHONIOENCODING="cp1252",
+        GITHUB_OUTPUT=str(out),
+        GITHUB_STEP_SUMMARY=str(summary),
+        P11CA_REPORT_DIR=str(tmp_path),
+        P11CA_EXIT_CODE="1",
+    )
+    proc = subprocess.run(
+        [sys.executable, str(SCRIPTS / "report.py"), "summarize"],
+        env=env, capture_output=True, check=False,
+    )
+    assert proc.returncode == 0, proc.stderr.decode("utf-8", "replace")
+    assert "π" in summary.read_text(encoding="utf-8")
+
+
+def test_main_policy_returns_decide_code(monkeypatch, tmp_path, capsys):
+    _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1", P11CA_FAIL_ON_FINDINGS="true")
+    assert report.main(["policy"]) == 1
+    assert "::error::" in capsys.readouterr().out
+
+
+def test_main_policy_passes_with_findings_not_gating(monkeypatch, tmp_path, capsys):
+    _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1", P11CA_FAIL_ON_FINDINGS="false")
+    assert report.main(["policy"]) == 0
+    assert "::error::" not in capsys.readouterr().out
+
+
+def test_main_policy_appends_artifact_link(monkeypatch, tmp_path):
+    _, summary = _env(
+        monkeypatch, tmp_path, P11CA_EXIT_CODE="0", P11CA_ARTIFACT_URL="https://e.x/a/1"
+    )
+    assert report.main(["policy"]) == 0
+    assert "https://e.x/a/1" in summary.read_text(encoding="utf-8")
+
+
+def test_main_baseline_check(tmp_path, capsys):
+    bad = tmp_path / "bad.json"
+    bad.write_text('{"x": 1}', encoding="utf-8")
+    assert report.main(["baseline-check", str(bad)]) == 2
+    assert "::error::" in capsys.readouterr().out
+    good = tmp_path / "good"
+    good.mkdir()
+    (good / "results.json").write_text(json.dumps({"summary": {}, "units": []}),
+                                       encoding="utf-8")
+    assert report.main(["baseline-check", str(good)]) == 0
