@@ -158,20 +158,26 @@ variables, and GitHub masks secret values in logs.
     fail-on-findings: false
 ```
 
-### Deselecting known crashers (disabled-tests file)
+### Deselecting known crashers
 
-Tests that crash or hang a provider can be deselected up front so the
-rest of the suite still runs. Write the pytest node-ids (one per line,
-`#` comments allowed) and point the run at the file via the environment
-— the same mechanism upstream uses for its ARM/NSS gate:
+Tests that crash or hang a provider can be excluded up front so the
+rest of the suite still runs. Two mechanisms, pick by need:
+
+**1. `match` exclusion (recommended for CI gates).** Test-name based,
+so it survives install layouts and most renames:
 
 ```yaml
-- name: Write deselect list
-  run: |
-    cat > /tmp/disabled.txt <<'EOF'
-    src/pkcs11_check/testcases/test_mech_flags.py::TestMechFlagBehavioralConformance::test_sign_flag_callable[RC2_MAC]
-    EOF
+- uses: mingulov/pkcs11-check-action@v1
+  with:
+    module: ./build/libmymodule.so
+    marker: "not security"
+    match: "(test_encrypt or test_sign or test_digest) and not (test_digest_init_null_mechanism or test_sign_flag_callable)"
+```
 
+**2. Disabled-tests file (exact node-ids).** One pytest node-id per
+line, pointed at via the environment:
+
+```yaml
 - uses: mingulov/pkcs11-check-action@v1
   with:
     module: ./build/libmymodule.so
@@ -179,10 +185,12 @@ rest of the suite still runs. Write the pytest node-ids (one per line,
     P11TEST_DISABLED_TESTS_FILE: /tmp/disabled.txt
 ```
 
-Find exact node-ids with `pkcs11-check list-tests --match "…"`.
-A proven 20-entry list for NSS on ARM lives in this repo's
-[provider matrix](.github/workflows/provider-matrix.yml) (`nss-arm64`
-setup step), synced from upstream's `smoke-nss-arm64` job.
+Caveat: entries match by **exact node-id**, and the action runs an
+installed tool whose node-ids are absolute `site-packages` paths —
+the `src/pkcs11_check/…` forms from the tool's docs match source
+checkouts only and silently deselect nothing here. Always copy exact
+node-ids from a real run: this action prints failing tests in the job
+summary and in the `pkcs11-check failing tests` annotation.
 
 ## Provider matrix (this repo's own CI)
 
@@ -194,7 +202,7 @@ action on every push against:
 | `softhsm2-apt` | Action sanity baseline on system SoftHSM2 |
 | `softhsm2-fork` | [mingulov/SoftHSMv2](https://github.com/mingulov/SoftHSMv2) builds from source and serves a token |
 | `kryoptic-fork` | [mingulov/kryoptic](https://github.com/mingulov/kryoptic) builds (OpenSSL 3.0 feature set from its own CI) and serves a token |
-| `nss-arm64` | System NSS softoken on `ubuntu-24.04-arm` (PIN-less, slot 1, known crashers deselected) — replicates upstream's `smoke-nss-arm64` trial gate |
+| `nss-arm64` | System NSS softoken on `ubuntu-24.04-arm` (PIN-less, slot 1, known crashers excluded via `-k`) — mirrors upstream's `smoke-nss-arm64` trial gate |
 | `softhsm2-macos` | Homebrew SoftHSM2 on `macos-latest` — replicates upstream's `meta-macos` functional smoke |
 | `softhsm2-windows` | Disig portable SoftHSM2 2.5.0 on `windows-latest` (pinned SHA-256, ctypes token init) — replicates upstream's `smoke-windows` functional smoke |
 

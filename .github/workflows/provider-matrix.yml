@@ -51,7 +51,11 @@ jobs:
             slot: 1
             pin: ""
             marker: "not security"
-            match: "test_encrypt or test_sign or test_digest"
+            # Disabled-tests files can't express this: entries match by exact
+            # nodeid, and installed nodeids are absolute site-packages paths,
+            # so repo-relative entries silently match nothing. -k test-name
+            # exclusion is install-layout-proof instead.
+            match: "(test_encrypt or test_sign or test_digest) and not (test_digest_init_null_mechanism or test_digest_buffer_too_small or test_encrypt_buffer_too_small or test_sign_final_buffer_too_small_then_correct or (test_sign_flag_callable and (RC2_MAC or AES_MAC_GENERAL or CAMELLIA_MAC_GENERAL or CDMF_MAC_GENERAL or DES3_MAC_GENERAL or DES_MAC_GENERAL or SEED_MAC_GENERAL)))"
           - provider: softhsm2-macos
             os: macos-latest
             slot: 0
@@ -173,35 +177,7 @@ jobs:
           done
           MOD="$(dpkg -L libnss3 | grep 'libsoftokn3\.so$' | head -n 1)"
           test -n "$MOD" || { echo "libsoftokn3.so not found"; exit 1; }
-          # Known-findings deselect list, synced from upstream pkcs11-check
-          # .github/workflows/ci.yml (smoke-nss-arm64) on 2026-12-03.
-          # Re-sync when that job's list changes: upstream test renames
-          # silently orphan entries here (worst case: findings recorded,
-          # the job still passes since it only asserts evidence).
-          cat > /tmp/nss-smoke-disabled.txt <<'EOF'
-          src/pkcs11_check/testcases/ckr/test_ckr_raw_args_bad.py::TestArgsBadNullPointers::test_digest_init_null_mechanism
-          src/pkcs11_check/testcases/ckr/test_ckr_raw_buffer.py::TestBufferTooSmall::test_digest_buffer_too_small
-          src/pkcs11_check/testcases/ckr/test_ckr_raw_buffer.py::TestBufferTooSmall::test_encrypt_buffer_too_small
-          src/pkcs11_check/testcases/test_buffers.py::TestOutputBufferEdgeCases::test_sign_final_buffer_too_small_then_correct
-          src/pkcs11_check/testcases/test_mech_flags.py::TestMechFlagBehavioralConformance::test_sign_flag_callable[RC2_MAC]
-          src/pkcs11_check/testcases/test_mech_flags.py::TestMechFlagBehavioralConformance::test_sign_flag_callable[AES_MAC_GENERAL]
-          src/pkcs11_check/testcases/test_mech_flags.py::TestMechFlagBehavioralConformance::test_sign_flag_callable[CAMELLIA_MAC_GENERAL]
-          src/pkcs11_check/testcases/test_mech_flags.py::TestMechFlagBehavioralConformance::test_sign_flag_callable[CDMF_MAC_GENERAL]
-          src/pkcs11_check/testcases/test_mech_flags.py::TestMechFlagBehavioralConformance::test_sign_flag_callable[DES3_MAC_GENERAL]
-          src/pkcs11_check/testcases/test_mech_flags.py::TestMechFlagBehavioralConformance::test_sign_flag_callable[DES_MAC_GENERAL]
-          src/pkcs11_check/testcases/test_mech_flags.py::TestMechFlagBehavioralConformance::test_sign_flag_callable[SEED_MAC_GENERAL]
-          src/pkcs11_check/testcases/test_dsa_complete.py::TestDSAPrehash::test_sign_verify_roundtrip[SHA1]
-          src/pkcs11_check/testcases/test_dsa_complete.py::TestDSAPrehash::test_sign_verify_roundtrip[SHA224]
-          src/pkcs11_check/testcases/test_dsa_complete.py::TestDSAPrehash::test_sign_verify_roundtrip[SHA256]
-          src/pkcs11_check/testcases/test_dsa_complete.py::TestDSAPrehash::test_sign_verify_roundtrip[SHA384]
-          src/pkcs11_check/testcases/test_dsa_complete.py::TestDSAPrehash::test_sign_verify_roundtrip[SHA512]
-          src/pkcs11_check/testcases/test_dsa_complete.py::TestDSAPrehash::test_sign_verify_roundtrip[SHA3-224]
-          src/pkcs11_check/testcases/test_dsa_complete.py::TestDSAPrehash::test_sign_verify_roundtrip[SHA3-256]
-          src/pkcs11_check/testcases/test_dsa_complete.py::TestDSAPrehash::test_sign_verify_roundtrip[SHA3-384]
-          src/pkcs11_check/testcases/test_dsa_complete.py::TestDSAPrehash::test_sign_verify_roundtrip[SHA3-512]
-          EOF
           echo "MODULE_UNDER_TEST=$MOD" >> "$GITHUB_ENV"
-          echo "P11TEST_DISABLED_TESTS_FILE=/tmp/nss-smoke-disabled.txt" >> "$GITHUB_ENV"
 
       # --- softhsm2-macos: Homebrew SoftHSM2 (recipe mirrors upstream meta-macos) ---
       - name: Setup SoftHSM2 (Homebrew)
