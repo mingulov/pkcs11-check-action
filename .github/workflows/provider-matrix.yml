@@ -23,11 +23,35 @@ on:
 jobs:
   provider:
     name: ${{ matrix.provider }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        provider: [softhsm2-apt, softhsm2-fork, kryoptic-fork]
+        include:
+          - provider: softhsm2-apt
+            os: ubuntu-24.04
+            slot: 0
+            pin: 1234
+            marker: smoke
+            match: ""
+          - provider: softhsm2-fork
+            os: ubuntu-24.04
+            slot: 0
+            pin: 1234
+            marker: smoke
+            match: ""
+          - provider: kryoptic-fork
+            os: ubuntu-24.04
+            slot: 0
+            pin: 1234
+            marker: smoke
+            match: ""
+          - provider: nss-arm64
+            os: ubuntu-24.04-arm
+            slot: 1
+            pin: ""
+            marker: "not security"
+            match: "test_encrypt or test_sign or test_digest"
     steps:
       - uses: actions/checkout@v7
 
@@ -124,12 +148,59 @@ jobs:
           echo "KRYOPTIC_CONF=/tmp/kryoptic.conf" >> "$GITHUB_ENV"
           echo "MODULE_UNDER_TEST=$MOD" >> "$GITHUB_ENV"
 
+      # --- nss-arm64: system NSS softoken on ARM (PIN-less, slot 1) ---
+      # Replicates upstream pkcs11-check's smoke-nss-arm64 trial gate.
+      - name: Setup NSS softoken
+        if: matrix.provider == 'nss-arm64'
+        run: |
+          attempt=0
+          until sudo apt-get update -qq && sudo apt-get install -y libnss3; do
+            attempt=$((attempt + 1))
+            if [ "$attempt" -ge 5 ]; then exit 1; fi
+            sleep 30
+          done
+          MOD="$(dpkg -L libnss3 | grep 'libsoftokn3\.so$' | head -n 1)"
+          test -n "$MOD" || { echo "libsoftokn3.so not found"; exit 1; }
+          # Known-findings deselect list, synced from upstream pkcs11-check
+          # .github/workflows/ci.yml (smoke-nss-arm64) on 2026-12-03.
+          # Re-sync when that job's list changes: upstream test renames
+          # silently orphan entries here (worst case: findings recorded,
+          # the job still passes since it only asserts evidence).
+          cat > /tmp/nss-smoke-disabled.txt <<'EOF'
+          src/pkcs11_check/testcases/ckr/test_ckr_raw_args_bad.py::TestArgsBadNullPointers::test_digest_init_null_mechanism
+          src/pkcs11_check/testcases/ckr/test_ckr_raw_buffer.py::TestBufferTooSmall::test_digest_buffer_too_small
+          src/pkcs11_check/testcases/ckr/test_ckr_raw_buffer.py::TestBufferTooSmall::test_encrypt_buffer_too_small
+          src/pkcs11_check/testcases/test_buffers.py::TestOutputBufferEdgeCases::test_sign_final_buffer_too_small_then_correct
+          src/pkcs11_check/testcases/test_mech_flags.py::TestMechFlagBehavioralConformance::test_sign_flag_callable[RC2_MAC]
+          src/pkcs11_check/testcases/test_mech_flags.py::TestMechFlagBehavioralConformance::test_sign_flag_callable[AES_MAC_GENERAL]
+          src/pkcs11_check/testcases/test_mech_flags.py::TestMechFlagBehavioralConformance::test_sign_flag_callable[CAMELLIA_MAC_GENERAL]
+          src/pkcs11_check/testcases/test_mech_flags.py::TestMechFlagBehavioralConformance::test_sign_flag_callable[CDMF_MAC_GENERAL]
+          src/pkcs11_check/testcases/test_mech_flags.py::TestMechFlagBehavioralConformance::test_sign_flag_callable[DES3_MAC_GENERAL]
+          src/pkcs11_check/testcases/test_mech_flags.py::TestMechFlagBehavioralConformance::test_sign_flag_callable[DES_MAC_GENERAL]
+          src/pkcs11_check/testcases/test_mech_flags.py::TestMechFlagBehavioralConformance::test_sign_flag_callable[SEED_MAC_GENERAL]
+          src/pkcs11_check/testcases/test_dsa_complete.py::TestDSAPrehash::test_sign_verify_roundtrip[SHA1]
+          src/pkcs11_check/testcases/test_dsa_complete.py::TestDSAPrehash::test_sign_verify_roundtrip[SHA224]
+          src/pkcs11_check/testcases/test_dsa_complete.py::TestDSAPrehash::test_sign_verify_roundtrip[SHA256]
+          src/pkcs11_check/testcases/test_dsa_complete.py::TestDSAPrehash::test_sign_verify_roundtrip[SHA384]
+          src/pkcs11_check/testcases/test_dsa_complete.py::TestDSAPrehash::test_sign_verify_roundtrip[SHA512]
+          src/pkcs11_check/testcases/test_dsa_complete.py::TestDSAPrehash::test_sign_verify_roundtrip[SHA3-224]
+          src/pkcs11_check/testcases/test_dsa_complete.py::TestDSAPrehash::test_sign_verify_roundtrip[SHA3-256]
+          src/pkcs11_check/testcases/test_dsa_complete.py::TestDSAPrehash::test_sign_verify_roundtrip[SHA3-384]
+          src/pkcs11_check/testcases/test_dsa_complete.py::TestDSAPrehash::test_sign_verify_roundtrip[SHA3-512]
+          EOF
+          echo "MODULE_UNDER_TEST=$MOD" >> "$GITHUB_ENV"
+          echo "P11TEST_DISABLED_TESTS_FILE=/tmp/nss-smoke-disabled.txt" >> "$GITHUB_ENV"
+
       # --- shared: run this action, assert evidence was produced ---
-      - name: Run this action (smoke)
+      - name: Run this action
         id: check
         uses: ./
         with:
           module: ${{ env.MODULE_UNDER_TEST }}
+          slot: ${{ matrix.slot }}
+          pin: ${{ matrix.pin }}
+          marker: ${{ matrix.marker }}
+          match: ${{ matrix.match }}
           fail-on-findings: false
           artifact-name: matrix-${{ matrix.provider }}
 

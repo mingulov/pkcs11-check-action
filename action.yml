@@ -18,23 +18,27 @@ inputs:
     required: false
     default: "0"
   pin:
-    description: User PIN for the token (prefer passing secrets via this input; exported as P11TEST_PIN, never as a CLI flag)
+    description: User PIN (prefer secrets; exported as P11TEST_PIN, never as a CLI flag). Non-empty wins over any ambient P11TEST_PIN; empty ("") inherits the environment (unset = PIN-less, e.g. NSS softoken).
     required: false
     default: "1234"
   so-pin:
-    description: SO PIN for CKU_SO tests (exported as P11TEST_SO_PIN). Empty means "no distinct SO PIN".
+    description: SO PIN for CKU_SO tests (exported as P11TEST_SO_PIN). Empty inherits the environment (unset = no distinct SO PIN).
     required: false
     default: ""
   marker:
     description: Pytest marker expression selecting the run profile, e.g. "smoke" or "not (wycheproof or acvp or cctv or stress or fuzz or slow)". Empty runs the full collection.
     required: false
     default: "smoke"
+  match:
+    description: Test name pattern, passed quoted as one -k expression (e.g. "test_encrypt or test_sign or test_digest"). Empty disables.
+    required: false
+    default: ""
   fetch-data:
     description: Vector corpora to download before the run (fetch-data SOURCE, e.g. "all" or "wycheproof"). Empty skips the download; KAT/Wycheproof/ACVP suites are then skipped.
     required: false
     default: ""
   args:
-    description: Extra arguments for "pkcs11-check test" (space-separated words, e.g. "--timeout 300 --isolation file --destructive --ckr-strict --match test_sign --skip-slow"). Values with spaces are not supported here - use the marker input for marker expressions.
+    description: Extra arguments for "pkcs11-check test" (space-separated words, e.g. "--timeout 300 --isolation file --destructive --ckr-strict --skip-slow"). Values with spaces are not supported here - use the marker/match inputs for those.
     required: false
     default: ""
   fail-on-findings:
@@ -99,6 +103,14 @@ runs:
         REPORT_DIR="${{ github.workspace }}/pkcs11-check-results"
         mkdir -p "$REPORT_DIR"
         echo "report-dir=$REPORT_DIR" >> "$GITHUB_OUTPUT"
+        # Export PINs only when set: an empty-but-exported P11TEST_PIN would
+        # make doctor attempt (and fail) a login on PIN-less providers.
+        if [ -n "${{ inputs.pin }}" ]; then
+          echo "P11TEST_PIN=${{ inputs.pin }}" >> "$GITHUB_ENV"
+        fi
+        if [ -n "${{ inputs.so-pin }}" ]; then
+          echo "P11TEST_SO_PIN=${{ inputs.so-pin }}" >> "$GITHUB_ENV"
+        fi
 
     - name: Install pkcs11-check
       shell: bash
@@ -119,9 +131,6 @@ runs:
 
     - name: Diagnose the setup (doctor)
       shell: bash
-      env:
-        P11TEST_PIN: "${{ inputs.pin }}"
-        P11TEST_SO_PIN: "${{ inputs.so-pin }}"
       run: |
         pkcs11-check doctor \
           --module "${{ inputs.module }}" \
@@ -130,9 +139,6 @@ runs:
     - name: Run pkcs11-check
       id: test
       shell: bash
-      env:
-        P11TEST_PIN: "${{ inputs.pin }}"
-        P11TEST_SO_PIN: "${{ inputs.so-pin }}"
       run: |
         REPORT_DIR="${{ steps.prepare.outputs.report-dir }}"
         ARGS=(
@@ -145,6 +151,7 @@ runs:
           --policy-file "$REPORT_DIR/.pkcs11-check-isolation-policy.json"
         )
         if [ -n "${{ inputs.marker }}" ]; then ARGS+=(--marker "${{ inputs.marker }}"); fi
+        if [ -n "${{ inputs.match }}" ]; then ARGS+=(--match "${{ inputs.match }}"); fi
         # shellcheck disable=SC2086 - intentional word splitting of the passthrough input
         if [ -n "${{ inputs.args }}" ]; then ARGS+=(${{ inputs.args }}); fi
         set +e
@@ -196,12 +203,44 @@ runs:
                 fh.write(f"{key}={value}\n")
             fh.write(f"result={result}\n")
 
+        # Best-effort skip insight from quality.json (shape-tolerant: any
+        # surprise here degrades to no extra section, never a failure).
+        skip_lines: list[str] = []
+        warning_lines: list[str] = []
+        try:
+            quality = json.loads((report_dir / "quality.json").read_text(encoding="utf-8"))
+            if not isinstance(quality, dict):
+                quality = {}
+            buckets = quality.get("framework_skip_candidates")
+            if isinstance(buckets, list):
+                for bucket in buckets[:5]:
+                    if not isinstance(bucket, dict):
+                        continue
+                    count = bucket.get("count", 0)
+                    category = bucket.get("category", "?")
+                    reason = str(bucket.get("reason", "?"))[:120]
+                    skip_lines.append(f"| {count} | {category} | {reason} |")
+            warnings = quality.get("data_quality_warnings")
+            if isinstance(warnings, list):
+                warning_lines = [f"- {str(w)[:200]}" for w in warnings[:10]]
+        except (ValueError, OSError):
+            pass
+
         if summary_path:
             rows = "\n".join(f"| {k} | {v} |" for k, v in counts.items())
             text = (
                 f"## pkcs11-check: {result} (exit {exit_code or 'n/a'})\n\n"
                 f"| outcome | count |\n|---|---|\n{rows}\n"
             )
+            if skip_lines:
+                text += (
+                    "\n### Top skip reasons\n\n"
+                    "| count | category | reason |\n|---|---|---|\n"
+                    + "\n".join(skip_lines)
+                    + "\n"
+                )
+            if warning_lines:
+                text += "\n### Data-quality warnings\n\n" + "\n".join(warning_lines) + "\n"
             with open(summary_path, "a", encoding="utf-8") as fh:
                 fh.write(text + "\n")
 

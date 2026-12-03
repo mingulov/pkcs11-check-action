@@ -36,11 +36,12 @@ per-push CI. For nightly coverage, widen the profile (see below).
 | Input | Default | Description |
 |---|---|---|
 | `module` | *(required)* | Path to the PKCS#11 module (`.so` / `.dylib` / `.dll`) |
-| `pin` | `1234` | User PIN (exported as `P11TEST_PIN`, never passed as a CLI flag) |
+| `pin` | `1234` | User PIN (exported as `P11TEST_PIN`, never passed as a CLI flag); `""` inherits the environment (unset = PIN-less, e.g. NSS softoken) |
 | `so-pin` | `""` | SO PIN for `CKU_SO` tests (exported as `P11TEST_SO_PIN`) |
 | `slot` | `0` | 0-based index into token-present slots (not the provider's slot ID) |
 | `marker` | `smoke` | Pytest marker expression; empty runs the full collection |
-| `fetch-data` | `""` | Vector corpora to download first (`all`, `wycheproof`, …); empty skips |
+| `match` | `""` | Test name pattern, passed quoted as one `-k` expression (e.g. `test_encrypt or test_sign`); empty disables |
+| `fetch-data` | `""` | Vector corpora to download first (`all`, `wycheproof`, `cctv`, `acvp`, `x509-limbo`); empty skips |
 | `fail-on-findings` | `true` | Fail the step when the run completes with failures/crashes/timeouts |
 | `upload-artifacts` | `true` | Upload the report directory |
 | `artifact-name` | `pkcs11-check-results` | Artifact name |
@@ -61,7 +62,10 @@ environment variables, which pkcs11-check reads natively (see its
 | `report-dir` | Directory with `results.json`, `report.jsonl`, `quality.json` (+ `coverage.json` when collected) |
 | `passed`, `failed`, `crashed`, `timeout`, `xfailed`, `skipped`, `total` | Counts from the `results.json` summary |
 
-The action also appends a counts table to the job summary. Note on
+The action also appends a counts table to the job summary, plus the
+top skip reasons (with categories) and any data-quality warnings from
+`quality.json` — so a large `skipped` count always comes with its
+explanation attached. Note on
 interpretation: pkcs11-check records every behavioral difference as evidence,
 not a verdict — large `xfailed`/`failed` counts are normal for a first run
 against a new provider (one capability gap multiplies across thousands of
@@ -154,6 +158,32 @@ variables, and GitHub masks secret values in logs.
     fail-on-findings: false
 ```
 
+### Deselecting known crashers (disabled-tests file)
+
+Tests that crash or hang a provider can be deselected up front so the
+rest of the suite still runs. Write the pytest node-ids (one per line,
+`#` comments allowed) and point the run at the file via the environment
+— the same mechanism upstream uses for its ARM/NSS gate:
+
+```yaml
+- name: Write deselect list
+  run: |
+    cat > /tmp/disabled.txt <<'EOF'
+    src/pkcs11_check/testcases/test_mech_flags.py::TestMechFlagBehavioralConformance::test_sign_flag_callable[RC2_MAC]
+    EOF
+
+- uses: mingulov/pkcs11-check-action@v1
+  with:
+    module: ./build/libmymodule.so
+  env:
+    P11TEST_DISABLED_TESTS_FILE: /tmp/disabled.txt
+```
+
+Find exact node-ids with `pkcs11-check list-tests --match "…"`.
+A proven 20-entry list for NSS on ARM lives in this repo's
+[provider matrix](.github/workflows/provider-matrix.yml) (`nss-arm64`
+setup step), synced from upstream's `smoke-nss-arm64` job.
+
 ## Provider matrix (this repo's own CI)
 
 [provider-matrix.yml](.github/workflows/provider-matrix.yml) dogfoods the
@@ -164,6 +194,7 @@ action on every push against:
 | `softhsm2-apt` | Action sanity baseline on system SoftHSM2 |
 | `softhsm2-fork` | [mingulov/SoftHSMv2](https://github.com/mingulov/SoftHSMv2) builds from source and serves a token |
 | `kryoptic-fork` | [mingulov/kryoptic](https://github.com/mingulov/kryoptic) builds (OpenSSL 3.0 feature set from its own CI) and serves a token |
+| `nss-arm64` | System NSS softoken on `ubuntu-24.04-arm` (PIN-less, slot 1, known crashers deselected) — replicates upstream's `smoke-nss-arm64` trial gate |
 
 Matrix jobs run with `fail-on-findings: false` and assert only that the run
 completed with evidence (`results.json` + `total > 0`): green means the
