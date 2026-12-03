@@ -21,8 +21,8 @@ set +e
 # Shape guard first: a valid-JSON file of the wrong shape crashes compare-results with exit 1,
 # which would read as "regressions".
 {
-  bash "$here/pristine.sh" "$py" "$here/report.py" baseline-check "$baseline" &&
-    bash "$here/pristine.sh" "$py" "$here/report.py" baseline-check "$current"
+  bash "$here/pristine.sh" "$py" "$here/report.py" baseline-check "$baseline" baseline &&
+    bash "$here/pristine.sh" "$py" "$here/report.py" baseline-check "$current" current
 } >"$out" 2>&1
 code=$?
 if [ "$code" -eq 0 ]; then

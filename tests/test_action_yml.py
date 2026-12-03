@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
 
 import pytest
 
@@ -145,3 +147,28 @@ def test_third_party_actions_pinned_to_sha(doc):
         uses = step.get("uses", "")
         if uses and not uses.startswith("./"):
             assert re.fullmatch(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}", uses), uses
+
+
+def test_steps_pin_internal_knobs():
+    # A job-level env with these names must not redirect or neuter the action.
+    by_id = {s.get("id"): s for s in STEPS}
+    for step_id in ("doctor", "test"):
+        assert by_id[step_id]["env"]["P11CA_DRY_RUN"] == ""
+        assert by_id[step_id]["env"]["P11CA_DRY_RUN_ENV"] == ""
+    env = by_id["baseline"]["env"]
+    assert env["P11CA_CURRENT"] == "${{ steps.prepare.outputs.report-dir }}/results.json"
+    assert env["P11CA_OUT"] == "${{ steps.prepare.outputs.report-dir }}/baseline-compare.txt"
+
+
+@pytest.mark.skipif(shutil.which("shellcheck") is None, reason="shellcheck not installed")
+@pytest.mark.parametrize("action", ["action.yml", "compare/action.yml"])
+def test_composite_run_bodies_pass_shellcheck(tmp_path, action):
+    doc = yaml.safe_load((ROOT / action).read_text(encoding="utf-8"))
+    for index, step in enumerate(doc["runs"]["steps"]):
+        if "run" not in step:
+            continue
+        script = tmp_path / f"step{index}.sh"
+        script.write_text("#!/usr/bin/env bash\n" + step["run"], encoding="utf-8")
+        proc = subprocess.run(["shellcheck", "-S", "info", str(script)],
+                              capture_output=True, text=True, check=False)
+        assert proc.returncode == 0, f"{action} step {step.get('id', index)}:\n{proc.stdout}"

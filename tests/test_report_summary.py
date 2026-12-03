@@ -316,3 +316,45 @@ def test_compare_summary_truncates_60_lines(monkeypatch, tmp_path):
     body = summary.read_text(encoding="utf-8")
     assert "line 59" in body
     assert "line 60" not in body
+
+
+def test_failing_nodeids_survive_invalid_utf8(tmp_path, write_run):
+    write_run(tmp_path, records=[make_test_report("t::ok", "failed")])
+    with (tmp_path / "report.jsonl").open("ab") as fh:
+        fh.write(b'{"nodeid": "t::\xff"}\n')
+        fh.write((json.dumps(make_test_report("t::after", "failed")) + "\n").encode())
+    got = report.failing_nodeids(tmp_path / "report.jsonl", tmp_path / "results.json")
+    assert got == ["t::ok", "t::after"]
+
+
+def test_summary_shows_every_integer_count(monkeypatch, tmp_path, write_run):
+    write_run(tmp_path, summary={"passed": 1, "total": 1, "crash_limited": 2,
+                                 "child_crash": 1, "incomplete": True, "duration_s": 1.5})
+    _, summary = _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1")
+    report.main(["summarize"])
+    text = summary.read_text(encoding="utf-8")
+    assert "| crash_limited | 2 |" in text
+    assert "| child_crash | 1 |" in text
+    assert "duration_s" not in text
+    assert "| incomplete |" not in text
+
+
+def test_summary_baseline_not_run():
+    text = report.build_summary(_ctx(baseline_path="b.json", baseline_exit=""))
+    assert "comparison not run" in text
+    assert "comparison invalid" not in report.build_summary(
+        _ctx(baseline_path="b.json", baseline_exit="")
+    )
+    assert "comparison invalid" in report.build_summary(
+        _ctx(baseline_path="b.json", baseline_exit="2")
+    )
+
+
+def test_main_baseline_check_names_role_and_missing(tmp_path, capsys):
+    assert report.main(["baseline-check", str(tmp_path / "nope.json"), "current"]) == 2
+    out = capsys.readouterr().out
+    assert "::error::current" in out and "not found" in out
+    bad = tmp_path / "bad.json"
+    bad.write_text("[]", encoding="utf-8")
+    assert report.main(["baseline-check", str(bad)]) == 2
+    assert "::error::baseline" in capsys.readouterr().out

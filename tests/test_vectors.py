@@ -201,3 +201,24 @@ def test_main_fetch_runs_tool_for_stale_only(tmp_path, monkeypatch):
     monkeypatch.setenv("P11CA_BIN", str(tmp_path / "does-not-exist"))
     assert vectors.main(["fetch"]) == 0
     assert _outputs(out)["vectors"] == "restored"
+
+
+def test_known_sources_skip_non_table_keys():
+    manifest = {"cctv": {"commit": "a"}, "observed_at": "2026-12-03", "odd": {"url": "x"}}
+    assert vectors.known_sources(manifest) == ["cctv"]
+
+
+def test_main_plan_unknown_source_non_ascii_cp1252(tmp_path):
+    import os
+    import subprocess
+    import sys
+
+    from conftest import SCRIPTS
+
+    out = tmp_path / "out.txt"
+    env = dict(os.environ, PYTHONIOENCODING="cp1252", P11CA_FETCH_DATA="π",
+               GITHUB_OUTPUT=str(out), RUNNER_OS="Windows")
+    proc = subprocess.run([sys.executable, str(SCRIPTS / "vectors.py"), "plan"], env=env,
+                          capture_output=True, check=False)
+    assert proc.returncode == 2, proc.stderr.decode("utf-8", "replace")
+    assert "::error::fetch-data" in proc.stdout.decode("utf-8")

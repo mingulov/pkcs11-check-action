@@ -5,11 +5,11 @@
 set -euo pipefail
 
 python=${1:?usage: install.sh PYTHON VERSION VENV_DIR}
-version=${2:?usage: install.sh PYTHON VERSION VENV_DIR}
+version=${2-}
 venv=${3:?usage: install.sh PYTHON VERSION VENV_DIR}
 
 case "$version" in
-  latest) spec=pkcs11-check ;;
+  "" | latest) spec=pkcs11-check ;;
   *[!0-9A-Za-z.+!_-]*)
     echo "::error::pkcs11-check-version must be 'latest' or a version such as 0.3.2, got '$version'"
     exit 2

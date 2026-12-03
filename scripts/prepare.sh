@@ -37,6 +37,9 @@ if [ -n "${P11CA_BASELINE-}" ]; then
     *) baseline="${GITHUB_WORKSPACE:?GITHUB_WORKSPACE is not set}/$P11CA_BASELINE" ;;
   esac
   [ -e "$baseline" ] || fail "baseline not found: $baseline"
+  if [ -d "$baseline" ] && [ ! -f "$baseline/results.json" ]; then
+    fail "baseline directory has no results.json: $baseline"
+  fi
 fi
 
 # Per-invocation directory under RUNNER_TEMP: the first free number, claimed atomically by
