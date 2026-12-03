@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from conftest import ROOT
@@ -70,3 +72,13 @@ def test_issue_templates():
     config = yaml.safe_load((folder / "config.yml").read_text(encoding="utf-8"))
     urls = [link["url"] for link in config["contact_links"]]
     assert "https://github.com/mingulov/pkcs11-check/issues" in urls
+
+
+def test_ci_tests_a_network_hsm_in_a_service_container():
+    job = _load("ci.yml")["jobs"]["network-hsm"]
+    image = job["services"]["nethsm"]["image"]
+    assert re.fullmatch(r"nitrokey/nethsm:[\w.-]+@sha256:[0-9a-f]{64}", image)
+    runs = " ".join(s.get("run", "") for s in job["steps"])
+    assert "sha256sum -c" in runs and "/provision" in runs
+    call = next(s for s in job["steps"] if s.get("uses") == "./")
+    assert call["env"]["P11NETHSM_CONFIG_FILE"].endswith("p11nethsm.conf")
