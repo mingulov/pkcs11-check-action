@@ -37,24 +37,28 @@ jobs:
       matrix:
         include:
           - provider: softhsm2-apt
+            fetch-data: ""
             os: ubuntu-24.04
             slot: 0
             pin: 1234
             marker: smoke
             match: ""
           - provider: softhsm2-fork
+            fetch-data: ""
             os: ubuntu-24.04
             slot: 0
             pin: 1234
             marker: smoke
             match: ""
           - provider: kryoptic-fork
+            fetch-data: ""
             os: ubuntu-24.04
             slot: 0
             pin: 1234
             marker: smoke
             match: ""
           - provider: nss-arm64
+            fetch-data: ""
             os: ubuntu-24.04-arm
             slot: 1
             pin: ""
@@ -65,12 +69,14 @@ jobs:
             # exclusion is install-layout-proof instead.
             match: "(test_encrypt or test_sign or test_digest) and not (test_digest_init_null_mechanism or test_digest_buffer_too_small or test_encrypt_buffer_too_small or test_sign_final_buffer_too_small_then_correct or (test_sign_flag_callable and (RC2_MAC or AES_MAC_GENERAL or CAMELLIA_MAC_GENERAL or CDMF_MAC_GENERAL or DES3_MAC_GENERAL or DES_MAC_GENERAL or SEED_MAC_GENERAL)))"
           - provider: softhsm2-macos
+            fetch-data: cctv
             os: macos-latest
             slot: 0
             pin: 1234
             marker: "not security"
             match: "test_encrypt or test_sign or test_digest"
           - provider: softhsm2-windows
+            fetch-data: cctv
             os: windows-latest
             slot: 0
             pin: 1234
@@ -234,8 +240,34 @@ jobs:
           pin: ${{ matrix.pin }}
           marker: ${{ matrix.marker }}
           match: ${{ matrix.match }}
+          fetch-data: ${{ matrix.fetch-data }}
           fail-on-findings: false
           artifact-name: matrix-${{ matrix.provider }}
+
+      # macOS and Windows: also the baseline path and the compare sub-action, on the same
+      # provider (a second identical run must show no regressions against the first).
+      - name: Run again with the first report as baseline
+        id: again
+        if: runner.os != 'Linux'
+        uses: ./
+        with:
+          module: ${{ env.MODULE_UNDER_TEST }}
+          slot: ${{ matrix.slot }}
+          pin: ${{ matrix.pin }}
+          marker: ${{ matrix.marker }}
+          match: ${{ matrix.match }}
+          fetch-data: ${{ matrix.fetch-data }}
+          baseline: ${{ steps.check.outputs.report-dir }}
+          fail-on-findings: false
+          artifact-name: matrix-${{ matrix.provider }}-again
+
+      - name: Compare the two runs (compare sub-action)
+        id: parity
+        if: runner.os != 'Linux'
+        uses: ./compare
+        with:
+          baseline: ${{ steps.check.outputs.report-dir }}
+          current: ${{ steps.again.outputs.report-dir }}
 
       - name: Assert evidence was produced
         shell: bash
@@ -246,6 +278,11 @@ jobs:
           REPORT_DIR: "${{ steps.check.outputs.report-dir }}"
           TOTAL: "${{ steps.check.outputs.total }}"
           TOOL_VERSION: "${{ steps.check.outputs.tool-version }}"
+          VECTORS: "${{ steps.check.outputs.vectors }}"
+          FETCH_DATA: "${{ matrix.fetch-data }}"
+          AGAIN_OUTCOME: "${{ steps.again.outcome }}"
+          AGAIN_REGRESSIONS: "${{ steps.again.outputs.regressions }}"
+          PARITY_EXIT: "${{ steps.parity.outputs.exit-code }}"
         run: |
           test -n "$RESULT" || { echo "result output is empty"; exit 1; }
           test -n "$TOOL_VERSION" || { echo "tool-version output is empty"; exit 1; }
@@ -257,3 +294,14 @@ jobs:
           test -f "$REPORT_DIR/report.jsonl" || { echo "report.jsonl missing"; exit 1; }
           test "${TOTAL:-0}" -gt 0 || { echo "no tests ran (total=$TOTAL)"; exit 1; }
           echo "$PROVIDER usable: result=$RESULT exit-code=$EXIT_CODE total=$TOTAL pkcs11-check=$TOOL_VERSION"
+          if [ -n "$FETCH_DATA" ]; then
+            case "$VECTORS" in
+              fetched | restored | present) echo "vectors: $VECTORS" ;;
+              *) echo "vectors=$VECTORS for fetch-data=$FETCH_DATA"; exit 1 ;;
+            esac
+          fi
+          if [ "$AGAIN_OUTCOME" != skipped ]; then
+            test "$AGAIN_REGRESSIONS" = false || { echo "baseline run: regressions='$AGAIN_REGRESSIONS'"; exit 1; }
+            test "$PARITY_EXIT" = 0 || { echo "compare exit-code=$PARITY_EXIT"; exit 1; }
+            echo "baseline and compare: no regressions between two identical runs"
+          fi

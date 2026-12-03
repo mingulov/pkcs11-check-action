@@ -82,3 +82,20 @@ def test_ci_tests_a_network_hsm_in_a_service_container():
     assert "sha256sum -c" in runs and "/provision" in runs
     call = next(s for s in job["steps"] if s.get("uses") == "./")
     assert call["env"]["P11NETHSM_CONFIG_FILE"].endswith("p11nethsm.conf")
+
+
+def test_matrix_non_linux_legs_exercise_vectors_baseline_and_compare():
+    doc = _load("provider-matrix.yml")
+    legs = {
+        leg["provider"]: leg for leg in doc["jobs"]["provider"]["strategy"]["matrix"]["include"]
+    }
+    assert legs["softhsm2-macos"]["fetch-data"] == "cctv"
+    assert legs["softhsm2-windows"]["fetch-data"] == "cctv"
+    steps = doc["jobs"]["provider"]["steps"]
+    check = next(s for s in steps if s.get("id") == "check")
+    assert check["with"]["fetch-data"] == "${{ matrix.fetch-data }}"
+    again = next(s for s in steps if s.get("id") == "again")
+    assert again["if"] == "runner.os != 'Linux'"
+    assert again["with"]["baseline"] == "${{ steps.check.outputs.report-dir }}"
+    parity = next(s for s in steps if s.get("id") == "parity")
+    assert parity["uses"] == "./compare" and parity["if"] == "runner.os != 'Linux'"
