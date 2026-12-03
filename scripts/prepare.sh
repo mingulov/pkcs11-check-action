@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Validate inputs, claim a per-invocation work dir, resolve the baseline, name the artifact.
+# Every input arrives through the environment (P11CA_*); nothing is pasted into this script.
+# Bash 3.2 compatible (macOS /bin/bash).
+set -euo pipefail
+
+fail() {
+  local msg=${1//%/%25}
+  msg=${msg//$'\r'/%0D}
+  printf '::error::%s\n' "${msg//$'\n'/%0A}"
+  exit 2
+}
+
+check_bool() {
+  case "$2" in
+    true | false) ;;
+    *) fail "$1 must be true or false, got '$2'" ;;
+  esac
+}
+
+single_line() {
+  case "$2" in
+    *$'\n'* | *$'\r'*) fail "$1 must be a single line" ;;
+  esac
+}
+
+check_bool fail-on-findings "${P11CA_FAIL_ON_FINDINGS-}"
+check_bool upload-artifacts "${P11CA_UPLOAD-}"
+single_line artifact-name "${P11CA_ARTIFACT_NAME-}"
+single_line baseline "${P11CA_BASELINE-}"
+single_line unique "${P11CA_UNIQUE-}"
+
+baseline=""
+if [ -n "${P11CA_BASELINE-}" ]; then
+  case "$P11CA_BASELINE" in
+    /* | [A-Za-z]:[\\/]*) baseline=$P11CA_BASELINE ;;
+    *) baseline="${GITHUB_WORKSPACE:?GITHUB_WORKSPACE is not set}/$P11CA_BASELINE" ;;
+  esac
+  [ -e "$baseline" ] || fail "baseline not found: $baseline"
+fi
+
+# Per-invocation directory under RUNNER_TEMP: the first free number, claimed atomically by
+# mkdir, so several invocations in one job (two backends, two slots) never share a report.
+root="${RUNNER_TEMP:?RUNNER_TEMP is not set}/pkcs11-check-action"
+if [ "${RUNNER_OS-}" = Windows ]; then root=${root//\\//}; fi
+mkdir -p "$root"
+n=1
+until mkdir "$root/$n" 2>/dev/null; do
+  n=$((n + 1))
+  [ "$n" -le 1000 ] || fail "cannot create a work directory under $root"
+done
+work_dir="$root/$n"
+report_dir="$work_dir/report"
+mkdir -p "$report_dir"
+
+sha256_hex() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi
+}
+
+if [ -n "${P11CA_ARTIFACT_NAME-}" ]; then
+  artifact=$P11CA_ARTIFACT_NAME
+else
+  unique=${P11CA_UNIQUE-}
+  if [ -z "$unique" ]; then
+    # Fallback when no per-leg id is available: stable for one leg, different across legs.
+    unique=$(printf '%s\n' "${RUNNER_NAME-}" "${P11CA_MODULE-}" "${P11CA_SLOT-}" \
+      "${P11CA_MARKER-}" "${P11CA_MATCH-}" "${P11CA_ARGS-}" | sha256_hex | cut -c1-8)
+  fi
+  artifact="pkcs11-check-${GITHUB_JOB:-job}-${RUNNER_OS:-os}-${RUNNER_ARCH:-arch}-$unique"
+  artifact=$(printf '%s' "$artifact" | tr '[:upper:]' '[:lower:]')
+  if [ "$n" -gt 1 ]; then artifact="$artifact-$n"; fi
+fi
+
+{
+  echo "invocation=$n"
+  echo "work-dir=$work_dir"
+  echo "report-dir=$report_dir"
+  echo "artifact-name=$artifact"
+  echo "baseline=$baseline"
+} >>"${GITHUB_OUTPUT:?GITHUB_OUTPUT is not set}"
