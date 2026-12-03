@@ -27,7 +27,7 @@ DEFAULTS = {
 OUTPUTS = {
     "exit-code", "result", "report-dir", "passed", "failed", "crashed", "timeout", "xfailed",
     "skipped", "total", "xpassed", "error", "incomplete", "regressions", "vectors",
-    "tool-version", "artifact-name", "artifact-url",
+    "tool-version", "artifact-name", "artifact-url", "identity",
 }
 
 
@@ -47,7 +47,7 @@ def test_outputs():
 def test_step_ids_in_order():
     ids = [step.get("id") for step in STEPS if step.get("id")]
     order = ["prepare", "py", "install", "vplan", "vrestore", "vfetch", "vsave", "doctor",
-             "test", "baseline", "report", "upload", "policy"]
+             "test", "ref", "refdl", "baseline", "report", "upload", "policy"]
     assert ids == [i for i in order if i in ids]
     assert {"prepare", "py", "install", "doctor", "test", "report", "upload", "policy"} <= set(ids)
 
@@ -108,15 +108,55 @@ def test_baseline_step():
     by_id = {s.get("id"): s for s in STEPS}
     step = by_id["baseline"]
     assert step["if"] == (
-        "steps.prepare.outputs.baseline != '' && "
+        "(steps.prepare.outputs.baseline != '' || (steps.ref.outputs.found == 'true' && "
+        "(steps.ref.outputs.source == 'asset' || steps.refdl.outcome == 'success'))) && "
         "(steps.test.outputs.exit-code == '0' || steps.test.outputs.exit-code == '1')"
     )
-    assert step["env"]["P11CA_BASELINE"] == "${{ steps.prepare.outputs.baseline }}"
+    assert step["env"]["P11CA_BASELINE"] == (
+        "${{ steps.prepare.outputs.baseline || steps.ref.outputs.path }}"
+    )
     assert "scripts/baseline.sh" in step["run"]
     for consumer in ("report", "policy"):
         env = by_id[consumer]["env"]
         assert env["P11CA_BASELINE_EXIT"] == "${{ steps.baseline.outputs.exit-code }}"
-        assert env["P11CA_BASELINE"] == "${{ steps.prepare.outputs.baseline }}"
+        assert env["P11CA_BASELINE"] == (
+            "${{ steps.baseline.outputs.baseline || steps.prepare.outputs.baseline }}"
+        )
+        assert env["P11CA_BASELINE_SPEC"] == "${{ steps.prepare.outputs.baseline-spec }}"
+        assert env["P11CA_REFERENCE_NOTE"] == "${{ steps.ref.outputs.description }}"
+        assert env["P11CA_REFERENCE_DOWNLOAD"] == "${{ steps.refdl.outcome }}"
+
+
+def test_reference_steps():
+    by_id = {s.get("id"): s for s in STEPS}
+    ref = by_id["ref"]
+    assert ref["if"] == (
+        "steps.prepare.outputs.baseline-spec != '' && "
+        "(steps.test.outputs.exit-code == '0' || steps.test.outputs.exit-code == '1')"
+    )
+    assert ref["env"]["P11CA_TOKEN"] == "${{ github.token }}"
+    assert ref["env"]["P11CA_IDENTITY"] == "${{ steps.prepare.outputs.identity }}"
+    assert ref["env"]["P11CA_ARTIFACT_EXACT"] == "${{ inputs.artifact-name }}"
+    assert "scripts/reference.py" in ref["run"] and "resolve" in ref["run"]
+    dl = by_id["refdl"]
+    assert re.fullmatch(r"actions/download-artifact@[0-9a-f]{40}", dl["uses"])
+    assert dl["continue-on-error"] is True
+    assert dl["if"] == "steps.ref.outputs.source == 'artifact'"
+    assert dl["with"] == {
+        "name": "${{ steps.ref.outputs.artifact-name }}",
+        "run-id": "${{ steps.ref.outputs.run-id }}",
+        "github-token": "${{ github.token }}",
+        "repository": "${{ github.repository }}",
+        "path": "${{ steps.ref.outputs.path }}",
+    }
+    # The token reaches only the reference lookup and its download.
+    for step in STEPS:
+        if step.get("id") not in ("ref", "refdl"):
+            assert "github.token" not in str(step), step.get("id")
+
+
+def test_identity_output():
+    assert ACTION["outputs"]["identity"]["value"] == "${{ steps.prepare.outputs.identity }}"
 
 
 COMPARE = yaml.safe_load((ROOT / "compare" / "action.yml").read_text(encoding="utf-8"))

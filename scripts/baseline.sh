@@ -41,4 +41,7 @@ case "$code" in
   0 | 1 | 2) ;;
   *) code=2 ;;
 esac
-echo "exit-code=$code" >>"${GITHUB_OUTPUT:?GITHUB_OUTPUT is not set}"
+{
+  echo "exit-code=$code"
+  echo "baseline=$P11CA_BASELINE"
+} >>"${GITHUB_OUTPUT:?GITHUB_OUTPUT is not set}"
