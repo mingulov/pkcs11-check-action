@@ -49,6 +49,143 @@ jobs:
       - name: Test
         run: pytest -q
 
+  hostile-inputs:
+    # Inputs reach the shell only through env: a PIN full of shell metacharacters and a
+    # module path containing a space must arrive verbatim.
+    name: Hostile inputs (quotes, $, backtick, space)
+    runs-on: ubuntu-24.04
+    env:
+      HOSTILE_PIN: "p$$a\"b'c`d e"
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install SoftHSM2
+        run: |
+          attempt=0
+          until sudo apt-get update -qq && sudo apt-get install -y softhsm2; do
+            attempt=$((attempt + 1))
+            if [ "$attempt" -ge 5 ]; then exit 1; fi
+            sleep 30
+          done
+      - name: Init token with the hostile PIN; module under a path with a space
+        run: |
+          mkdir -p "$RUNNER_TEMP/tokens" "$RUNNER_TEMP/mod dir"
+          printf 'directories.tokendir = %s\nobjectstore.backend = file\n' "$RUNNER_TEMP/tokens" \
+            > "$RUNNER_TEMP/softhsm2.conf"
+          echo "SOFTHSM2_CONF=$RUNNER_TEMP/softhsm2.conf" >> "$GITHUB_ENV"
+          SOFTHSM2_CONF="$RUNNER_TEMP/softhsm2.conf" softhsm2-util \
+            --init-token --slot 0 --label ci --so-pin 87654321 --pin "$HOSTILE_PIN"
+          cp /usr/lib/softhsm/libsofthsm2.so "$RUNNER_TEMP/mod dir/"
+      - name: Run this action
+        id: run
+        uses: ./
+        with:
+          module: ${{ runner.temp }}/mod dir/libsofthsm2.so
+          pin: ${{ env.HOSTILE_PIN }}
+          upload-artifacts: false
+      - name: Assert the hostile PIN logged in
+        env:
+          RESULT: ${{ steps.run.outputs.result }}
+          TOTAL: ${{ steps.run.outputs.total }}
+        run: |
+          test "$RESULT" = pass || { echo "::error::expected result=pass, got '$RESULT'"; exit 1; }
+          test "${TOTAL:-0}" -gt 0 || { echo "::error::no tests ran (total=$TOTAL)"; exit 1; }
+
+  no-leaks:
+    # The action must leave the caller's job as it found it: no PIN in later steps, the same
+    # python on PATH, and separate report dirs and artifacts for two invocations.
+    name: No leaks into the caller's job
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install SoftHSM2
+        run: |
+          attempt=0
+          until sudo apt-get update -qq && sudo apt-get install -y softhsm2; do
+            attempt=$((attempt + 1))
+            if [ "$attempt" -ge 5 ]; then exit 1; fi
+            sleep 30
+          done
+      - name: Init token
+        run: |
+          mkdir -p "$RUNNER_TEMP/tokens"
+          printf 'directories.tokendir = %s\nobjectstore.backend = file\n' "$RUNNER_TEMP/tokens" \
+            > "$RUNNER_TEMP/softhsm2.conf"
+          echo "SOFTHSM2_CONF=$RUNNER_TEMP/softhsm2.conf" >> "$GITHUB_ENV"
+          SOFTHSM2_CONF="$RUNNER_TEMP/softhsm2.conf" softhsm2-util \
+            --init-token --slot 0 --label ci --so-pin 87654321 --pin 1234
+      - name: Record the caller's Python
+        run: |
+          { command -v python; python --version; command -v python3; } > "$RUNNER_TEMP/python-before.txt"
+      - name: First invocation (PIN 1234)
+        id: a
+        uses: ./
+        with:
+          module: /usr/lib/softhsm/libsofthsm2.so
+      - name: Second invocation (empty PIN must not inherit the first one's)
+        id: b
+        uses: ./
+        with:
+          module: /usr/lib/softhsm/libsofthsm2.so
+          pin: ""
+          fail-on-findings: false
+      - name: Assert nothing leaked
+        env:
+          A_DIR: ${{ steps.a.outputs.report-dir }}
+          B_DIR: ${{ steps.b.outputs.report-dir }}
+          A_ART: ${{ steps.a.outputs.artifact-name }}
+          B_ART: ${{ steps.b.outputs.artifact-name }}
+          A_RESULT: ${{ steps.a.outputs.result }}
+          B_EXIT: ${{ steps.b.outputs.exit-code }}
+        run: |
+          rc=0
+          if [ -n "${P11TEST_PIN+x}" ]; then echo "::error::P11TEST_PIN leaked into the job"; rc=1; fi
+          { command -v python; python --version; command -v python3; } > "$RUNNER_TEMP/python-after.txt"
+          diff "$RUNNER_TEMP/python-before.txt" "$RUNNER_TEMP/python-after.txt" \
+            || { echo "::error::the caller's python changed"; rc=1; }
+          if [ -z "$A_DIR" ] || [ "$A_DIR" = "$B_DIR" ]; then
+            echo "::error::report dirs must differ: '$A_DIR' vs '$B_DIR'"; rc=1
+          fi
+          if [ -z "$A_ART" ] || [ "$A_ART" = "$B_ART" ]; then
+            echo "::error::artifact names must differ: '$A_ART' vs '$B_ART'"; rc=1
+          fi
+          if [ "$A_RESULT" != pass ]; then echo "::error::a.result='$A_RESULT', want pass"; rc=1; fi
+          case "$B_EXIT" in 0 | 1) ;; *) echo "::error::b.exit-code='$B_EXIT', want 0 or 1"; rc=1 ;; esac
+          exit "$rc"
+
+  matrix-names:
+    # Two matrix legs with identical inputs and the default artifact name must not collide.
+    name: Default artifact names (${{ matrix.leg }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [one, two]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Probe the job context inside a composite action
+        continue-on-error: true
+        uses: ./.github/actions/context-probe
+      - name: Install SoftHSM2
+        run: |
+          attempt=0
+          until sudo apt-get update -qq && sudo apt-get install -y softhsm2; do
+            attempt=$((attempt + 1))
+            if [ "$attempt" -ge 5 ]; then exit 1; fi
+            sleep 30
+          done
+      - name: Init token
+        run: |
+          mkdir -p "$RUNNER_TEMP/tokens"
+          printf 'directories.tokendir = %s\nobjectstore.backend = file\n' "$RUNNER_TEMP/tokens" \
+            > "$RUNNER_TEMP/softhsm2.conf"
+          echo "SOFTHSM2_CONF=$RUNNER_TEMP/softhsm2.conf" >> "$GITHUB_ENV"
+          SOFTHSM2_CONF="$RUNNER_TEMP/softhsm2.conf" softhsm2-util \
+            --init-token --slot 0 --label ci --so-pin 87654321 --pin 1234
+      - name: Run this action (default artifact name)
+        uses: ./
+        with:
+          module: /usr/lib/softhsm/libsofthsm2.so
+
   # End-to-end runs live in provider-matrix.yml (apt baseline + fork builds).
   fetch-robustness:
     # Regression test: a consumer LD_LIBRARY_PATH pointing at a custom

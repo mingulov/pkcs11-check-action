@@ -1,0 +1,18 @@
+name: context-probe
+description: CI-only. Records which job/strategy context values a composite action can read.
+runs:
+  using: composite
+  steps:
+    - name: Probe job and strategy context
+      shell: bash
+      env:
+        CHECK_RUN_ID: ${{ job.check_run_id }}
+        JOB_INDEX: ${{ strategy.job-index }}
+      run: |
+        echo "check_run_id=${CHECK_RUN_ID}"
+        echo "strategy.job-index=${JOB_INDEX}"
+        {
+          echo "### context-probe (composite action)"
+          echo "- check_run_id=\`${CHECK_RUN_ID}\`"
+          echo "- strategy.job-index=\`${JOB_INDEX}\`"
+        } >> "$GITHUB_STEP_SUMMARY"
