@@ -4,6 +4,25 @@
 # Run it under pristine.sh (network work).
 set -euo pipefail
 
+MIN_TOOL_VERSION=0.3.2
+
+# version_lt A B: true when release A < release B, comparing leading numeric fields
+# ("0.3.3+main.abc" -> 0 3 3; missing fields count as 0). Bash 3.2 compatible.
+version_lt() {
+  local a b i x y
+  a=${1%%[!0-9.]*}
+  b=${2%%[!0-9.]*}
+  IFS=. read -r -a a <<<"$a"
+  IFS=. read -r -a b <<<"$b"
+  for i in 0 1 2 3; do
+    x=${a[$i]:-0}
+    y=${b[$i]:-0}
+    if [ "$((10#$x))" -lt "$((10#$y))" ]; then return 0; fi
+    if [ "$((10#$x))" -gt "$((10#$y))" ]; then return 1; fi
+  done
+  return 1
+}
+
 python=${1:?usage: install.sh PYTHON VERSION VENV_DIR}
 version=${2-}
 venv=${3:?usage: install.sh PYTHON VERSION VENV_DIR}
@@ -29,6 +48,10 @@ fi
 "$venv_python" -m pip install --progress-bar off "$spec"
 tool_version=$("$venv_python" -c \
   'from importlib.metadata import version; print(version("pkcs11-check"))')
+if version_lt "$tool_version" "$MIN_TOOL_VERSION"; then
+  echo "::error::pkcs11-check $tool_version is older than the minimum supported $MIN_TOOL_VERSION"
+  exit 2
+fi
 "$tool" version
 
 {
