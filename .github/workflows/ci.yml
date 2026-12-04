@@ -826,6 +826,158 @@ jobs:
           # annotation is present once the run completes). Emission itself is
           # unit-pinned (test asserts the exact ::error title= line).
 
+  containers:
+    # R2.6: the action in container: jobs, where setup-python cannot run and
+    # pick-python falls through to a system python3 3.12+ (fedora) or a pinned
+    # uv that installs 3.13 (debian's 3.11 and almalinux's 3.9 are too old).
+    # Each leg installs SoftHSM+python3 from the distro, inits a token, and
+    # runs one smoke action call. Schedule+dispatch only: 4 new PR legs would
+    # break the 14-job PR cap. Explicit distro releases, no digests: the
+    # containers ARE the test subject, and the weekly run exists to catch
+    # their drift; a digest would freeze the subject at a stale snapshot.
+    name: Containers (${{ matrix.distro }})
+    runs-on: ubuntu-24.04
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: fedora
+            image: fedora:45
+          - distro: debian
+            image: debian:12
+          - distro: almalinux
+            image: almalinux:9
+    container:
+      image: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install SoftHSM and python3 from the distro
+        env:
+          DISTRO: ${{ matrix.distro }}
+        run: |
+          # curl: the uv fallback needs a downloader, and minimal images
+          # (debian) ship neither curl nor wget.
+          install() {
+            case "$DISTRO" in
+              debian) apt-get update -qq && apt-get install -y softhsm2 python3 curl ;;
+              *) dnf install -y softhsm python3 curl ;;
+            esac
+          }
+          attempt=0
+          until install; do
+            attempt=$((attempt + 1))
+            if [ "$attempt" -ge 5 ]; then exit 1; fi
+            sleep 30
+          done
+      - name: Init token and locate the module
+        env:
+          DISTRO: ${{ matrix.distro }}
+        run: | # zizmor: ignore[github-env]
+          dir=$RUNNER_TEMP/tokens
+          conf=$RUNNER_TEMP/softhsm2.conf
+          mkdir -p "$dir"
+          printf 'directories.tokendir = %s\nobjectstore.backend = file\n' "$dir" > "$conf"
+          SOFTHSM2_CONF="$conf" softhsm2-util --init-token --slot 0 --label ci \
+            --so-pin 87654321 --pin 1234
+          echo "SOFTHSM2_CONF=$conf" >> "$GITHUB_ENV"
+          # The library path differs per distro (multiarch, pkcs11 dir): ask
+          # the package manager instead of hardcoding it.
+          case "$DISTRO" in
+            debian) module=$(dpkg -L softhsm2 2>/dev/null | grep '/libsofthsm2\.so$' | head -n 1 || true) ;;
+            *) module=$(rpm -ql softhsm 2>/dev/null | grep '/libsofthsm2\.so$' | head -n 1 || true) ;;
+          esac
+          test -n "$module" || { echo "::error::libsofthsm2.so not found in the $DISTRO package"; exit 1; }
+          echo "MODULE_UNDER_TEST=$module" >> "$GITHUB_ENV"
+      - name: Run this action (smoke)
+        id: run
+        uses: ./
+        with:
+          module: ${{ env.MODULE_UNDER_TEST }}
+      - name: Assert result and the python source
+        if: always()
+        env:
+          RESULT: ${{ steps.run.outputs.result }}
+          TOTAL: ${{ steps.run.outputs.total }}
+        run: |
+          test "$RESULT" = pass || { echo "::error::expected result=pass, got '$RESULT'"; exit 1; }
+          test "${TOTAL:-0}" -gt 0 || { echo "::error::no tests ran (total=$TOTAL)"; exit 1; }
+          # pick-python.source is an internal step output; prove it was system
+          # or uv by ruling out the alternatives: no `python:` input was given
+          # (rules out input), and the venv's base interpreter must not live
+          # under the tool cache (rules out setup-python, which cannot run in
+          # a container job).
+          home=""
+          for cfg in "$RUNNER_TEMP"/p11ca-venv/*/pyvenv.cfg; do
+            [ -f "$cfg" ] || continue
+            home=$(sed -n 's/^home *= *//p' "$cfg" | head -n 1)
+          done
+          test -n "$home" || { echo "::error::no venv pyvenv.cfg under $RUNNER_TEMP/p11ca-venv"; exit 1; }
+          cache=${RUNNER_TOOL_CACHE:-}
+          cache=${cache%/}
+          if [ -n "$cache" ]; then
+            case "$home" in
+              "$cache"/*)
+                echo "::error::venv built from tool-cache python ($home): setup-python must not run in a container"
+                exit 1
+                ;;
+            esac
+          fi
+          echo "venv base interpreter: $home (system or uv, not setup-python)"
+
+  no-toolcache:
+    # R2.6: a bare self-hosted shape — an empty tool cache plus an explicit
+    # python input. The venv must build from /usr/bin/python3 with no hidden
+    # dependency on a populated tool cache. Schedule+dispatch only (PR cap).
+    name: Bare runner without a tool cache
+    runs-on: ubuntu-24.04
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    env:
+      RUNNER_TOOL_CACHE: /tmp/p11ca-empty-toolcache
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Give the explicit interpreter venv support
+        # Stock images split ensurepip into python3-venv; without it the
+        # explicit interpreter cannot build the tool venv.
+        run: |
+          attempt=0
+          until sudo apt-get update -qq && sudo apt-get install -y python3-venv; do
+            attempt=$((attempt + 1))
+            if [ "$attempt" -ge 5 ]; then exit 1; fi
+            sleep 30
+          done
+      - name: Init token
+        uses: ./.github/actions/softhsm-token
+      - name: Run this action with an explicit python
+        id: run
+        uses: ./
+        with:
+          module: /usr/lib/softhsm/libsofthsm2.so
+          python: /usr/bin/python3
+      - name: Assert result and the explicit python
+        if: always()
+        env:
+          RESULT: ${{ steps.run.outputs.result }}
+          TOTAL: ${{ steps.run.outputs.total }}
+        run: |
+          test "$RESULT" = pass || { echo "::error::expected result=pass, got '$RESULT'"; exit 1; }
+          test "${TOTAL:-0}" -gt 0 || { echo "::error::no tests ran (total=$TOTAL)"; exit 1; }
+          # The bare-cache precondition held: nothing populated the empty dir.
+          if [ -e "$RUNNER_TOOL_CACHE" ]; then
+            test -z "$(ls -A "$RUNNER_TOOL_CACHE")" || { echo "::error::tool cache dir was populated"; exit 1; }
+          fi
+          # The explicit input was honored: the venv builds from /usr/bin.
+          home=""
+          for cfg in "$RUNNER_TEMP"/p11ca-venv/*/pyvenv.cfg; do
+            [ -f "$cfg" ] || continue
+            home=$(sed -n 's/^home *= *//p' "$cfg" | head -n 1)
+          done
+          test "$home" = /usr/bin || { echo "::error::venv base is '$home', want /usr/bin (python: /usr/bin/python3)"; exit 1; }
+
   scheduled-failure:
     # On a scheduled failure, open or update the one tracking issue with the
     # run URL, so the weekly window never fails silently.
@@ -849,6 +1001,8 @@ jobs:
       - network-hsm
       - fetch-robustness
       - fail-fast
+      - containers
+      - no-toolcache
     uses: ./.github/workflows/scheduled-failure.yml
     with:
       run-url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
