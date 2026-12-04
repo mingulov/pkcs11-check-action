@@ -1,5 +1,7 @@
 # pkcs11-check-action
 
+Not yet released: use `@main` or a commit SHA until v1.0.0 is tagged.
+
 Run [pkcs11-check](https://github.com/mingulov/pkcs11-check), a broad, vendor-neutral PKCS#11
 behavioral test client, against your PKCS#11 module in GitHub Actions. The action installs
 pkcs11-check into a private environment, makes known-answer vectors available (cached),
@@ -11,17 +13,53 @@ side effects on the rest of that job.
 
 ## Quick start
 
+A complete pull-request job (SoftHSM2 stands in for your provider; swap the setup step for
+your module and token):
+
 ```yaml
-- uses: mingulov/pkcs11-check-action@v1
-  with:
-    module: /usr/lib/softhsm/libsofthsm2.so   # your .so / .dylib / .dll
-    pin: ${{ secrets.TOKEN_PIN || '1234' }}    # an unset secret (or a fork PR) is ""
+name: pkcs11-check
+on:
+  pull_request:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Install SoftHSM2 and create a token
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y softhsm2
+          mkdir -p "$RUNNER_TEMP/tokens"
+          printf 'directories.tokendir = %s\nobjectstore.backend = file\n' "$RUNNER_TEMP/tokens" \
+            > "$RUNNER_TEMP/softhsm2.conf"
+          echo "SOFTHSM2_CONF=$RUNNER_TEMP/softhsm2.conf" >> "$GITHUB_ENV"
+          SOFTHSM2_CONF="$RUNNER_TEMP/softhsm2.conf" softhsm2-util \
+            --init-token --slot 0 --label ci --so-pin 87654321 --pin 1234
+
+      - uses: mingulov/pkcs11-check-action@v1
+        with:
+          module: /usr/lib/softhsm/libsofthsm2.so   # your .so / .dylib / .dll
+          pin: ${{ secrets.TOKEN_PIN }}             # an unset secret is a PIN-less run
+          baseline: branch                          # fail only on regressions
+          pkcs11-check-version: "0.3.2"             # pinned: comparisons gate on one version
 ```
 
-The token must exist before the step runs (see [examples/smoke.yml](examples/smoke.yml) for a
-complete SoftHSM2 job). The default `smoke` profile takes a few minutes. By default the step
-fails on crashes, timeouts and lost evidence, and on regressions once you set `baseline`;
-other findings are reported but do not fail it (`fail-on-findings: auto`).
+Why each line is there:
+
+- `permissions: contents: read` is enough because the job never writes to the repository.
+- `permissions: actions: read` lets `baseline: branch` download the target branch's report.
+- `baseline: branch` compares with the target branch, so the step fails only on regressions
+  instead of on every finding.
+- `pkcs11-check-version: "0.3.2"` pins the tool, because a baseline from another tool
+  version is reported but never gates.
+- `pin: ${{ secrets.TOKEN_PIN }}` carries no fallback: an unset secret (or a fork pull
+  request, which gets no secrets) is a PIN-less run, not a wrong-PIN login.
+
+The default `smoke` profile takes a few minutes. The step fails on crashes, timeouts and
+lost evidence, and on regressions against the target branch; other findings are reported
+but do not fail it (`fail-on-findings: auto`). See [examples/smoke.yml](examples/smoke.yml)
+for a minimal variant without a baseline.
 
 ## Scenarios
 
@@ -191,16 +229,18 @@ Output: `asset-url`.
 | Exit 0 or 1 but no readable `results.json` (for example `args` redirected the report) | fails (`result=error`) |
 | Invalid baseline (missing, not JSON, not a results file) | fails |
 | Exit 0, no baseline | passes |
-| Exit 1, no baseline | fails with `fail-on-findings: true`; passes with `auto` or `false` |
-| Exit 1, no baseline, `fail-on-findings: auto` (default) | passes: findings do not gate without a baseline |
+| Exit 1, no baseline | fails with `fail-on-findings: true`; passes with `auto` (default) or `false`: findings do not gate without a baseline |
 | A unit crashed, timed out or hit the crash limit, no baseline, `auto` | fails |
-| With baseline: regressions (new failures, crashes, lost coverage) | fails if `fail-on-findings: true`, else passes with a warning |
+| With baseline: regressions (new failures and crashes) | fails with `fail-on-findings: true` or `auto` (default); passes with `false` |
 | With baseline, `fail-on-findings: auto` (default) | exactly like `true`: regressions and new lost evidence fail |
 | With baseline: no regressions | passes |
 | `baseline: branch` / `release` and no reference found | passes with a warning (nothing to compare: findings, crashes, timeouts and lost evidence do not gate) |
 | `baseline: branch` / `release` found a reference that cannot be compared (its run failed early) | passes with a warning |
 | Baseline made by a different pkcs11-check version | comparison shown with a warning, never gating |
 | Incomplete run (a unit timed out, hit the crash limit, or could not be verified) | fails with `fail-on-findings: true` or `auto` (default), else passes with a warning. With a baseline, only incompleteness the baseline did not have counts, so a provider's known hang does not keep the gate red |
+
+Tests that move from passed to skipped are not counted as regressions yet (tracked
+upstream).
 
 A newer pkcs11-check adds tests and changes counts, so pin `pkcs11-check-version` when gating
 on a baseline: a baseline from a different version is reported but does not gate.
@@ -259,12 +299,30 @@ The action tests a PKCS#11 module on the runner; the module may talk to a server
   - Reach it from a self-hosted runner if it is not on the internet.
   - Keep credentials in secrets and write them to a client config file at run time.
   - Serialize runs against one server with a workflow `concurrency` group.
-  - Start with the `hardware` marker (tests that are safe on real HSMs). Tests marked
-    `destructive` (for example token re-initialization) need `--p11-destructive` in `args`.
-    Never add it for a shared token.
+  - Start with `marker: smoke` and review the test list first with
+    `pkcs11-check list-tests -m <marker>`. Destructive tests (for example token
+    re-initialization) need `--destructive` in `args`. Never add it for a shared token.
+    Some tests log in with a wrong PIN on purpose: on a token with a low retry limit, use
+    a dedicated test token.
   - Allow longer timeouts and prefer report-only comparisons (`fail-on-findings: false`).
   - Runs create token objects; whether they are always cleaned up on shared tokens is tracked
     upstream ([pkcs11-check#141](https://github.com/mingulov/pkcs11-check/issues/141)).
+
+## Security
+
+- **PINs are environment, masked only from secrets.** The action passes `pin` and `so-pin`
+  to the doctor and test steps as environment variables; the runner masks them in logs only
+  when they come from secrets. A PIN from `vars`, `env`, a matrix leg or a literal —
+  including the `1234` default — is printed in the step's `with:` block.
+- **In a public repository, reports are public.** The job summary, annotations and uploaded
+  report artifacts are world-readable, findings included: a failing test names a real gap
+  in your provider.
+- **Real HSMs: environment-scoped secrets.** Keep HSM credentials in an environment's
+  secrets, so only jobs targeting that environment can read them (see
+  [self-hosted-hsm.yml](examples/self-hosted-hsm.yml)).
+- **Never run the action from `pull_request_target`.** That trigger runs
+  attacker-controlled pull-request code with secret access; use `pull_request`, where fork
+  runs get no secrets and an unset PIN secret is a PIN-less run.
 
 ## Vectors and caching
 

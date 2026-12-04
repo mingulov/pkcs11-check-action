@@ -34,7 +34,7 @@ jobs:
         uses: mingulov/pkcs11-check-action@v1
         with:
           module: ./build/lib/libmyprovider.so
-          pin: ${{ secrets.TOKEN_PIN || '1234' }}
+          pin: ${{ secrets.TOKEN_PIN }} # an unset secret is a PIN-less run
           # Version 2.40 / 3.x interface selection is passed to doctor as well.
           args: --interface 3.0 --timeout 300
 
