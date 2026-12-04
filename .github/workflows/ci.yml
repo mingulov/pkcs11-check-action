@@ -261,15 +261,21 @@ jobs:
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
         run: |
-          gh api "repos/$REPO/actions/runs/$RUN_ID/artifacts" --paginate --jq '.artifacts[].name' \
-            | grep '^pkcs11-check-matrix-names-' | sort > names.txt || true
+          # Same-run artifact listing lags the upload; retry for about a minute.
+          for attempt in 1 2 3 4 5 6; do
+            gh api "repos/$REPO/actions/runs/$RUN_ID/artifacts" --paginate --jq '.artifacts[].name' \
+              | grep '^pkcs11-check-matrix-names-' | sort > names.txt || true
+            count=$(wc -l < names.txt)
+            distinct=$(sort -u names.txt | wc -l)
+            if [ "$distinct" -ge 2 ] && [ "$count" -eq "$distinct" ]; then
+              cat names.txt
+              exit 0
+            fi
+            [ "$attempt" = 6 ] || sleep 10
+          done
           cat names.txt
-          count=$(wc -l < names.txt)
-          distinct=$(sort -u names.txt | wc -l)
-          if [ "$distinct" -lt 2 ] || [ "$count" -ne "$distinct" ]; then
-            echo "::error::want one distinct default artifact name per call, got $count name(s), $distinct distinct"
-            exit 1
-          fi
+          echo "::error::want one distinct default artifact name per call, got $count name(s), $distinct distinct"
+          exit 1
 
   vectors:
     # First call fetches (or restores) cctv and saves it to the cache; a second call in

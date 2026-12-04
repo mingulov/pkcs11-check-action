@@ -270,6 +270,23 @@ def test_merged_second_halves_always_run(job_id, step):
     assert found.get("if") == "always()"
 
 
+def test_matrix_names_assert_retries_listing():
+    # The merged distinctness assert runs seconds after the second upload in
+    # the same job, and same-run artifact listing lags the upload: the step
+    # must retry the listing for about a minute (same loop+sleep shape as the
+    # reference find step) before failing on too few names.
+    job = _load("ci.yml")["jobs"]["matrix-names"]
+    step = next(
+        s
+        for s in job["steps"]
+        if s.get("name") == "Assert the default names are distinct across calls"
+    )
+    run = step["run"]
+    assert re.search(r"\b(for|while|until)\b", run), run
+    assert "sleep" in run
+    assert "gh api" in run and "artifacts" in run
+
+
 def test_vectors_reuse_empties_default_dir():
     # The reuse half must empty the DEFAULT data dir in place and must not
     # repoint PKCS11_CHECK_DATA_DIR: actions/cache versions the entry by path,
