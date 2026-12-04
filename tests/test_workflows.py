@@ -511,3 +511,27 @@ def test_release_evidence_example_least_privilege():
                 "gh steps in a job without checkout need GH_REPO (gh cannot "
                 "find the repo outside a git checkout)"
             )
+
+
+def test_dependabot_groups_configured():
+    # RM.7: weekly triage stays under 30 minutes because each ecosystem arrives
+    # as one combined Dependabot PR, and CONTRIBUTING documents the routine
+    # (weekly tracking-issue + Dependabot, monthly minor release, per-tool-
+    # release canary) that relies on it.
+    doc = yaml.safe_load((ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8"))
+    assert doc["updates"], "dependabot must track at least one ecosystem"
+    for entry in doc["updates"]:
+        ecosystem = entry["package-ecosystem"]
+        groups = entry.get("groups") or {}
+        assert len(groups) == 1, f"{ecosystem}: one combined PR, so exactly one group"
+        patterns = next(iter(groups.values())).get("patterns")
+        assert patterns == ["*"], f"{ecosystem}: the group must catch every update"
+    contributing = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+    assert "## Maintenance routine" in contributing
+    section = contributing.split("## Maintenance routine", 1)[1]
+    assert "Tuesday" in section
+    assert '"Scheduled run failing"' in section  # exact tracking-issue title
+    assert "Dependabot" in section
+    assert "v1.x.y" in section and "v1" in section
+    assert "draft" in section  # draft-first attach; published releases are immutable
+    assert "canary" in section and "MIN_TOOL_VERSION" in section
