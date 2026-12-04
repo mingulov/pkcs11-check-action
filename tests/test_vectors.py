@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import json
 import os
 import stat
@@ -229,6 +230,163 @@ def test_lock_without_pid_file_waits_when_fresh(tmp_path):
     with pytest.raises(TimeoutError):
         with vectors.data_lock(data, timeout_s=1):
             pass
+
+
+class _FakeKernel32:
+    """Fake ctypes.windll.kernel32 for win32 liveness tests (Linux-safe)."""
+
+    def __init__(self, *, open_handle=1234, exit_code=259, exit_ok=True,
+                 last_error=0, open_exc=None):
+        self.open_handle = open_handle
+        self.exit_code = exit_code
+        self.exit_ok = exit_ok
+        self.last_error = last_error
+        self.open_exc = open_exc
+        self.open_calls = 0
+        self.closed: list[int] = []
+
+    def OpenProcess(self, _access, _inherit, _pid):
+        self.open_calls += 1
+        if self.open_exc is not None:
+            raise self.open_exc
+        return self.open_handle
+
+    def GetExitCodeProcess(self, _handle, lp_exit_code):
+        ctypes.cast(lp_exit_code, ctypes.POINTER(ctypes.c_ulong)).contents.value = (
+            self.exit_code
+        )
+        return 1 if self.exit_ok else 0
+
+    def GetLastError(self):
+        return self.last_error
+
+    def CloseHandle(self, handle):
+        self.closed.append(handle)
+        return 1
+
+
+class _FakeWindll:
+    def __init__(self, kernel32):
+        self.kernel32 = kernel32
+
+
+def _mock_win32(monkeypatch, kernel32):
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(ctypes, "windll", _FakeWindll(kernel32), raising=False)
+
+
+def test_win32_pid_alive_live_holder(monkeypatch):
+    kernel = _FakeKernel32(open_handle=1234, exit_code=259)  # STILL_ACTIVE
+    _mock_win32(monkeypatch, kernel)
+    assert vectors._pid_alive(424242) is True
+    assert kernel.open_calls >= 1, "win32 branch never consulted OpenProcess"
+    assert kernel.closed == [1234], "process handle leaked"
+
+
+def test_win32_pid_alive_dead_holder_exit_code(monkeypatch):
+    # Exit code != STILL_ACTIVE means dead, even for a pid that is live here:
+    # os.getpid() is alive on Linux, so the pre-fix os.kill path is True.
+    kernel = _FakeKernel32(open_handle=1234, exit_code=0)
+    _mock_win32(monkeypatch, kernel)
+    assert vectors._pid_alive(os.getpid()) is False
+    assert kernel.open_calls >= 1, "win32 branch never consulted OpenProcess"
+
+
+def test_win32_pid_alive_open_fails_invalid_param_is_dead(monkeypatch):
+    kernel = _FakeKernel32(open_handle=0, last_error=87)  # ERROR_INVALID_PARAMETER
+    _mock_win32(monkeypatch, kernel)
+    assert vectors._pid_alive(os.getpid()) is False
+
+
+def test_win32_pid_alive_open_fails_access_denied_is_alive(monkeypatch):
+    kernel = _FakeKernel32(open_handle=0, last_error=5)  # ERROR_ACCESS_DENIED
+    _mock_win32(monkeypatch, kernel)
+    assert vectors._pid_alive(424242) is True
+
+
+def test_win32_probe_error_means_wait(monkeypatch):
+    # The probe itself failed: the holder is UNKNOWN, not dead → wait.
+    kernel = _FakeKernel32(open_exc=OSError("cannot probe"))
+    _mock_win32(monkeypatch, kernel)
+    assert vectors._pid_alive(424242) is True
+
+
+def test_posix_probe_error_means_wait(monkeypatch):
+    # An unexpected OSError from os.kill (the Windows sig-0 WinError 87 style
+    # failure mode) must mean WAIT (alive), never takeover or a traceback.
+    monkeypatch.setattr(sys, "platform", "linux")
+
+    def boom(_pid, _sig):
+        raise OSError("cannot probe")
+
+    monkeypatch.setattr(os, "kill", boom)
+    assert vectors._pid_alive(424242) is True
+
+
+def test_win32_lock_live_holder_waits(tmp_path, monkeypatch):
+    # Pid is dead on Linux (pre-fix os.kill path would steal it); the mocked
+    # win32 probe says live, so data_lock must wait and time out naming path.
+    data = tmp_path / "data"
+    data.mkdir()
+    lock_dir = tmp_path / "data.lock"
+    lock_dir.mkdir()
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    assert proc.wait(timeout=30) == 0
+    (lock_dir / "pid").write_text(str(proc.pid), encoding="utf-8")
+    kernel = _FakeKernel32(open_handle=999, exit_code=259)
+    _mock_win32(monkeypatch, kernel)
+    with pytest.raises(TimeoutError) as excinfo:
+        with vectors.data_lock(data, timeout_s=1):
+            pass
+    assert str(data) in str(excinfo.value)
+    assert kernel.open_calls >= 1, "win32 branch never consulted OpenProcess"
+    assert lock_dir.exists(), "live holder's lock was stolen"
+    assert (lock_dir / "pid").read_text(encoding="utf-8").strip() == str(proc.pid)
+
+
+def test_win32_lock_dead_holder_is_taken(tmp_path, monkeypatch):
+    # Pid is live on Linux (pre-fix os.kill path would wait on it); the mocked
+    # win32 probe says dead, so data_lock must take over promptly.
+    data = tmp_path / "data"
+    data.mkdir()
+    lock_dir = tmp_path / "data.lock"
+    lock_dir.mkdir()
+    (lock_dir / "pid").write_text(str(os.getppid()), encoding="utf-8")
+    kernel = _FakeKernel32(open_handle=999, exit_code=1)  # != STILL_ACTIVE
+    _mock_win32(monkeypatch, kernel)
+    with vectors.data_lock(data, timeout_s=5):
+        assert (lock_dir / "pid").read_text(encoding="utf-8").strip() == str(os.getpid())
+    assert kernel.open_calls >= 1, "win32 branch never consulted OpenProcess"
+    assert not lock_dir.exists()
+
+
+def test_lock_takeover_failure_times_out_without_busy_spin(tmp_path, monkeypatch):
+    # A stale lock whose rmtree persistently fails (foreign-owned dir,
+    # read-only dir, Windows handle lock) must still hit the deadline and
+    # raise TimeoutError naming the path — never busy-spin on bare continue.
+    data = tmp_path / "data"
+    data.mkdir()
+    lock_dir = tmp_path / "data.lock"
+    lock_dir.mkdir()
+    old = time.time() - 3600
+    os.utime(lock_dir, (old, old))
+    calls: list[int] = []
+
+    def failing_rmtree(*_args, **_kwargs):
+        calls.append(1)
+        # Silent failure, as the real rmtree(ignore_errors=True) behaves:
+        # the lock dir is left in place, so every lap retries the takeover.
+
+    monkeypatch.setattr(vectors.shutil, "rmtree", failing_rmtree)
+    start = time.monotonic()
+    with pytest.raises(TimeoutError) as excinfo:
+        with vectors.data_lock(data, timeout_s=1):
+            pass
+    elapsed = time.monotonic() - start
+    assert str(data) in str(excinfo.value)
+    assert elapsed >= 0.9, f"deadline not honored: returned in {elapsed:.2f}s"
+    assert len(calls) < 20, f"busy-spin: {len(calls)} takeovers in {elapsed:.2f}s"
+    assert lock_dir.exists()
 
 
 needs_tool = pytest.mark.skipif(
