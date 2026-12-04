@@ -404,3 +404,12 @@ def test_action_yml_report_gets_phase_outcomes():
     fetch_run = by_id["vfetch"]["run"]
     assert "pristine.sh" in fetch_run
     assert "| tee" in fetch_run and "PIPESTATUS" in fetch_run
+
+
+def test_action_yml_report_gets_call_and_pin_env():
+    by_id = {s.get("id"): s for s in STEPS}
+    report_env = by_id["report"]["env"]
+    assert report_env["P11CA_CALL"] == "${{ steps.prepare.outputs.invocation }}"
+    assert report_env["P11CA_ARTIFACT_NAME"] == "${{ inputs.artifact-name }}"
+    assert report_env["P11CA_PIN_SET"] == "${{ inputs.pin != '' }}"
+    assert report_env["P11CA_JOB_PIN_SET"] == "${{ steps.prepare.outputs.job-pin-set }}"

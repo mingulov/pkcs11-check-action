@@ -304,6 +304,10 @@ runs:
         P11CA_MODULE: ${{ inputs.module }}
         P11CA_SLOT: ${{ inputs.slot }}
         P11CA_MARKER: ${{ inputs.marker }}
+        P11CA_CALL: ${{ steps.prepare.outputs.invocation }}
+        P11CA_ARTIFACT_NAME: ${{ inputs.artifact-name }}
+        P11CA_PIN_SET: ${{ inputs.pin != '' }}
+        P11CA_JOB_PIN_SET: ${{ steps.prepare.outputs.job-pin-set }}
         P11CA_TOOL_VERSION: ${{ steps.install.outputs.tool-version }}
         P11CA_FETCH_DATA: ${{ steps.vplan.outputs.sources }}
         P11CA_VECTORS: ${{ steps.vfetch.outputs.vectors || steps.vplan.outputs.vectors || 'none' }}

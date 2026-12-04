@@ -668,6 +668,22 @@ def test_install_sh_tees_and_keeps_exit_code(tmp_path):
     assert "tool is broken" in broken_log.read_text(encoding="utf-8")
 
 
+def test_prepare_reports_job_pin_presence(tmp_path):
+    proc, outputs = prep(tmp_path)
+    assert proc.returncode == 0, proc.stdout
+    assert outputs["job-pin-set"] == "false"
+    proc, outputs = prep(tmp_path, P11TEST_PIN="s3cret-canary-value")
+    assert proc.returncode == 0, proc.stdout
+    assert outputs["job-pin-set"] == "true"
+    # Presence only: the value itself never reaches outputs or logs.
+    assert "s3cret-canary-value" not in proc.stdout
+    assert "s3cret-canary-value" not in proc.stderr
+    assert all("s3cret-canary-value" not in value for value in outputs.values())
+    # Set-but-empty still counts as set ([ -n "${P11TEST_PIN+x}" ]).
+    _, outputs = prep(tmp_path, P11TEST_PIN="")
+    assert outputs["job-pin-set"] == "true"
+
+
 def test_shell_tests_honor_test_bash(tmp_path, monkeypatch):
     # RM.3: the macOS leg runs these tests under /bin/bash 3.2 via P11CA_TEST_BASH.
     log = tmp_path / "bash-args.log"

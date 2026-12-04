@@ -551,6 +551,9 @@ class SummaryContext:
     verdict: tuple[int, str] = (0, "")
     failed_phase: str = ""
     failed_tail: str = ""
+    call_number: str = ""
+    call_name: str = ""
+    pinless: bool = False
 
 
 def _basename(path: str) -> str:
@@ -593,6 +596,15 @@ def build_summary(ctx: SummaryContext) -> str:
         out += [
             "> **Run incomplete:** some evidence could not be verified or was lost; "
             "treat the counts as a lower bound.",
+            "",
+        ]
+    call_no = ctx.call_number or "?"
+    name = (ctx.call_name or _basename(ctx.module)).replace("\r", " ").replace("\n", " ")
+    out += [f"#### pkcs11-check call {call_no}: {name}", ""]
+    if ctx.pinless:
+        out += [
+            "> **PIN-less run:** empty `pin` input and no job `P11TEST_PIN`; "
+            "login-dependent tests skip.",
             "",
         ]
     out += [f"## pkcs11-check: {ctx.result} (exit {ctx.exit_code or 'n/a'})", ""]
@@ -822,6 +834,10 @@ def _summarize(env: Mapping[str, str]) -> int:
         verdict=_decide_from_env(env),
         failed_phase=failed or "",
         failed_tail=failed_tail,
+        call_number=env.get("P11CA_CALL", ""),
+        call_name=env.get("P11CA_ARTIFACT_NAME", ""),
+        pinless=env.get("P11CA_PIN_SET") != "true"
+        and env.get("P11CA_JOB_PIN_SET") != "true",
     )
 
     lines = [f"{key}={value}" for key, value in counts.items()]
