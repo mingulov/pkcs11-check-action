@@ -977,3 +977,45 @@ def test_musl_unsupported(tmp_path):
     assert "::error::unsupported: musl libc (Alpine); use a glibc-based image" in proc.stdout
     # The musl refusal fires before any uv download is attempted.
     assert not (tmp_path / "rt" / "p11ca-uv").exists()
+
+
+def test_unsupported_runner_reports_error_text(tmp_path):
+    # uv_asset fails on exotic RUNNER_OS/RUNNER_ARCH. It runs inside $(...),
+    # so the ::error:: text must still reach output — not die captured with
+    # an empty log (rc 2, silent).
+    bindir = old_system_bin(tmp_path)
+    proc, _ = pick(
+        tmp_path, RUNNER_ENVIRONMENT="self-hosted",
+        RUNNER_OS="BogusOS", RUNNER_ARCH="BogusArch",
+        PATH=f"{bindir}:{os.environ['PATH']}",
+        **clean_host(tmp_path),
+    )
+    assert proc.returncode == 2
+    combined = proc.stdout + proc.stderr
+    assert "::error::" in combined, f"empty failure log: rc={proc.returncode}"
+    assert "unsupported runner for the uv fallback" in combined
+    assert "BogusOS/BogusArch" in combined
+
+
+def test_missing_sha_tools_reports_error_text(tmp_path):
+    # sha256_file fails inside $(...) when neither sha256sum nor shasum
+    # exists: the message must still reach output.
+    bindir = old_system_bin(tmp_path)
+    for tool in ("bash", "curl", "mkdir"):
+        src = shutil.which(tool)
+        assert src, f"{tool} missing on the test host"
+        (bindir / tool).symlink_to(src)
+    assert shutil.which("sha256sum", path=str(bindir)) is None
+    assert shutil.which("shasum", path=str(bindir)) is None
+    digest = fake_uv_tarball(tmp_path / "uv.tar.gz", bindir)
+    proc, _ = pick(
+        tmp_path, RUNNER_ENVIRONMENT="self-hosted",
+        PATH=str(bindir),
+        P11CA_UV_URL=f"file://{tmp_path / 'uv.tar.gz'}",
+        P11CA_UV_SHA=digest,
+        **clean_host(tmp_path),
+    )
+    assert proc.returncode == 2
+    combined = proc.stdout + proc.stderr
+    assert "::error::" in combined, f"empty failure log: rc={proc.returncode}"
+    assert "need sha256sum or shasum" in combined

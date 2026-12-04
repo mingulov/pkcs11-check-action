@@ -69,6 +69,9 @@ is_musl() {
 
 # uv_asset: print "<asset>|<sha256>" for this runner's uv release archive.
 # SHAs are the release's own .sha256 sidecars, re-verified by download.
+# Returns 1 on an unknown runner WITHOUT printing: the caller runs this
+# inside $(...), where any ::error:: text would be captured into the
+# variable instead of reaching the log, so the caller reports via || fail.
 uv_asset() {
   case "${RUNNER_OS-}-${RUNNER_ARCH-}" in
     Linux-X64) echo "uv-x86_64-unknown-linux-gnu.tar.gz|f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9" ;;
@@ -77,17 +80,20 @@ uv_asset() {
     macOS-ARM64) echo "uv-aarch64-apple-darwin.tar.gz|9e859ab62a9ad9a37ad8f33bb6982fd1529f1d6cd166355b77eb30fec703a5e5" ;;
     Windows-X64) echo "uv-x86_64-pc-windows-msvc.zip|b656d0fee47bfac6d2656743c74131b248aaadcfa7359fa0b0c05b07d8ed576a" ;;
     Windows-ARM64) echo "uv-aarch64-pc-windows-msvc.zip|c01879cbb34ff21add63abe9a3ff44ce164eebf630b559b9a0fc3776604a86b9" ;;
-    *) fail "unsupported runner for the uv fallback: '${RUNNER_OS-?}/${RUNNER_ARCH-?}'" ;;
+    *) return 1 ;;
   esac
 }
 
+# sha256_file: print the SHA-256 of a file. Returns 1 when no hash tool
+# exists WITHOUT printing, for the same $(...)-capture reason as uv_asset;
+# the caller reports via || fail.
 sha256_file() {
   if command -v sha256sum >/dev/null 2>&1; then
     sha256sum "$1" | cut -d' ' -f1
   elif command -v shasum >/dev/null 2>&1; then
     shasum -a 256 "$1" | cut -d' ' -f1
   else
-    fail "need sha256sum or shasum to verify the uv download"
+    return 1
   fi
 }
 
@@ -151,14 +157,14 @@ fi
 uvdir=$RUNNER_TEMP/p11ca-uv
 if [ "${RUNNER_OS-}" = Windows ]; then uvdir=${uvdir//\\//}; fi
 mkdir -p "$uvdir" || fail "cannot create $uvdir"
-entry=$(uv_asset)
+entry=$(uv_asset) || fail "unsupported runner for the uv fallback: '${RUNNER_OS-?}/${RUNNER_ARCH-?}'"
 asset=${entry%%|*}
 want=${entry#*|}
 if [ -n "${P11CA_UV_SHA-}" ]; then want=$P11CA_UV_SHA; fi
 url=${P11CA_UV_URL-$UV_BASE_URL/$UV_VERSION/$asset}
 archive=$uvdir/$asset
 download "$url" "$archive" || fail "cannot download uv from $url"
-got=$(sha256_file "$archive")
+got=$(sha256_file "$archive") || fail "need sha256sum or shasum to verify the uv download"
 if [ "$got" != "$want" ]; then
   rm -f "$archive"
   fail "uv download SHA-256 mismatch for $asset (wanted $want, got $got)"
