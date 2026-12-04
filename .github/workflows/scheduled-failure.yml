@@ -1,0 +1,44 @@
+name: Scheduled failure tracker
+
+# Reusable: called when a scheduled run fails. Opens the tracking issue
+# "Scheduled run failing" once and comments each later failure's run URL on
+# it, so schedule-only legs never fail silently. The body holds the run URL
+# and no logs.
+on:
+  workflow_call:
+    inputs:
+      run-url:
+        description: "URL of the failed run"
+        required: true
+        type: string
+      workflow-name:
+        description: "Name of the caller workflow"
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  report:
+    name: Report scheduled failure
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ inputs.run-url }}
+          WORKFLOW_NAME: ${{ inputs.workflow-name }}
+        run: |
+          body="The scheduled run of $WORKFLOW_NAME failed: $RUN_URL"
+          number="$(gh issue list --repo "$GH_REPO" --state open \
+            --search "Scheduled run failing in:title" \
+            --json number,title \
+            --jq '[.[] | select(.title == "Scheduled run failing")][0].number // empty')"
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --repo "$GH_REPO" --body "$body"
+          else
+            gh issue create --repo "$GH_REPO" --title "Scheduled run failing" --body "$body"
+          fi

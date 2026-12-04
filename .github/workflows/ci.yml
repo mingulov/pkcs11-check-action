@@ -706,3 +706,25 @@ jobs:
           # Each step writes its own summary file; earlier steps' files sit next to ours.
           grep -lF "not found: /does/not/exist.so" "$(dirname "$GITHUB_STEP_SUMMARY")"/step_summary_* \
             || { echo "::error::doctor output missing from the job summary"; exit 1; }
+
+  scheduled-failure:
+    # On a scheduled failure, open or update the one tracking issue with the
+    # run URL, so the weekly window never fails silently.
+    name: Report scheduled failure
+    if: github.event_name == 'schedule' && failure()
+    needs:
+      - validate
+      - unit
+      - usage-errors
+      - no-leaks
+      - matrix-names
+      - vectors
+      - baseline
+      - reference
+      - network-hsm
+      - fetch-robustness
+      - fail-fast
+    uses: ./.github/workflows/scheduled-failure.yml
+    with:
+      run-url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      workflow-name: ${{ github.workflow }}

@@ -4,7 +4,7 @@ name: Tool canary
 # A red run here means the next pkcs11-check release needs attention before users hit it.
 on:
   schedule:
-    - cron: "41 5 * * 3" # weekly Wednesday
+    - cron: "17 5 * * 2" # weekly Tuesday, shared window with CI and the provider matrix
   workflow_dispatch:
   pull_request:
     # Changes to the canary itself, or to how the action installs the tool, run it too.
@@ -101,3 +101,14 @@ jobs:
           case "$FIRST" in pass | findings) ;; *) exit 1 ;; esac
           case "$SECOND" in pass | findings) ;; *) exit 1 ;; esac
           test "$REGRESSIONS" = false
+
+  scheduled-failure:
+    # On a scheduled failure, open or update the one tracking issue with the
+    # run URL, so the weekly window never fails silently.
+    name: Report scheduled failure
+    if: github.event_name == 'schedule' && failure()
+    needs: [unit, e2e]
+    uses: ./.github/workflows/scheduled-failure.yml
+    with:
+      run-url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      workflow-name: ${{ github.workflow }}
