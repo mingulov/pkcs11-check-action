@@ -234,7 +234,7 @@ def test_ci_pr_job_count_at_most_14():
     "job_id,marker",
     [
         ("matrix-names", "pkcs11-check-matrix-names-"),
-        ("matrix-names-distinct", "distinct default artifact name per call"),
+        ("matrix-names-distinct", "distinct default artifact name per leg"),
         ("vectors-warm", "cctv visible to the run"),
         ("vectors-reuse", "want restored"),
         ("hostile-inputs", "no tests ran"),
@@ -256,7 +256,6 @@ def test_every_old_assertion_present(job_id, marker):
     [
         ("usage-errors", "Init a second token with the default PIN"),
         ("usage-errors", "Run with the JSON report redirected (must fail)"),
-        ("matrix-names", "Second call (default artifact name)"),
         ("vectors", "Empty the default data dir"),
         ("vectors", "Call with the emptied data dir"),
     ],
@@ -270,21 +269,38 @@ def test_merged_second_halves_always_run(job_id, step):
     assert found.get("if") == "always()"
 
 
+def test_matrix_names_two_legs_one_call_each():
+    # The cross-leg assertion needs two legs with identical inputs and one
+    # default-named call each: with n=1 on both legs, the names can only
+    # differ through the per-leg id (P11CA_UNIQUE / P11CA_LEG). Two calls in
+    # one job would differ through $n alone and prove nothing about legs.
+    job = _load("ci.yml")["jobs"]["matrix-names"]
+    assert job["strategy"]["matrix"]["leg"] == ["one", "two"]
+    calls = [s for s in job["steps"] if s.get("uses") == "./"]
+    assert len(calls) == 1
+    assert "artifact-name" not in (calls[0].get("with") or {})
+
+
 def test_matrix_names_assert_retries_listing():
-    # The merged distinctness assert runs seconds after the second upload in
-    # the same job, and same-run artifact listing lags the upload: the step
-    # must retry the listing for about a minute (same loop+sleep shape as the
-    # reference find step) before failing on too few names.
+    # Each leg uploads, then asserts both legs' default names are distinct.
+    # Same-run artifact listing lags the upload, and the two legs can start
+    # minutes apart under runner scarcity: the step must poll the listing
+    # for about ten minutes (20 x 30s) with early exit on success before
+    # failing on too few names.
     job = _load("ci.yml")["jobs"]["matrix-names"]
     step = next(
         s
         for s in job["steps"]
-        if s.get("name") == "Assert the default names are distinct across calls"
+        if s.get("name") == "Assert the default names are distinct across legs"
     )
+    assert step.get("if") == "always()"
     run = step["run"]
     assert re.search(r"\b(for|while|until)\b", run), run
-    assert "sleep" in run
+    assert "sleep 30" in run
+    assert re.search(r"seq 1 20", run), run
+    assert "exit 0" in run  # early exit once both names are visible
     assert "gh api" in run and "artifacts" in run
+    assert '"$distinct" -ge 2' in run  # waits for two distinct names, not one
 
 
 def test_vectors_reuse_empties_default_dir():
