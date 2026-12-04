@@ -45,3 +45,41 @@ and zizmor (the shipped actions and `.github/`).
 
 Behavior changes also need a `CHANGELOG.md` entry under the unreleased
 section.
+
+## Maintenance routine
+
+RM.7: weekly toil under 30 minutes, monthly minor-release train.
+
+### Weekly (Tuesday)
+
+CI, the provider matrix and the tool canary share one weekly window (Tuesday
+05:17 UTC). A failing scheduled run opens or comments on the tracking issue
+"Scheduled run failing" with the run URL, so triage starts there:
+
+- Read the "Scheduled run failing" issue; follow each run URL and fix or file
+  the failure.
+- Merge Dependabot PRs that are green. `.github/dependabot.yml` funnels each
+  ecosystem into one combined PR with `groups`, so this is normally one merge.
+
+### Monthly
+
+Cut a minor release when `main` has user-visible changes since the last one:
+
+1. Move the `CHANGELOG.md` entries out of the unreleased section under a
+   `v1.x.y` heading.
+2. Tag `v1.x.y` on `main` and create the GitHub Release as a **draft**.
+3. Attach release evidence while it is a draft, then publish: published
+   releases are immutable.
+4. Move the floating `v1` tag to `v1.x.y`.
+
+Releases, tags and Marketplace are owner-only. Removing or renaming an input,
+an output, an artifact-name format or the identity format needs a major
+version, not a minor; deprecations warn for at least one minor release first.
+
+### On each pkcs11-check release
+
+1. Run the Tool canary against the release (`workflow_dispatch` on
+   `.github/workflows/tool-canary.yml`): a red run means the release needs an
+   action change before users hit it.
+2. When the canary is green, ship a minor release that adopts the new tool
+   (raise `MIN_TOOL_VERSION` in `scripts/install.sh` when the floor moves).
