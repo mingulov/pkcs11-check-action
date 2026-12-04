@@ -825,6 +825,10 @@ def old_system_bin(tmp_path: Path) -> Path:
 FAKE_UV = """#!/bin/sh
 # A stand-in for the uv binary: installs nothing, finds a canned interpreter.
 [ -n "${FAKE_UV_MARKER-}" ] && touch "$FAKE_UV_MARKER"
+if [ -n "${FAKE_UV_LOG-}" ]; then
+  printf 'argv: %s // INSTALL_DIR=%s CACHE_DIR=%s MANAGED=%s\\n' "$*" \\
+    "${UV_PYTHON_INSTALL_DIR-}" "${UV_CACHE_DIR-}" "${UV_MANAGED_PYTHON-}" >> "$FAKE_UV_LOG"
+fi
 if [ "$1 $2" = "python install" ]; then echo "installed $3"; exit 0; fi
 if [ "$1 $2" = "python find" ]; then echo "$FAKE_UV_PYTHON"; exit 0; fi
 echo "unexpected uv argv: $*"; exit 9
@@ -908,12 +912,49 @@ def test_system_39_falls_to_uv(tmp_path):
         P11CA_UV_SHA=digest,
         FAKE_UV_PYTHON=managed,
         FAKE_UV_MARKER=str(marker),
+        P11CA_MUSL_GLOB=str(tmp_path / "no-loader-*"),
         **clean_host(tmp_path),
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert outputs == {"python": managed, "source": "uv"}
     assert (tmp_path / "rt" / "p11ca-uv").is_dir()
     assert marker.exists(), "the downloaded uv was never executed"
+
+
+def test_uv_python_contained_under_runner_temp(tmp_path):
+    # uv's defaults (~/.local/share/uv, ~/.cache/uv, a linked bin python)
+    # persist on self-hosted runners: the fallback must pin the install dir,
+    # the cache, and managed-only resolution under RUNNER_TEMP. Asserted from
+    # the fake uv's own observation of its argv and environment.
+    bindir = old_system_bin(tmp_path)
+    managed = fake_interpreter(tmp_path / "uv-python", "3.13.1")
+    digest = fake_uv_tarball(tmp_path / "uv.tar.gz", bindir)
+    uvlog = tmp_path / "uv-argv.log"
+    proc, outputs = pick(
+        tmp_path, RUNNER_ENVIRONMENT="self-hosted",
+        PATH=f"{bindir}:{os.environ['PATH']}",
+        P11CA_UV_URL=f"file://{tmp_path / 'uv.tar.gz'}",
+        P11CA_UV_SHA=digest,
+        FAKE_UV_PYTHON=managed,
+        FAKE_UV_LOG=str(uvlog),
+        P11CA_MUSL_GLOB=str(tmp_path / "no-loader-*"),
+        **clean_host(tmp_path),
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert outputs == {"python": managed, "source": "uv"}
+    uvdir = tmp_path / "rt" / "p11ca-uv"
+    lines = uvlog.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 2, lines
+    install, find = lines
+    for line in lines:
+        assert f"INSTALL_DIR={uvdir}/python" in line, line
+        assert f"CACHE_DIR={uvdir}/cache" in line, line
+        assert "MANAGED=1" in line, line
+        assert "--managed-python" in line, line
+    assert "python install" in install and "--no-bin" in install, install
+    assert "3.13" in install, install
+    assert "python find" in find and "--no-bin" not in find, find
+    assert "3.13" in find, find
 
 
 def test_uv_sha_mismatch_exits_2(tmp_path):
@@ -928,6 +969,7 @@ def test_uv_sha_mismatch_exits_2(tmp_path):
         P11CA_UV_SHA="0" * 64,
         FAKE_UV_PYTHON="/nonexistent",
         FAKE_UV_MARKER=str(marker),
+        P11CA_MUSL_GLOB=str(tmp_path / "no-loader-*"),
         **clean_host(tmp_path),
     )
     assert proc.returncode == 2
@@ -957,6 +999,7 @@ def test_no_ldd_means_not_musl(tmp_path):
         P11CA_UV_URL=f"file://{tmp_path / 'uv.tar.gz'}",
         P11CA_UV_SHA=digest,
         FAKE_UV_PYTHON=managed,
+        P11CA_MUSL_GLOB=str(tmp_path / "no-loader-*"),
         **clean_host(tmp_path),
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
@@ -966,7 +1009,9 @@ def test_no_ldd_means_not_musl(tmp_path):
 def test_musl_unsupported(tmp_path):
     bindir = old_system_bin(tmp_path)
     ldd = bindir / "ldd"
-    ldd.write_text('#!/bin/sh\necho "musl libc (x86_64)"\n', encoding="utf-8")
+    # Like the real musl ldd: banner on stderr, nonzero exit. Under
+    # `set -o pipefail` that exit status must not mask the match.
+    ldd.write_text('#!/bin/sh\necho "musl libc (x86_64)" >&2\nexit 1\n', encoding="utf-8")
     ldd.chmod(0o755)
     proc, _ = pick(
         tmp_path, RUNNER_ENVIRONMENT="self-hosted",
@@ -979,6 +1024,24 @@ def test_musl_unsupported(tmp_path):
     assert not (tmp_path / "rt" / "p11ca-uv").exists()
 
 
+def test_musl_loader_glob_without_ldd(tmp_path):
+    # ldd-less minimal images still ship /lib/ld-musl-*.so.1: the loader glob
+    # is the fallback probe. P11CA_MUSL_GLOB stands in for /lib (untouchable
+    # in a test); the real ldd on PATH reports glibc here, so a refusal can
+    # only come from the glob.
+    bindir = old_system_bin(tmp_path)
+    (tmp_path / "ld-musl-x86_64.so.1").write_text("", encoding="utf-8")
+    proc, _ = pick(
+        tmp_path, RUNNER_ENVIRONMENT="self-hosted",
+        PATH=f"{bindir}:{os.environ['PATH']}",
+        P11CA_MUSL_GLOB=str(tmp_path / "ld-musl-*.so.1"),
+        **clean_host(tmp_path),
+    )
+    assert proc.returncode == 2
+    assert "::error::unsupported: musl libc (Alpine); use a glibc-based image" in proc.stdout
+    assert not (tmp_path / "rt" / "p11ca-uv").exists()
+
+
 def test_unsupported_runner_reports_error_text(tmp_path):
     # uv_asset fails on exotic RUNNER_OS/RUNNER_ARCH. It runs inside $(...),
     # so the ::error:: text must still reach output — not die captured with
@@ -988,6 +1051,7 @@ def test_unsupported_runner_reports_error_text(tmp_path):
         tmp_path, RUNNER_ENVIRONMENT="self-hosted",
         RUNNER_OS="BogusOS", RUNNER_ARCH="BogusArch",
         PATH=f"{bindir}:{os.environ['PATH']}",
+        P11CA_MUSL_GLOB=str(tmp_path / "no-loader-*"),
         **clean_host(tmp_path),
     )
     assert proc.returncode == 2
@@ -1013,6 +1077,7 @@ def test_missing_sha_tools_reports_error_text(tmp_path):
         PATH=str(bindir),
         P11CA_UV_URL=f"file://{tmp_path / 'uv.tar.gz'}",
         P11CA_UV_SHA=digest,
+        P11CA_MUSL_GLOB=str(tmp_path / "no-loader-*"),
         **clean_host(tmp_path),
     )
     assert proc.returncode == 2

@@ -58,12 +58,26 @@ in_container() {
   return 1
 }
 
-# is_musl: true on musl libc (Alpine). A missing ldd means "not musl".
-# grep without -q consumes the (tiny) output, so ldd never dies of SIGPIPE
-# under pipefail and masks a match.
+# is_musl: true on musl libc (Alpine). musl's ldd prints its banner to
+# stderr and exits nonzero, so the output is captured first and matched with
+# case: the exit status can then never mask a match, with or without
+# pipefail. A missing ldd means "not musl" only when the loader glob also
+# finds nothing: ldd-less minimal images still ship /lib/ld-musl-*.so.1.
+# P11CA_MUSL_GLOB overrides the probed pattern (tests).
 is_musl() {
-  command -v ldd >/dev/null 2>&1 || return 1
-  if ldd --version 2>&1 | grep -i musl >/dev/null 2>&1; then return 0; fi
+  local out pattern candidate
+  if command -v ldd >/dev/null 2>&1; then
+    out=$(ldd --version 2>&1 || true)
+    case "$out" in
+      *[Mm]usl*) return 0 ;;
+    esac
+  fi
+  pattern=${P11CA_MUSL_GLOB-/lib/ld-musl-*.so.1}
+  # The pattern must glob-expand here, so it stays unquoted on purpose.
+  # shellcheck disable=SC2086
+  for candidate in $pattern; do
+    if [ -e "$candidate" ]; then return 0; fi
+  done
   return 1
 }
 
@@ -190,8 +204,14 @@ for candidate in "$uvdir/uv$exe" "$uvdir/"*/uv"$exe"; do
 done
 [ -n "$uvbin" ] || fail "uv binary missing from $asset"
 chmod +x "$uvbin" || fail "cannot make $uvbin executable"
-"$uvbin" python install "$UV_PYTHON" || fail "uv failed to install Python $UV_PYTHON"
-found=$("$uvbin" python find "$UV_PYTHON") \
+# Keep everything uv writes under RUNNER_TEMP: its defaults (the install dir
+# under ~/.local/share, the cache under ~/.cache, a linked python in the bin
+# dir) would persist across jobs on self-hosted runners. Managed-only, so
+# `find` never returns an interpreter uv does not manage.
+export UV_PYTHON_INSTALL_DIR=$uvdir/python UV_CACHE_DIR=$uvdir/cache UV_MANAGED_PYTHON=1
+"$uvbin" python install --managed-python --no-bin "$UV_PYTHON" \
+  || fail "uv failed to install Python $UV_PYTHON"
+found=$("$uvbin" python find --managed-python "$UV_PYTHON") \
   || fail "uv installed Python $UV_PYTHON but 'uv python find' failed"
 [ -n "$found" ] || fail "uv installed Python $UV_PYTHON but 'uv python find' printed nothing"
 {
