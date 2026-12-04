@@ -14,6 +14,13 @@ permissions:
 jobs:
   hsm:
     runs-on: [self-hosted, linux, hsm]
+    # One run at a time against the shared HSM: queued runs wait their turn.
+    concurrency:
+      group: hsm-${{ github.repository }}
+      cancel-in-progress: false
+    timeout-minutes: 60
+    # Environment-scoped secrets: only runs targeting `hsm` can read the HSM PINs.
+    environment: hsm
     env:
       PKCS11_CHECK_DATA_DIR: /var/lib/pkcs11-check/data
     steps:
@@ -22,7 +29,6 @@ jobs:
           module: /opt/vendor/lib/libvendorpkcs11.so
           slot: "0"
           pin: ${{ secrets.HSM_USER_PIN }}
-          so-pin: ${{ secrets.HSM_SO_PIN }}
           fetch-data: wycheproof
           # Hardware is slow and shared: no destructive tests, longer per-unit timeout.
           marker: smoke or wycheproof

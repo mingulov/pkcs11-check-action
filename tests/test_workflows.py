@@ -150,6 +150,48 @@ def test_scheduled_reference_must_compare():
     assert "schedule" in step["run"] and "OWN_REG" in step["run"]
 
 
+EXAMPLES = ROOT / "examples"
+
+
+def test_examples_have_no_pin_fallback():
+    bad = sorted(
+        p.name for p in EXAMPLES.glob("*.yml") if "|| '1234'" in p.read_text(encoding="utf-8")
+    )
+    assert bad == []
+
+
+def test_readme_has_no_hardware_marker_advice():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "`hardware` marker" not in readme
+    assert "--p11-destructive" not in readme
+
+
+def test_self_hosted_example_bounds_time_and_concurrency():
+    text = (EXAMPLES / "self-hosted-hsm.yml").read_text(encoding="utf-8")
+    assert "so-pin" not in text
+    job = yaml.safe_load(text)["jobs"]["hsm"]
+    assert job["timeout-minutes"] == 60
+    assert job["concurrency"] == {
+        "group": "hsm-${{ github.repository }}",
+        "cancel-in-progress": False,
+    }
+    assert job["environment"] == "hsm"
+
+
+def test_multi_os_example_pins_helper_by_sha():
+    text = (EXAMPLES / "multi-os.yml").read_text(encoding="utf-8")
+    urls = re.findall(r"https://raw\.githubusercontent\.com/\S+", text)
+    assert urls
+    for url in urls:
+        assert re.search(r"/[0-9a-f]{40}/", url), url
+
+
+def test_readme_quick_start_has_permissions():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    quick_start = readme.split("## Quick start", 1)[1].split("## ", 1)[0]
+    assert "actions: read" in quick_start
+
+
 def test_release_evidence_example_least_privilege():
     doc = yaml.safe_load((ROOT / "examples" / "release-evidence.yml").read_text(encoding="utf-8"))
     top = doc.get("permissions") or {}
