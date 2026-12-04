@@ -153,7 +153,7 @@ itself: the report of the **same check** from an earlier, trusted run.
   artifacts.
 - **Missing is fine.** No reference (the first run, an artifact past its 90-day retention, a
   new matrix leg, a token without `actions: read`) is a warning: the comparison does not run and
-  findings do not gate. The job summary names the reference or says why there is none.
+  findings — including crashes, timeouts and lost evidence — do not gate. The job summary names the reference or says why there is none.
 - **Same tool, or no gate.** If the reference was made by another pkcs11-check version, the
   comparison is shown but never gates (a newer tool adds tests and moves counts). Pin
   `pkcs11-check-version` to keep comparisons gating.
@@ -191,7 +191,7 @@ Output: `asset-url`.
 | With baseline: regressions (new failures, crashes, lost coverage) | fails if `fail-on-findings: true`, else passes with a warning |
 | With baseline, `fail-on-findings: auto` (default) | exactly like `true`: regressions and new lost evidence fail |
 | With baseline: no regressions | passes |
-| `baseline: branch` / `release` and no reference found | passes with a warning (nothing to compare, findings do not gate) |
+| `baseline: branch` / `release` and no reference found | passes with a warning (nothing to compare: findings, crashes, timeouts and lost evidence do not gate) |
 | `baseline: branch` / `release` found a reference that cannot be compared (its run failed early) | passes with a warning |
 | Baseline made by a different pkcs11-check version | comparison shown with a warning, never gating |
 | Incomplete run (a unit timed out, hit the crash limit, or could not be verified) | fails with `fail-on-findings: true` or `auto` (default), else passes with a warning. With a baseline, only incompleteness the baseline did not have counts, so a provider's known hang does not keep the gate red |

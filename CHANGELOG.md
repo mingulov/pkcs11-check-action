@@ -49,9 +49,9 @@ job; testing logic stays in the tool.
 - **Your job's Python is untouched.** The action no longer puts its Python 3.13 on `PATH`;
   pkcs11-check runs from its own venv, so a later step can no longer call `pkcs11-check`
   directly (install it yourself, or use the `compare` sub-action and the report files).
-- **Incomplete runs and baselines:** an incomplete run fails only with
-  `fail-on-findings: true`, and with a baseline only when the incompleteness is new against
-  the baseline.
+- **Incomplete runs and baselines:** an incomplete run fails with
+  `fail-on-findings: true` or `auto` (the default), and with a baseline only when the
+  incompleteness is new against the baseline.
 - **`fail-on-findings` and `upload-artifacts` reject undocumented values**
   (`auto`/`true`/`false` and `true`/`false`); other values fail the step instead of
   silently meaning `false`.
