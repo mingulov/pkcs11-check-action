@@ -138,7 +138,7 @@ What the action guarantees about your job:
 |---|---|
 | `compared` | A reference report was found and compared against |
 | `none-first-run` | No reference exists yet: no earlier trusted run holds this check's report |
-| `none-identity-changed` | Earlier runs hold this check under another config (same job, OS and arch, different inputs); nothing with this identity |
+| `none-identity-changed` | Another check or config of this job, OS and arch ran before (a sibling matrix leg or call, or this check with different inputs); nothing with this identity |
 | `none-no-permission` | The lookup got HTTP 401/403: grant `permissions: actions: read`. Also an `::error::` annotation; the step still passes |
 | `none-rate-limited` | The lookup hit the GitHub API rate limit |
 | `none-error` | The lookup failed (network or API error, unusable reference material, or the run failed before the lookup) |

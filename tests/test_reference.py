@@ -570,6 +570,28 @@ def test_status_identity_changed(tmp_path):
     assert out["status"] == "none-identity-changed"
 
 
+@pytest.mark.parametrize(
+    ("sibling", "expected"),
+    [(True, "none-identity-changed"), (False, "none-first-run")],
+    ids=["sibling-leg-present", "sibling-leg-absent"],
+)
+def test_status_identity_changed_matrix_sibling(tmp_path, sibling, expected):
+    # A sibling matrix leg (same job/OS/arch, another cfg8, e.g. a provider-version
+    # matrix) in the reference run reads as identity-changed; without it, first-run.
+    env = resolve_env(tmp_path)
+    names = ["pkcs11-check-build-linux-x64-aaaaaaaa--6"] if sibling else []
+    _, fake = api_for(
+        {
+            RUNS: (200, {"workflow_runs": [run(6, number=6)]}),
+            arts_path(6): (200, artifacts(*names)),
+        }
+    )
+    assert reference.main(["resolve"], env=env, fetch=fake) == 0
+    out = outputs_of(env)
+    assert out["found"] == "false"
+    assert out["status"] == expected
+
+
 def test_status_no_permission_403(tmp_path):
     env = resolve_env(tmp_path)
     _, fake = api_for({RUNS: (403, {"message": "Resource not accessible by integration"})})

@@ -181,12 +181,13 @@ def _newest_match(api: GitHubApi, repo: str, run_id: int, match: Matcher) -> str
 
 
 def identity_changed(api: GitHubApi, repo: str, run_id: int, identity: str) -> bool:
-    """True when the run holds this check under another config (R1.5).
+    """True when another check or config of this job/OS/arch ran before (R1.5).
 
     A default identity is `<job>-<os>-<arch>-<cfg8>`; the run's artifacts with the same
-    `pkcs11-check-<job>-<os>-<arch>-` prefix but another cfg8 are this check's reports
-    from before its inputs changed. An explicit artifact-name has no such scheme, so it
-    never counts as changed, and explicitly named artifacts never match the prefix.
+    `pkcs11-check-<job>-<os>-<arch>-` prefix but another cfg8 come from a sibling
+    matrix leg or call, or from this check with different inputs. An explicit
+    artifact-name has no such scheme, so it never counts as changed, and explicitly
+    named artifacts never match the prefix.
     """
     segments = identity.split("-")
     if len(segments) < 4 or re.fullmatch(r"[0-9a-f]{8}", segments[-1]) is None:
