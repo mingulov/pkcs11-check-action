@@ -102,12 +102,18 @@ else
   code=$?
 fi
 set -e
+note="0 tests selected: check marker and match"
 if grep -q '"total"[[:space:]]*:[[:space:]]*0[[:space:],}]' \
     "$report_dir/results.json" 2>/dev/null; then
-  note="0 tests selected: check marker and match"
   echo "$note"
   if [ -n "${P11CA_LOG-}" ]; then
     echo "$note" >>"$P11CA_LOG"
   fi
+elif [ ! -s "$report_dir/results.json" ] && [ -n "${P11CA_LOG-}" ] \
+    && grep -F -q '(nothing to run)' "$P11CA_LOG" 2>/dev/null; then
+  # The real tool fails fast (exit 2) on an empty selection before writing
+  # results.json; its stdout carries the stable "(nothing to run)" signal.
+  echo "$note"
+  echo "$note" >>"$P11CA_LOG"
 fi
 echo "exit-code=$code" >>"${GITHUB_OUTPUT:?GITHUB_OUTPUT is not set}"
