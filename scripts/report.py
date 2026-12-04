@@ -429,6 +429,7 @@ class SummaryContext:
     extra_counts: dict[str, int] = field(default_factory=dict)
     baseline_spec: str = ""
     reference_note: str = ""
+    verdict: tuple[int, str] = (0, "")
 
 
 def _basename(path: str) -> str:
@@ -441,13 +442,18 @@ def _code(text: str) -> str:
 
 def build_summary(ctx: SummaryContext) -> str:
     """Markdown for $GITHUB_STEP_SUMMARY."""
-    out = [f"## pkcs11-check: {ctx.result} (exit {ctx.exit_code or 'n/a'})", ""]
+    status = "PASS" if ctx.verdict[0] == 0 else "FAIL"
+    if ctx.verdict[1]:
+        out = [f"### pkcs11-check: {status} — {ctx.verdict[1]}", ""]
+    else:
+        out = [f"### pkcs11-check: {status}", ""]
     if ctx.incomplete:
         out += [
             "> **Run incomplete:** some evidence could not be verified or was lost; "
             "treat the counts as a lower bound.",
             "",
         ]
+    out += [f"## pkcs11-check: {ctx.result} (exit {ctx.exit_code or 'n/a'})", ""]
     marker = ctx.marker or "(full collection)"
     out += [
         f"{_code(_basename(ctx.module))} · slot {ctx.slot or '0'} · marker {_code(marker)}"
@@ -537,6 +543,40 @@ def _reference_note(env: Mapping[str, str]) -> str:
     return note or "not looked up (the run did not complete)"
 
 
+def _decide_from_env(env: Mapping[str, str]) -> tuple[int, str]:
+    """Policy verdict from env, shared by the policy step and the summary."""
+    results = Path(env.get("P11CA_REPORT_DIR") or os.devnull) / "results.json"
+    baseline = env.get("P11CA_BASELINE", "")
+    spec = env.get("P11CA_BASELINE_SPEC", "")
+    mismatch = ""
+    if spec and baseline:
+        mismatch = reference_mismatch(_baseline_dir(baseline), results.parent) or ""
+    if mismatch:
+        # A reference from another check is no reference at all: nothing gates.
+        baseline = ""
+    baseline_path = resolve_results_path(Path(baseline)) if baseline else None
+    lost = lost_evidence(results, baseline_path)
+    current_version = tool_version_of(results) or env.get("P11CA_TOOL_VERSION", "")
+    base_version = tool_version_of(baseline_path) if baseline_path is not None else None
+    code, message = decide(
+        env.get("P11CA_EXIT_CODE", ""),
+        env.get("P11CA_FAIL_ON_FINDINGS", "auto"),
+        bool(baseline),
+        env.get("P11CA_BASELINE_EXIT", "").strip(),
+        baseline_shape_ok(results),
+        lost,
+        crashed=crashed_units(results),
+        reference_missing=bool(spec) and not baseline,
+        from_reference=bool(spec) and bool(baseline),
+        version_mismatch=bool(current_version and base_version and current_version != base_version),
+    )
+    if spec and not baseline and code == 0:
+        message += f" ({mismatch or _reference_note(env)})"
+    if code == 0 and baseline_path is not None and not lost and load_counts(results)[1]:
+        message += " (run incomplete, as in the baseline)"
+    return code, message
+
+
 def _summarize(env: Mapping[str, str]) -> int:
     # No report dir means prepare failed. Read nothing (never the cwd): every path under
     # os.devnull fails to open with OSError, which the readers treat as "absent".
@@ -595,6 +635,7 @@ def _summarize(env: Mapping[str, str]) -> int:
         extra_counts=extra_counts(results),
         baseline_spec=baseline_spec,
         reference_note=(mismatch or _reference_note(env)) if baseline_spec else "",
+        verdict=_decide_from_env(env),
     )
 
     lines = [f"{key}={value}" for key, value in counts.items()]
@@ -644,35 +685,7 @@ def _policy(env: Mapping[str, str]) -> int:
     url = env.get("P11CA_ARTIFACT_URL", "")
     if url:
         _append(env.get("GITHUB_STEP_SUMMARY"), f"\nReport artifact: {url}\n")
-    results = Path(env.get("P11CA_REPORT_DIR") or os.devnull) / "results.json"
-    baseline = env.get("P11CA_BASELINE", "")
-    spec = env.get("P11CA_BASELINE_SPEC", "")
-    mismatch = ""
-    if spec and baseline:
-        mismatch = reference_mismatch(_baseline_dir(baseline), results.parent) or ""
-    if mismatch:
-        # A reference from another check is no reference at all: nothing gates.
-        baseline = ""
-    baseline_path = resolve_results_path(Path(baseline)) if baseline else None
-    lost = lost_evidence(results, baseline_path)
-    current_version = tool_version_of(results) or env.get("P11CA_TOOL_VERSION", "")
-    base_version = tool_version_of(baseline_path) if baseline_path is not None else None
-    code, message = decide(
-        env.get("P11CA_EXIT_CODE", ""),
-        env.get("P11CA_FAIL_ON_FINDINGS", "auto"),
-        bool(baseline),
-        env.get("P11CA_BASELINE_EXIT", "").strip(),
-        baseline_shape_ok(results),
-        lost,
-        crashed=crashed_units(results),
-        reference_missing=bool(spec) and not baseline,
-        from_reference=bool(spec) and bool(baseline),
-        version_mismatch=bool(current_version and base_version and current_version != base_version),
-    )
-    if spec and not baseline and code == 0:
-        message += f" ({mismatch or _reference_note(env)})"
-    if code == 0 and baseline_path is not None and not lost and load_counts(results)[1]:
-        message += " (run incomplete, as in the baseline)"
+    code, message = _decide_from_env(env)
     if code:
         print(f"::error::{escape_annotation(message)}", flush=True)
     else:
