@@ -687,6 +687,35 @@ def _reference_note(env: Mapping[str, str]) -> str:
     return note or "not looked up (the run did not complete)"
 
 
+def reference_status(
+    *,
+    spec: str,
+    lookup: str,
+    mismatch: str,
+    baseline: str,
+    baseline_exit: str,
+    download: str,
+) -> str:
+    """Final `reference` output value (R1.4): why there is (or is not) a usable reference.
+
+    Empty without a keyword baseline. Otherwise the lookup status (none-*) passes
+    through; a found reference is compared, unusable (download failed, comparison
+    invalid) or mismatch (another check's report). A keyword baseline with no lookup
+    outcome at all means the run failed before the lookup ran.
+    """
+    if not spec:
+        return ""
+    if lookup:
+        return lookup
+    if mismatch:
+        return "mismatch"
+    if baseline and baseline_exit in ("0", "1"):
+        return "compared"
+    if baseline or download == "failure":
+        return "unusable"
+    return "none-error"
+
+
 def _decide_from_env(env: Mapping[str, str]) -> tuple[int, str]:
     """Policy verdict from env, shared by the policy step and the summary."""
     results = Path(env.get("P11CA_REPORT_DIR") or os.devnull) / "results.json"
@@ -743,6 +772,14 @@ def _summarize(env: Mapping[str, str]) -> int:
     mismatch = ""
     if baseline_spec and baseline:
         mismatch = reference_mismatch(_baseline_dir(baseline), report_dir) or ""
+    reference = reference_status(
+        spec=baseline_spec,
+        lookup=env.get("P11CA_REFERENCE_STATUS", ""),
+        mismatch=mismatch,
+        baseline=baseline,
+        baseline_exit=baseline_exit,
+        download=env.get("P11CA_REFERENCE_DOWNLOAD", ""),
+    )
     if mismatch:
         # A reference from another check is no reference at all: nothing was compared.
         baseline, baseline_exit = "", ""
@@ -793,6 +830,7 @@ def _summarize(env: Mapping[str, str]) -> int:
         f"incomplete={'true' if incomplete else 'false'}",
         f"regressions={regressions}",
         f"vectors={vectors}",
+        f"reference={reference}",
     ]
     _append(env.get("GITHUB_OUTPUT"), "\n".join(lines) + "\n")
 
@@ -816,6 +854,11 @@ def _summarize(env: Mapping[str, str]) -> int:
         _annotate("warning", "pkcs11-check failing tests", shown + suffix)
     if incomplete:
         _annotate("warning", "pkcs11-check incomplete run", "some evidence was lost or unverified")
+    if reference == "none-no-permission":
+        # A lookup problem, never a run failure: the step still passes (exit 0).
+        _annotate(
+            "error", "pkcs11-check reference", ctx.reference_note or "token lacks actions: read"
+        )
     if ctx.baseline_spec and env.get("P11CA_REFERENCE_DOWNLOAD") == "failure":
         _annotate("warning", "pkcs11-check reference", ctx.reference_note)
     if mismatch:

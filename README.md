@@ -130,6 +130,20 @@ What the action guarantees about your job:
 | `report-dir` | This call's report directory (under `RUNNER_TEMP`) |
 | `artifact-name`, `artifact-url` | The uploaded report |
 | `identity` | This check's stable identity: the same check in another run has the same one (see below) |
+| `reference` | Why there is (or is not) a usable reference: see the values below; empty without a `branch`/`release` baseline |
+
+`reference` values (empty when no keyword baseline is used):
+
+| Value | Meaning |
+|---|---|
+| `compared` | A reference report was found and compared against |
+| `none-first-run` | No reference exists yet: no earlier trusted run holds this check's report |
+| `none-identity-changed` | Earlier runs hold this check under another config (same job, OS and arch, different inputs); nothing with this identity |
+| `none-no-permission` | The lookup got HTTP 401/403: grant `permissions: actions: read`. Also an `::error::` annotation; the step still passes |
+| `none-rate-limited` | The lookup hit the GitHub API rate limit |
+| `none-error` | The lookup failed (network or API error, unusable reference material, or the run failed before the lookup) |
+| `unusable` | A reference was found but could not be compared (its download failed, or the comparison was invalid) |
+| `mismatch` | A reference was found but belongs to a different check (same `artifact-name`, different matrix leg or inputs) |
 
 The report directory holds `results.json` (summary, per-unit status, provenance),
 `report.jsonl` (one record per test phase), `quality.json` (skip reasons, data-quality

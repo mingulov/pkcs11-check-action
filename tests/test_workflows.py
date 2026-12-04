@@ -190,6 +190,16 @@ def test_scheduled_reference_must_compare():
     assert "schedule" in step["run"] and "OWN_REG" in step["run"]
 
 
+def test_reference_output_compared_on_schedule_and_dispatch():
+    # On schedule and workflow_dispatch the own-branch call must resolve its reference to
+    # a comparison, not merely to a non-gating result.
+    job = _load("ci.yml")["jobs"]["reference"]
+    step = next(s for s in job["steps"] if "OWN_REF" in (s.get("env") or {}))
+    assert step["env"]["OWN_REF"] == "${{ steps.own.outputs.reference }}"
+    assert "schedule" in step["run"] and "workflow_dispatch" in step["run"]
+    assert "OWN_REF" in step["run"] and "compared" in step["run"]
+
+
 def test_reference_find_step_retries():
     # Same-run artifact listing lags the upload: the find step tolerates a missing
     # artifact for about a minute before failing the step.

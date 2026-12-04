@@ -120,6 +120,9 @@ outputs:
   artifact-url:
     description: URL of the uploaded report artifact (empty when not uploaded)
     value: ${{ steps.upload.outputs.artifact-url }}
+  reference:
+    description: "How the baseline branch/release reference resolved: compared, none-first-run, none-identity-changed, none-no-permission, none-rate-limited, none-error, unusable, mismatch; empty without a keyword baseline"
+    value: ${{ steps.report.outputs.reference }}
 
 runs:
   using: composite
@@ -309,6 +312,7 @@ runs:
         P11CA_BASELINE_SPEC: ${{ steps.prepare.outputs.baseline-spec }}
         P11CA_REFERENCE_NOTE: ${{ steps.ref.outputs.description }}
         P11CA_REFERENCE_DOWNLOAD: ${{ steps.refdl.outcome }}
+        P11CA_REFERENCE_STATUS: ${{ steps.ref.outputs.status }}
         P11CA_DOCTOR_OUTCOME: ${{ steps.doctor.outcome }}
       run: |
         py=${P11CA_PY:-$(command -v python3 || command -v python)}

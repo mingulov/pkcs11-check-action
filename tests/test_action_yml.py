@@ -27,7 +27,7 @@ DEFAULTS = {
 OUTPUTS = {
     "exit-code", "result", "report-dir", "passed", "failed", "crashed", "timeout", "xfailed",
     "skipped", "total", "xpassed", "error", "incomplete", "regressions", "vectors",
-    "tool-version", "artifact-name", "artifact-url", "identity",
+    "tool-version", "artifact-name", "artifact-url", "identity", "reference",
 }
 
 _COND_TOKEN_RE = re.compile(r"\(|\)|&&|\|\||==|!=|'[^']*'|\"[^\"]*\"|[A-Za-z0-9_.-]+")
@@ -281,6 +281,14 @@ def test_reference_steps():
 
 def test_identity_output():
     assert ACTION["outputs"]["identity"]["value"] == "${{ steps.prepare.outputs.identity }}"
+
+
+def test_action_output_reference_declared():
+    # The report step decides the final value: the lookup status (none-*) passed through,
+    # or compared / unusable / mismatch once the reference was downloaded and paired.
+    assert ACTION["outputs"]["reference"]["value"] == "${{ steps.report.outputs.reference }}"
+    by_id = {s.get("id"): s for s in STEPS}
+    assert by_id["report"]["env"]["P11CA_REFERENCE_STATUS"] == "${{ steps.ref.outputs.status }}"
 
 
 COMPARE = yaml.safe_load((ROOT / "compare" / "action.yml").read_text(encoding="utf-8"))
