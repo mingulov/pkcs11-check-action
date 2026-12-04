@@ -590,9 +590,14 @@ def test_readme_has_no_list_tests_dash_m():
 def test_hsm_examples_bound_time_and_concurrency(name, job_id, timeout, group):
     # R2.5: a composite action cannot time out its own steps, so each HSM
     # example bounds the job (timeout-minutes), serializes on the shared HSM
-    # (concurrency, queued not cancelled), and passes a per-test --timeout.
+    # (concurrency, running run never cancelled), and passes a per-test --timeout.
     text = (EXAMPLES / name).read_text(encoding="utf-8")
     assert "so-pin" not in text
+    # The tool's term is "per-test timeout" (tool --help), not "per-unit".
+    assert "per-unit timeout" not in text
+    # Honest concurrency semantics: at most one run waits per group.
+    assert "replaces the waiting one" in text
+    assert "wait their turn" not in text
     job = yaml.safe_load(text)["jobs"][job_id]
     assert job["timeout-minutes"] == timeout
     assert job["concurrency"] == {"group": group, "cancel-in-progress": False}
@@ -619,6 +624,10 @@ def test_readme_time_limits_note():
     assert "`timeout-minutes`" in note
     assert "`--timeout`" in note and "per-test" in note
     assert "`concurrency`" in note and "`cancel-in-progress`" in note
+    # Honest concurrency semantics: GitHub keeps at most one pending run per
+    # group; a newer run replaces the waiting one rather than queuing behind it.
+    assert "replaces the waiting one" in note
+    assert "wait their turn" not in note
 
 
 def test_multi_os_example_pins_helper_by_sha():
