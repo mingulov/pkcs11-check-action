@@ -212,8 +212,8 @@ def test_every_old_assertion_present(job_id, marker):
         ("usage-errors", "Init a second token with the default PIN"),
         ("usage-errors", "Run with the JSON report redirected (must fail)"),
         ("matrix-names", "Second call (default artifact name)"),
-        ("vectors", "Point a fresh data dir at the cache"),
-        ("vectors", "Call with a fresh data dir"),
+        ("vectors", "Empty the default data dir"),
+        ("vectors", "Call with the emptied data dir"),
     ],
 )
 def test_merged_second_halves_always_run(job_id, step):
@@ -223,6 +223,31 @@ def test_merged_second_halves_always_run(job_id, step):
     steps = _load("ci.yml")["jobs"][job_id]["steps"]
     found = next(s for s in steps if s.get("name") == step)
     assert found.get("if") == "always()"
+
+
+def test_vectors_reuse_empties_default_dir():
+    # The reuse half must empty the DEFAULT data dir in place and must not
+    # repoint PKCS11_CHECK_DATA_DIR: actions/cache versions the entry by path,
+    # so a fresh dir would miss and re-download (vectors=fetched) instead of
+    # restoring on the same key+path (vectors=restored).
+    steps = _load("ci.yml")["jobs"]["vectors"]["steps"]
+    for step in steps:
+        assert "PKCS11_CHECK_DATA_DIR" not in str(step), (
+            f"vectors must not repoint the data dir: {step.get('name')}"
+        )
+    emptiers = [
+        s
+        for s in steps
+        if "rm -rf" in (s.get("run") or "")
+        and ".local/share/pkcs11-check/data" in (s.get("run") or "")
+    ]
+    assert len(emptiers) == 1, "vectors must empty the default data dir once"
+    assert emptiers[0].get("if") == "always()"
+    reuse = next(s for s in steps if s.get("id") == "reuse")
+    assert reuse.get("if") == "always()"
+    assert steps.index(emptiers[0]) < steps.index(reuse)
+    runs = " ".join(s.get("run", "") for s in steps)
+    assert "want restored" in runs
 
 
 def test_context_probe_only_on_workflow_dispatch():
