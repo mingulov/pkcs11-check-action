@@ -859,11 +859,19 @@ jobs:
           DISTRO: ${{ matrix.distro }}
         run: |
           # curl: the uv fallback needs a downloader, and minimal images
-          # (debian) ship neither curl nor wget.
+          # (debian) ship neither curl nor wget. Install it only when
+          # missing: EL9/fedora minimal images ship curl-minimal (which
+          # provides /usr/bin/curl but conflicts with full curl).
           install() {
             case "$DISTRO" in
-              debian) apt-get update -qq && apt-get install -y softhsm2 python3 curl ;;
-              *) dnf install -y softhsm python3 curl ;;
+              debian)
+                apt-get update -qq && apt-get install -y softhsm2 python3 \
+                  && { command -v curl >/dev/null || apt-get install -y curl; }
+                ;;
+              *)
+                dnf install -y softhsm python3 \
+                  && { command -v curl >/dev/null || dnf install -y curl; }
+                ;;
             esac
           }
           attempt=0
@@ -884,9 +892,11 @@ jobs:
             --so-pin 87654321 --pin 1234
           echo "SOFTHSM2_CONF=$conf" >> "$GITHUB_ENV"
           # The library path differs per distro (multiarch, pkcs11 dir): ask
-          # the package manager instead of hardcoding it.
+          # the package manager instead of hardcoding it. On debian the tools
+          # live in softhsm2 but the library ships in libsofthsm2 (a
+          # dependency of softhsm2, so present after install).
           case "$DISTRO" in
-            debian) module=$(dpkg -L softhsm2 2>/dev/null | grep '/libsofthsm2\.so$' | head -n 1 || true) ;;
+            debian) module=$(dpkg -L libsofthsm2 2>/dev/null | grep '/libsofthsm2\.so$' | head -n 1 || true) ;;
             *) module=$(rpm -ql softhsm 2>/dev/null | grep '/libsofthsm2\.so$' | head -n 1 || true) ;;
           esac
           test -n "$module" || { echo "::error::libsofthsm2.so not found in the $DISTRO package"; exit 1; }
@@ -940,6 +950,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Create the empty tool cache (precondition)
+        run: |
+          mkdir -p "$RUNNER_TOOL_CACHE"
+          test -d "$RUNNER_TOOL_CACHE" || { echo "::error::tool cache dir was not created"; exit 1; }
+          test -z "$(ls -A "$RUNNER_TOOL_CACHE")" || { echo "::error::tool cache dir is not empty"; exit 1; }
       - name: Give the explicit interpreter venv support
         # Stock images split ensurepip into python3-venv; without it the
         # explicit interpreter cannot build the tool venv.
