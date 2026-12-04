@@ -300,7 +300,7 @@ def failed_phase(env: Mapping[str, str]) -> str | None:
 
     `selection` needs no failed outcome: run.sh exits 0 and records the tool's
     code, so an empty selection (marker/match matched nothing) shows up only as
-    the `0 tests` marker run.sh appends to the test log.
+    the zero-selection marker line run.sh appends to the test log.
     """
     if env.get("P11CA_OUTCOME_INSTALL") == "failure":
         return "install"
@@ -308,9 +308,16 @@ def failed_phase(env: Mapping[str, str]) -> str | None:
         return "vectors"
     if env.get("P11CA_OUTCOME_DOCTOR") == "failure":
         return "doctor"
+    # Exact whole-line match against the marker run.sh writes (scripts/run.sh
+    # line 107: note="0 tests selected: check marker and match"). A substring
+    # match on "0 tests" would also fire on tool output like "120 tests
+    # collected" or "Collected 40 tests"; keep this text in sync with run.sh.
     try:
-        selected_none = "0 tests" in (_logs_dir(env) / "test.log").read_text(
-            encoding="utf-8", errors="replace"
+        selected_none = any(
+            line.strip() == "0 tests selected: check marker and match"
+            for line in (_logs_dir(env) / "test.log").read_text(
+                encoding="utf-8", errors="replace"
+            ).splitlines()
         )
     except OSError:
         selected_none = False
