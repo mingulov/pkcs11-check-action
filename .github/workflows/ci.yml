@@ -110,24 +110,29 @@ jobs:
     # python on PATH, and separate report dirs and artifacts for two invocations.
     name: No leaks into the caller's job
     runs-on: ubuntu-24.04
+    env:
+      CANARY_PIN: p11ca-canary-4711
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Init token
         uses: ./.github/actions/softhsm-token
+        with:
+          pin: ${{ env.CANARY_PIN }}
       - name: Record the caller's Python
         run: |
           { command -v python; python --version; command -v python3; } > "$RUNNER_TEMP/python-before.txt"
-      - name: First invocation (PIN 1234)
+      - name: First invocation (canary PIN)
         id: a
         uses: ./
         with:
           module: /usr/lib/softhsm/libsofthsm2.so
-      - name: Second invocation (empty PIN must not inherit the first one's)
+          pin: ${{ env.CANARY_PIN }}
+      - name: Second invocation (canary PIN)
         id: b
         uses: ./
         with:
           module: /usr/lib/softhsm/libsofthsm2.so
-          pin: ""
+          pin: ${{ env.CANARY_PIN }}
           fail-on-findings: false
       - name: Assert nothing leaked
         if: always()
@@ -153,6 +158,16 @@ jobs:
           if [ "$A_RESULT" != pass ]; then echo "::error::a.result='$A_RESULT', want pass"; rc=1; fi
           case "$B_EXIT" in 0 | 1) ;; *) echo "::error::b.exit-code='$B_EXIT', want 0 or 1"; rc=1 ;; esac
           exit "$rc"
+      - name: Assert the PIN is not in the report files
+        if: always()
+        env:
+          A_DIR: ${{ steps.a.outputs.report-dir }}
+          B_DIR: ${{ steps.b.outputs.report-dir }}
+        run: |
+          if grep -rIl -- "p11ca-canary-4711" "$A_DIR" "$B_DIR"; then
+            echo "::error::PIN found in report files"
+            exit 1
+          fi
 
   matrix-names:
     # Two matrix legs with identical inputs and the default artifact name must not collide.

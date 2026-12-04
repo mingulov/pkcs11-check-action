@@ -114,6 +114,33 @@ def test_ci_reference_job_can_find_a_real_reference():
     assert len(own) == 1 and own[0]["with"].get("upload-artifacts", "true") != "false"
 
 
+def test_no_leaks_scans_reports_for_canary_pin():
+    job = _load("ci.yml")["jobs"]["no-leaks"]
+    canary = "p11ca-canary-4711"
+    job_env = job.get("env") or {}
+    with_vals = [str(v) for s in job["steps"] for v in (s.get("with") or {}).values()]
+    assert canary in job_env.values() or canary in " ".join(with_vals)
+    # Token init and both invocations authenticate with the canary PIN.
+    pins = [
+        s.get("with", {}).get("pin")
+        for s in job["steps"]
+        if s.get("uses") in ("./", "./.github/actions/softhsm-token")
+    ]
+    assert len(pins) == 3
+    key = next((k for k, v in job_env.items() if v == canary), None)
+    assert all(p == canary or (key and p == f"${{{{ env.{key} }}}}") for p in pins)
+    # Some run body greps both calls' report dirs (passed in through env) for it.
+    scans = [
+        s for s in job["steps"] if "grep" in s.get("run", "") and canary in s.get("run", "")
+    ]
+    assert len(scans) == 1
+    env = scans[0].get("env") or {}
+    assert "${{ steps.a.outputs.report-dir }}" in env.values()
+    assert "${{ steps.b.outputs.report-dir }}" in env.values()
+    assert "::error::PIN found in report files" in scans[0]["run"]
+    assert "exit 1" in scans[0]["run"]
+
+
 def test_scheduled_reference_must_compare():
     # A scheduled run follows a push run of the same code, so the own-branch call must have
     # compared: a miss means the report identity drifted.
