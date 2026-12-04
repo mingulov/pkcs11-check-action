@@ -75,10 +75,13 @@ jobs:
       - name: Test
         run: pytest -q
 
-  hostile-inputs:
-    # Inputs reach the shell only through env: a PIN full of shell metacharacters and a
-    # module path containing a space must arrive verbatim.
-    name: Hostile inputs (quotes, $, backtick, space)
+  usage-errors:
+    # Usage errors fail loudly. Inputs reach the shell only through env: a PIN full of
+    # shell metacharacters and a module path containing a space must arrive verbatim.
+    # And an exit code is not evidence: if `args` redirects the JSON report (here to
+    # JUnit), the run must fail as result=error instead of passing on exit 0/1 with
+    # nothing to show.
+    name: Usage errors (hostile inputs, missing evidence)
     runs-on: ubuntu-24.04
     env:
       HOSTILE_PIN: "p$$a\"b'c`d e"
@@ -98,12 +101,40 @@ jobs:
           pin: ${{ env.HOSTILE_PIN }}
           upload-artifacts: false
       - name: Assert the hostile PIN logged in
+        if: always()
         env:
           RESULT: ${{ steps.run.outputs.result }}
           TOTAL: ${{ steps.run.outputs.total }}
         run: |
           test "$RESULT" = pass || { echo "::error::expected result=pass, got '$RESULT'"; exit 1; }
           test "${TOTAL:-0}" -gt 0 || { echo "::error::no tests ran (total=$TOTAL)"; exit 1; }
+      - name: Init a second token with the default PIN
+        uses: ./.github/actions/softhsm-token
+        with:
+          token-dir: ${{ runner.temp }}/tokens-evidence
+      - name: Run with the JSON report redirected (must fail)
+        id: check
+        continue-on-error: true
+        uses: ./
+        with:
+          module: /usr/lib/softhsm/libsofthsm2.so
+          args: --output junit --output-file ${{ runner.temp }}/junit.xml
+          fail-on-findings: false
+          upload-artifacts: false
+      - name: Assert exit 0/1 without evidence is an error
+        if: always()
+        env:
+          OUTCOME: "${{ steps.check.outcome }}"
+          RESULT: "${{ steps.check.outputs.result }}"
+          EXIT_CODE: "${{ steps.check.outputs.exit-code }}"
+        run: |
+          case "$EXIT_CODE" in
+            0 | 1) ;;
+            *) echo "::error::expected the tool to exit 0 or 1, got '$EXIT_CODE'"; exit 1 ;;
+          esac
+          test "$RESULT" = error || { echo "::error::expected result=error, got '$RESULT'"; exit 1; }
+          test "$OUTCOME" = failure || { echo "::error::expected failure, got $OUTCOME"; exit 1; }
+          test -s "$RUNNER_TEMP/junit.xml" || { echo "::error::junit.xml not written"; exit 1; }
 
   no-leaks:
     # The action must leave the caller's job as it found it: no PIN in later steps, the same
@@ -177,36 +208,33 @@ jobs:
           fi
 
   matrix-names:
-    # Two matrix legs with identical inputs and the default artifact name must not collide.
-    name: Default artifact names (${{ matrix.leg }})
+    # Two calls with identical inputs and the default artifact name must not collide.
+    # The artifact service accepts one name from several jobs of a run, so the calls
+    # above succeed even with a fixed name; the defect is two same-named reports in one
+    # run (download-by-name picks one). Assert both calls uploaded distinct default names.
+    name: Default artifact names are distinct across calls
     runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        leg: [one, two]
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Probe the job context inside a composite action
+        if: github.event_name == 'workflow_dispatch'
         continue-on-error: true
         uses: ./.github/actions/context-probe
       - name: Init token
         uses: ./.github/actions/softhsm-token
-      - name: Run this action (default artifact name)
+      - name: First call (default artifact name)
         uses: ./
         with:
           module: /usr/lib/softhsm/libsofthsm2.so
-
-  matrix-names-distinct:
-    # The artifact service now accepts one name from several jobs of a run, so the legs above
-    # succeed even with a fixed name; the defect is two same-named reports in one run
-    # (download-by-name picks one). Assert both legs uploaded distinct default names.
-    name: Default artifact names are distinct across legs
-    needs: matrix-names
-    runs-on: ubuntu-24.04
-    permissions:
-      actions: read
-    steps:
-      - name: List this run's report artifacts
+      - name: Second call (default artifact name)
+        uses: ./
+        with:
+          module: /usr/lib/softhsm/libsofthsm2.so
+      - name: Assert the default names are distinct across calls
+        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -218,13 +246,15 @@ jobs:
           count=$(wc -l < names.txt)
           distinct=$(sort -u names.txt | wc -l)
           if [ "$distinct" -lt 2 ] || [ "$count" -ne "$distinct" ]; then
-            echo "::error::want one distinct default artifact name per leg, got $count name(s), $distinct distinct"
+            echo "::error::want one distinct default artifact name per call, got $count name(s), $distinct distinct"
             exit 1
           fi
 
-  vectors-warm:
-    # First call fetches (or restores) cctv; a second call in the same job finds it current.
-    name: Vectors - fetch, then present
+  vectors:
+    # First call fetches (or restores) cctv and saves it to the cache; a second call in
+    # the same job finds it current; a call with a fresh data dir restores it from the
+    # cache instead of downloading it again.
+    name: Vectors - fetch, present, restored
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -245,6 +275,7 @@ jobs:
           fetch-data: cctv
           upload-artifacts: false
       - name: Assert vectors were made available once and seen by the run
+        if: always()
         env:
           FIRST: ${{ steps.first.outputs.vectors }}
           SECOND: ${{ steps.second.outputs.vectors }}
@@ -262,26 +293,20 @@ jobs:
           assert cctv["present"] is True, cctv
           print("cctv visible to the run:", cctv["commit"])
           ' "$REPORT_DIR/results.json"
-
-  vectors-reuse:
-    # A fresh runner after vectors-warm saved the cache: restored, not downloaded.
-    name: Vectors - restored from cache
-    needs: vectors-warm
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Init token
-        uses: ./.github/actions/softhsm-token
-      - name: Call with fetch-data
-        id: run
+      - name: Point a fresh data dir at the cache
+        run: |
+          echo "PKCS11_CHECK_DATA_DIR=$RUNNER_TEMP/vectors-reuse-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
+      - name: Call with a fresh data dir
+        id: reuse
         uses: ./
         with:
           module: /usr/lib/softhsm/libsofthsm2.so
           fetch-data: cctv
           upload-artifacts: false
-      - name: Assert restored
+      - name: Assert restored from cache
+        if: always()
         env:
-          VECTORS: ${{ steps.run.outputs.vectors }}
+          VECTORS: ${{ steps.reuse.outputs.vectors }}
         run: test "$VECTORS" = restored || { echo "::error::vectors='$VECTORS', want restored"; exit 1; }
 
   baseline:
@@ -677,37 +702,3 @@ jobs:
           # Each step writes its own summary file; earlier steps' files sit next to ours.
           grep -lF "not found: /does/not/exist.so" "$(dirname "$GITHUB_STEP_SUMMARY")"/step_summary_* \
             || { echo "::error::doctor output missing from the job summary"; exit 1; }
-
-  no-evidence:
-    # An exit code is not evidence: if `args` redirects the JSON report (here to JUnit), the
-    # run must fail as result=error instead of passing on exit 0/1 with nothing to show.
-    name: Exit without results.json fails
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install SoftHSM2 and init a token
-        uses: ./.github/actions/softhsm-token
-
-      - name: Run with the JSON report redirected (must fail)
-        id: check
-        continue-on-error: true
-        uses: ./
-        with:
-          module: /usr/lib/softhsm/libsofthsm2.so
-          args: --output junit --output-file ${{ runner.temp }}/junit.xml
-          fail-on-findings: false
-          upload-artifacts: false
-
-      - name: Assert exit 0/1 without evidence is an error
-        env:
-          OUTCOME: "${{ steps.check.outcome }}"
-          RESULT: "${{ steps.check.outputs.result }}"
-          EXIT_CODE: "${{ steps.check.outputs.exit-code }}"
-        run: |
-          case "$EXIT_CODE" in
-            0 | 1) ;;
-            *) echo "::error::expected the tool to exit 0 or 1, got '$EXIT_CODE'"; exit 1 ;;
-          esac
-          test "$RESULT" = error || { echo "::error::expected result=error, got '$RESULT'"; exit 1; }
-          test "$OUTCOME" = failure || { echo "::error::expected failure, got $OUTCOME"; exit 1; }
-          test -s "$RUNNER_TEMP/junit.xml" || { echo "::error::junit.xml not written"; exit 1; }
