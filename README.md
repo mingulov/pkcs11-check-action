@@ -167,10 +167,13 @@ See [compare-over-time.yml](examples/compare-over-time.yml).
 
 `mingulov/pkcs11-check-action/attach@v1` stores a report on a GitHub Release as
 `pkcs11-check-<identity>.zip`, replacing an asset of the same name. Release assets do not
-expire, so `baseline: release` keeps finding them after run artifacts are gone. The release
-must exist; the job needs `permissions: contents: write`. See
-[release-evidence.yml](examples/release-evidence.yml): its job id and inputs match the
-compare-over-time job, so their identities match.
+expire, so `baseline: release` keeps finding them after run artifacts are gone. Published
+releases are immutable: create the release as a draft, attach while it is a draft, then
+publish it. The draft must exist and the job needs `permissions: contents: write`; when
+several releases share the tag, the draft is used. See
+[release-evidence.yml](examples/release-evidence.yml): its `check` job runs read-only while a
+separate `evidence` job creates the draft, attaches and publishes. The job id and inputs
+match the compare-over-time job, so their identities match.
 
 | Input | Default | Meaning |
 |---|---|---|

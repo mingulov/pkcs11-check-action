@@ -62,9 +62,21 @@ def _headers(token: str, **extra: str) -> dict[str, str]:
     return headers | extra
 
 
-def upload(request: Request, api_url: str, token: str, repo: str, tag: str, path: Path) -> str:
-    """Upload `path` to the release of `tag`, replacing a same-name asset. Returns its URL."""
-    base = api_url.rstrip("/")
+def _find_release(request: Request, base: str, token: str, repo: str, tag: str) -> dict:
+    """The release of `tag`: a draft first, since published releases are immutable."""
+    status, _, body = request(
+        "GET", f"{base}/repos/{repo}/releases?per_page=100", _headers(token), None
+    )
+    if status == 200:
+        found = json.loads(body.decode("utf-8"))
+        if isinstance(found, list):
+            matches = [r for r in found if r.get("tag_name") == tag]
+            if matches:
+                matches.sort(
+                    key=lambda r: (bool(r.get("draft")), str(r.get("created_at", ""))),
+                    reverse=True,
+                )
+                return matches[0]
     status, _, body = request(
         "GET", f"{base}/repos/{repo}/releases/tags/{quote(tag, safe='')}", _headers(token), None
     )
@@ -72,7 +84,13 @@ def upload(request: Request, api_url: str, token: str, repo: str, tag: str, path
         raise AttachError(f"no GitHub Release for tag {tag}: create the release first")
     if status != 200:
         raise AttachError(f"reading the release of {tag} failed: HTTP {status}")
-    release = json.loads(body.decode("utf-8"))
+    return json.loads(body.decode("utf-8"))
+
+
+def upload(request: Request, api_url: str, token: str, repo: str, tag: str, path: Path) -> str:
+    """Upload `path` to the release of `tag`, replacing a same-name asset. Returns its URL."""
+    base = api_url.rstrip("/")
+    release = _find_release(request, base, token, repo, tag)
     for asset in release.get("assets", []):
         if asset.get("name") == path.name:
             status, _, _ = request(
@@ -91,6 +109,12 @@ def upload(request: Request, api_url: str, token: str, repo: str, tag: str, path
         path.read_bytes(),
     )
     if status != 201:
+        if status == 422:
+            raise AttachError(
+                f"the release for {tag} refuses new assets "
+                "(published immutable releases cannot change): "
+                "attach while the release is a draft, then publish it"
+            )
         hint = " (the job needs `permissions: contents: write`)" if status in (403, 404) else ""
         raise AttachError(f"uploading {path.name} failed: HTTP {status}{hint}")
     return str(json.loads(body.decode("utf-8")).get("browser_download_url", ""))

@@ -121,3 +121,24 @@ def test_scheduled_reference_must_compare():
     step = next(s for s in job["steps"] if "OWN_REG" in (s.get("env") or {}))
     assert "${{ github.event_name }}" in step["env"].values()
     assert "schedule" in step["run"] and "OWN_REG" in step["run"]
+
+
+def test_release_evidence_example_least_privilege():
+    doc = yaml.safe_load((ROOT / "examples" / "release-evidence.yml").read_text(encoding="utf-8"))
+    top = doc.get("permissions") or {}
+    jobs = doc["jobs"]
+
+    def effective(job: dict) -> dict:
+        perms = job.get("permissions", top)
+        return perms if isinstance(perms, dict) else {}
+
+    assert effective(jobs["check"]).get("contents") != "write"
+    checkout = next(
+        s for s in jobs["check"]["steps"] if str(s.get("uses", "")).startswith("actions/checkout@")
+    )
+    assert checkout["with"].get("persist-credentials") is False
+    assert jobs["evidence"]["needs"] == "check"
+    assert effective(jobs["evidence"]).get("contents") == "write"
+    runs = " ".join(s.get("run", "") for s in jobs["evidence"]["steps"])
+    assert "--draft" in runs and "--prerelease" in runs
+    assert "${{" not in runs
