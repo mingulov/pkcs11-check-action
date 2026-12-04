@@ -228,12 +228,17 @@ jobs:
           fi
 
   matrix-names:
-    # Two calls with identical inputs and the default artifact name must not collide.
-    # The artifact service accepts one name from several jobs of a run, so the calls
-    # above succeed even with a fixed name; the defect is two same-named reports in one
-    # run (download-by-name picks one). Assert both calls uploaded distinct default names.
-    name: Default artifact names are distinct across calls
+    # Two matrix legs with identical inputs and the default artifact name must not collide.
+    # The artifact service accepts one name from several jobs of a run, so the legs
+    # succeed even with a fixed name; the defect is two same-named reports in one run
+    # (download-by-name picks one). Each leg uploads its report, then asserts both legs
+    # uploaded distinct default names.
+    name: Default artifact names (${{ matrix.leg }})
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [one, two]
     permissions:
       contents: read
       actions: read
@@ -245,24 +250,20 @@ jobs:
         uses: ./.github/actions/context-probe
       - name: Init token
         uses: ./.github/actions/softhsm-token
-      - name: First call (default artifact name)
+      - name: Run this action (default artifact name)
         uses: ./
         with:
           module: /usr/lib/softhsm/libsofthsm2.so
-      - name: Second call (default artifact name)
-        if: always()
-        uses: ./
-        with:
-          module: /usr/lib/softhsm/libsofthsm2.so
-      - name: Assert the default names are distinct across calls
+      - name: Assert the default names are distinct across legs
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
         run: |
-          # Same-run artifact listing lags the upload; retry for about a minute.
-          for attempt in 1 2 3 4 5 6; do
+          # Same-run artifact listing lags the upload, and the two legs can start
+          # minutes apart under runner scarcity; poll for about ten minutes.
+          for attempt in $(seq 1 20); do
             gh api "repos/$REPO/actions/runs/$RUN_ID/artifacts" --paginate --jq '.artifacts[].name' \
               | grep '^pkcs11-check-matrix-names-' | sort > names.txt || true
             count=$(wc -l < names.txt)
@@ -271,10 +272,10 @@ jobs:
               cat names.txt
               exit 0
             fi
-            [ "$attempt" = 6 ] || sleep 10
+            [ "$attempt" = 20 ] || sleep 30
           done
           cat names.txt
-          echo "::error::want one distinct default artifact name per call, got $count name(s), $distinct distinct"
+          echo "::error::want one distinct default artifact name per leg, got $count name(s), $distinct distinct"
           exit 1
 
   vectors:
