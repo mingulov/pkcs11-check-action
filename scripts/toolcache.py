@@ -50,11 +50,27 @@ def _slug(text: str) -> str:
 
 
 def cache_key(
-    os: str, arch: str, py_version: str, tool_spec: str, resolved_hash: str
+    os: str,
+    arch: str,
+    py_version: str,
+    tool_spec: str,
+    resolved_hash: str,
+    runner_temp: str = "",
 ) -> str:
-    """p11ca-tool-<os>-<arch>-py<maj.min>-<sha256(spec + hash)[:16]>."""
+    """p11ca-tool-<os>-<arch>-py<maj.min>-<sha256(spec + hash)[:16]>-<temp8>.
+
+    The trailing element is sha256(RUNNER_TEMP)[:8]: venv entry points carry
+    absolute shebangs (an absolute path on Windows), so a cache restored
+    where RUNNER_TEMP differs holds a venv whose bin/pkcs11-check points at
+    a dead prefix. Keying the path hash keeps such a cache from restoring
+    onto the wrong directory; the hash is hex, so the key stays path-free.
+    """
     digest = hashlib.sha256((tool_spec + resolved_hash).encode("utf-8")).hexdigest()[:16]
-    return f"p11ca-tool-{_slug(os)}-{_slug(arch)}-py{py_minor(py_version)}-{digest}"
+    temp = hashlib.sha256(runner_temp.encode("utf-8")).hexdigest()[:8]
+    return (
+        f"p11ca-tool-{_slug(os)}-{_slug(arch)}-py{py_minor(py_version)}"
+        f"-{digest}-{temp}"
+    )
 
 
 def venv_python(venv: Path) -> Path:
@@ -64,7 +80,26 @@ def venv_python(venv: Path) -> Path:
     return venv / "bin" / "python"
 
 
-def _venv_problem(venv: Path, expected: str) -> str | None:
+def _version_lt(a: str, b: str) -> bool:
+    """True when release a < release b, comparing leading numeric fields
+    ("0.3.3+main.abc" -> 0 3 3; missing fields count as 0). Mirrors the
+    version_lt() in install.sh, which owns the floor this compares against."""
+    fields = []
+    for text in (a, b):
+        match = re.match(r"[0-9.]*", text)
+        parts = (match.group() if match else "").split(".")
+        fields.append([int(part) if part.isdigit() else 0 for part in parts])
+    for i in range(4):
+        x = fields[0][i] if i < len(fields[0]) else 0
+        y = fields[1][i] if i < len(fields[1]) else 0
+        if x != y:
+            return x < y
+    return False
+
+
+def _venv_problem(
+    venv: Path, expected: str, min_version: str = ""
+) -> str | None:
     """None when the venv is live; otherwise why it must be rebuilt."""
     interp = venv_python(venv)
     if not interp.is_file():
@@ -90,15 +125,29 @@ def _venv_problem(venv: Path, expected: str) -> str | None:
     installed = proc.stdout.strip()
     if not installed:
         return "pkcs11-check is not installed in the venv"
-    if expected and installed != expected:
-        return f"pkcs11-check {installed} does not match expected {expected}"
+    if expected:
+        if installed != expected:
+            return f"pkcs11-check {installed} does not match expected {expected}"
+        return None
+    # Empty expected happens ONLY for latest-under-fallback: a pin always
+    # carries its pin as the expectation, and a resolved `latest` carries
+    # the version parsed from the pip report. There is no exact version to
+    # match, so (with the floor install.sh passes in) any installed version
+    # at or above the minimum reuses; without a floor, any installed version
+    # does (the single-arg/test form only).
+    if min_version and _version_lt(installed, min_version):
+        return (
+            f"pkcs11-check {installed} is older than "
+            f"the minimum supported {min_version}"
+        )
     return None
 
 
-def venv_ok(venv: Path, expected: str = "") -> bool:
+def venv_ok(venv: Path, expected: str = "", min_version: str = "") -> bool:
     """True when the venv interpreter is executable, runs, and the installed
-    pkcs11-check matches `expected` (any installed version when empty)."""
-    return _venv_problem(venv, expected) is None
+    pkcs11-check matches `expected` — exactly when non-empty; when empty, at
+    or above `min_version` (any installed version when that too is empty)."""
+    return _venv_problem(venv, expected, min_version) is None
 
 
 def _today() -> str:
@@ -128,9 +177,15 @@ def resolved_hash(
         ) as fh:
             report_path = fh.name
         try:
+            # --ignore-installed/--break-system-packages are no-ops for
+            # correctness here (--dry-run writes nothing) but make the report
+            # complete on any interpreter: without them, a base interpreter
+            # that already has packages installed (or is externally managed)
+            # omits them from the report, or pip refuses to run at all.
             proc = run(
                 [python, "-m", "pip", "install", "--dry-run", "--report",
-                 report_path, spec],
+                 report_path, "--ignore-installed", "--break-system-packages",
+                 spec],
                 capture_output=True, text=True, timeout=120)
         finally:
             try:
@@ -208,17 +263,19 @@ def _plan(env: Mapping[str, str]) -> int:
     digest, expected = resolved_hash(python, spec)
     key = cache_key(
         env.get("RUNNER_OS", "unknown"), env.get("RUNNER_ARCH", "unknown"),
-        minor, spec, digest)
+        minor, spec, digest, env.get("RUNNER_TEMP", ""))
     _write_outputs(env, {"cache-key": key, "expected-version": expected})
     print(f"install-plan: key={key} expected-version={expected}", flush=True)
     return 0
 
 
 def _check(args: list[str]) -> int:
-    if len(args) != 3:
-        print("usage: toolcache.py check VENV EXPECTED", file=sys.stderr)
+    if len(args) not in (3, 4):
+        print("usage: toolcache.py check VENV EXPECTED [MIN_VERSION]",
+              file=sys.stderr)
         return 2
-    problem = _venv_problem(Path(args[1]), args[2])
+    problem = _venv_problem(
+        Path(args[1]), args[2], args[3] if len(args) == 4 else "")
     if problem is None:
         return 0
     print(f"toolcache: {problem}", file=sys.stderr)

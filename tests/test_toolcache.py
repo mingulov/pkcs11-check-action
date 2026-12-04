@@ -14,17 +14,19 @@ import pytest
 
 import toolcache
 
-KEY_RE = re.compile(r"^p11ca-tool-[a-z0-9-]+-[a-z0-9-]+-py\d+\.\d+-[0-9a-f]{16}$")
+KEY_RE = re.compile(
+    r"^p11ca-tool-[a-z0-9-]+-[a-z0-9-]+-py\d+\.\d+-[0-9a-f]{16}-[0-9a-f]{8}$")
 
 
 def key(**overrides) -> str:
     args = {
         "os": "Linux", "arch": "X64", "py_version": "3.13",
         "tool_spec": "pkcs11-check", "resolved_hash": "abc123",
+        "runner_temp": "/tmp/runner-temp",
     } | overrides
     return toolcache.cache_key(
         args["os"], args["arch"], args["py_version"], args["tool_spec"],
-        args["resolved_hash"],
+        args["resolved_hash"], args["runner_temp"],
     )
 
 
@@ -53,10 +55,17 @@ def test_key_changes_with_os_arch_and_resolved_hash():
 
 def test_key_formula_is_pinned():
     digest = hashlib.sha256(b"pkcs11-check==0.3.2deadbeef").hexdigest()[:16]
+    temp = hashlib.sha256(b"/home/runner/work/_temp").hexdigest()[:8]
     assert key(
         os="Linux", arch="X64", py_version="3.13.1",
         tool_spec="pkcs11-check==0.3.2", resolved_hash="deadbeef",
-    ) == f"p11ca-tool-linux-x64-py3.13-{digest}"
+        runner_temp="/home/runner/work/_temp",
+    ) == f"p11ca-tool-linux-x64-py3.13-{digest}-{temp}"
+
+
+def test_key_changes_with_runner_temp():
+    assert key(runner_temp="/a/_temp") != key(runner_temp="/b/_temp")
+    assert key(runner_temp="/a/_temp") == key(runner_temp="/a/_temp")
 
 
 def test_tool_spec_forms():
@@ -133,6 +142,30 @@ def test_venv_ok_without_expected_accepts_any_installed(tmp_path):
     assert toolcache.venv_ok(venv) is True
 
 
+@pytest.mark.parametrize(("installed", "floor", "want"), [
+    ("0.3.2", "0.3.2", True),   # equal to the floor reuses
+    ("0.9.9", "0.3.2", True),
+    ("0.3.3+main.abc1234", "0.3.2", True),  # local suffix compares by release
+    ("0.10.0", "0.3.2", True),  # numeric, not lexical
+    ("1.0", "0.3.2", True),
+    ("0.3.1", "0.3.2", False),
+    ("0.1.0", "0.3.2", False),
+])
+def test_venv_ok_empty_expected_applies_floor(tmp_path, installed, floor, want):
+    """Latest-under-fallback (empty expected) reuses iff installed >= floor."""
+    venv = tmp_path / "venv"
+    write_venv_python(venv, installed)
+    assert toolcache.venv_ok(venv, "", floor) is want
+
+
+def test_venv_ok_exact_match_ignores_floor(tmp_path):
+    """A resolved expectation still needs an exact match, even above the floor."""
+    venv = tmp_path / "venv"
+    write_venv_python(venv, "0.9.9")
+    assert toolcache.venv_ok(venv, "0.3.2", "0.3.2") is False
+    assert toolcache.venv_ok(venv, "0.9.9", "0.3.2") is True
+
+
 REPORT = {"version": "1", "install": [
     {"metadata": {"name": "pkcs11-check", "version": "0.3.4"}},
     {"metadata": {"name": "other-dep", "version": "1.0"}},
@@ -158,6 +191,45 @@ def test_resolved_hash_pinned_keeps_expected_without_report():
         "py", "pkcs11-check==0.3.2",
         run=lambda *a, **k: subprocess.CompletedProcess(a, 2), today="2026-12-04",
     )
+    assert digest == "pkcs11-check==0.3.2-2026-12-04"
+    assert version == "0.3.2"
+
+
+def test_resolved_hash_dry_run_ignores_installed_packages():
+    """The dry-run passes --ignore-installed/--break-system-packages so the
+    report lists every package even when the base interpreter already has
+    them (or is externally managed); the full report still resolves latest."""
+    seen: list[str] = []
+
+    def pip_with_installed(argv, **kwargs):
+        seen.extend(str(a) for a in argv)
+        path = list(argv)[list(argv).index("--report") + 1]
+        Path(path).write_text(json.dumps(REPORT), encoding="utf-8")
+        return subprocess.CompletedProcess(argv, 0)
+
+    digest, version = toolcache.resolved_hash(
+        "py", "pkcs11-check", run=pip_with_installed)
+    assert "--ignore-installed" in seen
+    assert "--break-system-packages" in seen
+    assert digest == hashlib.sha256(json.dumps(REPORT).encode()).hexdigest()
+    assert version == "0.3.4"
+
+
+def test_resolved_hash_old_pip_flag_error_falls_back():
+    """Old pip rejects the new flags; that error lands in the fallback
+    (spec+date), not a crash — for latest and for pinned (pin kept)."""
+    def old_pip(argv, **kwargs):
+        assert "--ignore-installed" in list(argv)
+        assert "--break-system-packages" in list(argv)
+        return subprocess.CompletedProcess(
+            argv, 2, stderr="no such option: --ignore-installed")
+
+    digest, version = toolcache.resolved_hash(
+        "py", "pkcs11-check", run=old_pip, today="2026-12-04")
+    assert digest == "pkcs11-check-2026-12-04"
+    assert version == ""
+    digest, version = toolcache.resolved_hash(
+        "py", "pkcs11-check==0.3.2", run=old_pip, today="2026-12-04")
     assert digest == "pkcs11-check==0.3.2-2026-12-04"
     assert version == "0.3.2"
 
@@ -200,6 +272,16 @@ def test_check_cli(tmp_path, capsys):
     assert toolcache.main(["check"]) == 2
 
 
+def test_check_cli_floor_when_expected_empty(tmp_path):
+    new = tmp_path / "new"
+    write_venv_python(new, "0.9.9")
+    assert toolcache.main(["check", str(new), "", "0.3.2"]) == 0
+    old = tmp_path / "old"
+    write_venv_python(old, "0.1.0")
+    assert toolcache.main(["check", str(old), "", "0.3.2"]) == 1
+    assert toolcache.main(["check", str(new), "0.3.2", "0.3.2"]) == 1
+
+
 FAKE_PLAN_PY = """#!/bin/sh
 if [ "$1" = "-c" ]; then echo "3.13"; exit 0; fi
 if [ "$OLD_PIP" = 1 ]; then echo "no such option: --report" >&2; exit 2; fi
@@ -222,6 +304,7 @@ def test_plan_cli_end_to_end(tmp_path, monkeypatch):
     monkeypatch.setenv("P11CA_VERSION", "latest")
     monkeypatch.setenv("RUNNER_OS", "Linux")
     monkeypatch.setenv("RUNNER_ARCH", "X64")
+    monkeypatch.setenv("RUNNER_TEMP", "/home/runner/work/_temp")
     monkeypatch.setenv("GITHUB_OUTPUT", str(out))
     monkeypatch.setenv("REPORT_JSON", json.dumps(REPORT))
     monkeypatch.delenv("OLD_PIP", raising=False)
@@ -229,9 +312,11 @@ def test_plan_cli_end_to_end(tmp_path, monkeypatch):
     outputs = dict(
         line.split("=", 1) for line in out.read_text(encoding="utf-8").splitlines())
     digest = hashlib.sha256(json.dumps(REPORT).encode()).hexdigest()
+    temp = hashlib.sha256(b"/home/runner/work/_temp").hexdigest()[:8]
     want_key = (
         "p11ca-tool-linux-x64-py3.13-"
         + hashlib.sha256(("pkcs11-check" + digest).encode()).hexdigest()[:16]
+        + f"-{temp}"
     )
     assert outputs == {"cache-key": want_key, "expected-version": "0.3.4"}
 
