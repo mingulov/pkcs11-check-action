@@ -393,12 +393,13 @@ jobs:
           P11CA_IDENTITY: ${{ steps.producer.outputs.identity }}
           P11CA_TOKEN: ${{ github.token }}
         run: python3 scripts/reference.py find-in-run
-      - name: Download it by run id
+      # Same-run download by the name the API returned. (Downloading by run id from a run
+      # still in progress can miss a just-uploaded artifact; the action's own download is by
+      # run id from a completed run, covered by the `own` call below on later runs.)
+      - name: Download it by the name the API returned
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ steps.find.outputs.artifact-name }}
-          run-id: ${{ github.run_id }}
-          github-token: ${{ github.token }}
           path: ${{ runner.temp }}/found
       - name: Compare against the downloaded report
         id: again
