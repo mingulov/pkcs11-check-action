@@ -37,6 +37,15 @@ single_line artifact-name "${P11CA_ARTIFACT_NAME-}"
 single_line baseline "${P11CA_BASELINE-}"
 single_line unique "${P11CA_UNIQUE-}"
 
+# GitHub rewrites other characters in release-asset names, so explicit names are strict.
+if [ -n "${P11CA_ARTIFACT_NAME-}" ]; then
+  name=$P11CA_ARTIFACT_NAME
+  rest=${name//[A-Za-z0-9._-]/}
+  if [ -n "$rest" ] || [ "${#name}" -gt 200 ]; then
+    fail "artifact-name may only contain letters, digits, '.', '_' and '-'"
+  fi
+fi
+
 # `baseline` is a path, or a keyword naming a reference to look up after the run
 # (branch, branch:<name>, release, release:<glob>; scripts/reference.py).
 baseline=""
@@ -75,13 +84,40 @@ sha256_hex() {
 
 # Identity: the same check in another run gets the same identity (that is how a reference
 # report is found); different checks differ. Default artifact names carry it as a prefix.
+# The module is keyed relative to the checkout or temp dir (separators normalized first,
+# so Windows spellings match); a system path is hashed as given.
+module_key=${P11CA_MODULE-}
+module_key=${module_key//\\//}
+ws_key=${GITHUB_WORKSPACE-}
+ws_key=${ws_key//\\//}
+ws_key=${ws_key%/}
+rt_key=${RUNNER_TEMP-}
+rt_key=${rt_key//\\//}
+rt_key=${rt_key%/}
+keyed=""
+if [ -n "$ws_key" ]; then
+  case "$module_key" in
+    "$ws_key"/*) module_key="ws:${module_key#"$ws_key"/}"; keyed=1 ;;
+  esac
+fi
+if [ -z "$keyed" ] && [ -n "$rt_key" ]; then
+  case "$module_key" in
+    "$rt_key"/*) module_key="tmp:${module_key#"$rt_key"/}"; keyed=1 ;;
+  esac
+fi
+if [ -z "$keyed" ]; then
+  case "$module_key" in
+    /* | [A-Za-z]:/*) ;;
+    *) module_key="ws:$module_key" ;;
+  esac
+fi
+cfg=$(printf '%s\n' "$module_key" "${P11CA_SLOT-}" "${P11CA_MARKER-}" "${P11CA_MATCH-}" \
+  "${P11CA_ARGS-}" "${P11CA_LEG-}" "$n" "${P11CA_FETCH_DATA-}" "${P11CA_SO_PIN_SET-}" |
+  sha256_hex | cut -c1-8)
 if [ -n "${P11CA_ARTIFACT_NAME-}" ]; then
   identity=$P11CA_ARTIFACT_NAME
   artifact=$P11CA_ARTIFACT_NAME
 else
-  cfg=$(printf '%s\n' "${P11CA_MODULE-}" "${P11CA_SLOT-}" "${P11CA_MARKER-}" "${P11CA_MATCH-}" \
-    "${P11CA_ARGS-}" "${P11CA_LEG-}" "$n" "${P11CA_FETCH_DATA-}" "${P11CA_SO_PIN_SET-}" |
-    sha256_hex | cut -c1-8)
   identity="${GITHUB_JOB:-job}-${RUNNER_OS:-os}-${RUNNER_ARCH:-arch}-$cfg"
   identity=$(printf '%s' "$identity" | tr '[:upper:]' '[:lower:]')
   unique=${P11CA_UNIQUE-}
@@ -91,6 +127,7 @@ else
   fi
   artifact="pkcs11-check-$identity--$unique"
 fi
+printf 'identity=%s\nconfig=%s\n' "$identity" "$cfg" >"$report_dir/identity.txt"
 
 {
   echo "invocation=$n"

@@ -243,6 +243,87 @@ def test_prepare_explicit_artifact_name_kept(tmp_path):
     assert second["artifact-name"] == "My-Results"
 
 
+def test_identity_same_for_workspace_relative_and_absolute_module(tmp_path):
+    for name in ("one", "two", "other"):
+        (tmp_path / name).mkdir()
+    ws = tmp_path / "ws"
+    _, absolute = prep(tmp_path / "one", GITHUB_WORKSPACE=str(ws),
+                       P11CA_MODULE=f"{ws}/lib/x.so")
+    _, relative = prep(tmp_path / "two", GITHUB_WORKSPACE=str(ws), P11CA_MODULE="lib/x.so")
+    assert absolute["identity"] == relative["identity"]
+    _, elsewhere = prep(tmp_path / "other", P11CA_MODULE="lib/x.so")
+    assert relative["identity"] == elsewhere["identity"]
+
+
+def test_identity_windows_workspace_paths(tmp_path):
+    # Backslash and slash spellings of the same checkout match each other and the
+    # relative module path.
+    ws = "D:\\a\\r\\r"
+    for index in range(3):
+        (tmp_path / f"leg{index}").mkdir()
+    got = []
+    for index, module in enumerate(
+        ["D:/a/r/r/lib/x.dll", "D:\\a\\r\\r\\lib\\x.dll", "lib/x.dll"]
+    ):
+        _, outputs = prep(tmp_path / f"leg{index}", GITHUB_WORKSPACE=ws, P11CA_MODULE=module)
+        got.append(outputs["identity"])
+    assert got[0] == got[1] == got[2]
+
+
+def test_identity_runner_temp_module(tmp_path):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    _, one = prep(tmp_path / "a", P11CA_MODULE=f"{tmp_path}/a/rt/sh/libsofthsm2.so")
+    _, two = prep(tmp_path / "b", P11CA_MODULE=f"{tmp_path}/b/rt/sh/libsofthsm2.so")
+    assert one["identity"] == two["identity"]
+
+
+def test_identity_system_path_kept(tmp_path):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    _, one = prep(tmp_path / "a", P11CA_MODULE="/usr/lib/softhsm/libsofthsm2.so")
+    _, two = prep(tmp_path / "b", P11CA_MODULE="/usr/lib/other.so")
+    assert one["identity"] != two["identity"]
+
+
+def test_identity_golden(tmp_path):
+    # Changing this literal is a breaking change: it is the frozen report identity.
+    _, outputs = prep(
+        tmp_path, GITHUB_JOB="build", RUNNER_OS="Linux", RUNNER_ARCH="X64",
+        P11CA_MODULE="/usr/lib/softhsm/libsofthsm2.so", P11CA_SLOT="0",
+        P11CA_MARKER="smoke", P11CA_UNIQUE="",
+    )
+    assert outputs["identity"] == "build-linux-x64-623e87fd"
+
+
+def test_explicit_artifact_name_rejects_space(tmp_path):
+    proc, _ = prep(tmp_path, P11CA_ARTIFACT_NAME="my check")
+    assert proc.returncode == 2
+    assert "::error::artifact-name may only contain letters, digits, '.', '_' and '-'" \
+        in proc.stdout
+
+
+def test_explicit_artifact_name_accepts_dots_dashes(tmp_path):
+    proc, outputs = prep(tmp_path, P11CA_ARTIFACT_NAME="check.v1-2_x")
+    assert proc.returncode == 0, proc.stdout
+    assert outputs["identity"] == "check.v1-2_x"
+    assert outputs["artifact-name"] == "check.v1-2_x"
+
+
+def test_prepare_writes_identity_txt(tmp_path):
+    _, outputs = prep(tmp_path)
+    lines = (Path(outputs["report-dir"]) / "identity.txt").read_text(encoding="utf-8").splitlines()
+    assert lines[0] == f"identity={outputs['identity']}"
+    assert re.fullmatch(r"config=[0-9a-f]{8}", lines[1])
+    assert len(lines) == 2
+    proc, named = prep(tmp_path, P11CA_ARTIFACT_NAME="My-Results")
+    assert proc.returncode == 0, proc.stdout
+    named_lines = (Path(named["report-dir"]) / "identity.txt").read_text(
+        encoding="utf-8").splitlines()
+    assert named_lines[0] == "identity=My-Results"
+    assert re.fullmatch(r"config=[0-9a-f]{8}", named_lines[1])
+
+
 def test_prepare_baseline_relative(tmp_path):
     (tmp_path / "ws" / "b").mkdir(parents=True)
     (tmp_path / "ws" / "b" / "r.json").write_text("{}", encoding="utf-8")

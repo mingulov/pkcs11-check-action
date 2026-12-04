@@ -201,6 +201,58 @@ def test_bool_modes_still_accepted():
     assert report.decide("1", False, False, "", True, False)[0] == 0
 
 
+def test_reference_mismatch_detects_other_leg(tmp_path):
+    current = tmp_path / "report"
+    base = tmp_path / "base"
+    current.mkdir()
+    base.mkdir()
+    (current / "identity.txt").write_text(
+        "identity=my-check\nconfig=11111111\n", encoding="utf-8")
+    (base / "identity.txt").write_text(
+        "identity=my-check\nconfig=22222222\n", encoding="utf-8")
+    reason = report.reference_mismatch(base, current)
+    assert isinstance(reason, str)
+    assert "different check" in reason
+    (base / "identity.txt").write_text(
+        "identity=my-check\nconfig=11111111\n", encoding="utf-8")
+    assert report.reference_mismatch(base, current) is None
+
+
+def test_reference_mismatch_old_reference_without_file(tmp_path):
+    current = tmp_path / "report"
+    base = tmp_path / "base"
+    current.mkdir()
+    base.mkdir()
+    (current / "identity.txt").write_text(
+        "identity=my-check\nconfig=11111111\n", encoding="utf-8")
+    assert report.reference_mismatch(base, current) is None
+    (current / "identity.txt").unlink()
+    (base / "identity.txt").write_text(
+        "identity=my-check\nconfig=22222222\n", encoding="utf-8")
+    assert report.reference_mismatch(base, current) is None
+
+
+def test_main_policy_mismatched_reference_not_gating(monkeypatch, tmp_path, capsys, write_run):
+    write_run(tmp_path, summary={"failed": 1, "total": 1})
+    (tmp_path / "identity.txt").write_text(
+        "identity=my-check\nconfig=11111111\n", encoding="utf-8")
+    base = tmp_path / "base"
+    base.mkdir()
+    (base / "results.json").write_text(
+        (tmp_path / "results.json").read_text(encoding="utf-8"), encoding="utf-8")
+    (base / "identity.txt").write_text(
+        "identity=my-check\nconfig=22222222\n", encoding="utf-8")
+    monkeypatch.setenv("P11CA_REPORT_DIR", str(tmp_path))
+    monkeypatch.setenv("P11CA_EXIT_CODE", "1")
+    monkeypatch.setenv("P11CA_FAIL_ON_FINDINGS", "true")
+    monkeypatch.setenv("P11CA_BASELINE", str(base))
+    monkeypatch.setenv("P11CA_BASELINE_EXIT", "1")
+    monkeypatch.setenv("P11CA_BASELINE_SPEC", "branch")
+    monkeypatch.setenv("P11CA_REFERENCE_NOTE", "main run #6")
+    assert report.main(["policy"]) == 0
+    assert "different check" in capsys.readouterr().out
+
+
 def test_main_policy_auto_crash_in_results_fails(monkeypatch, tmp_path, write_run):
     write_run(
         tmp_path,

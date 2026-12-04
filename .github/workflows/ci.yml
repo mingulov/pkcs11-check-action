@@ -433,6 +433,7 @@ jobs:
           ATTACH_OUTCOME: ${{ steps.attach.outcome }}
           OWN_RESULT: ${{ steps.own.outputs.result }}
           OWN_REG: ${{ steps.own.outputs.regressions }}
+          OWN_EVENT: ${{ github.event_name }}
           PRODUCED: ${{ steps.producer.outputs.artifact-name }}
           IDENTITY: ${{ steps.producer.outputs.identity }}
           FOUND: ${{ steps.find.outputs.artifact-name }}
@@ -452,6 +453,12 @@ jobs:
           echo "own branch: $OWN_RESULT regressions='$OWN_REG'"
           case "$OWN_RESULT" in pass | findings) ;; *) exit 1 ;; esac
           case "$OWN_REG" in "" | false) ;; *) exit 1 ;; esac
+          # A scheduled run follows a push run of the same code, so the own-branch call
+          # must have compared: a miss means the report identity drifted.
+          if [ "$OWN_EVENT" = schedule ] && [ -z "$OWN_REG" ]; then
+            echo "::error::on schedule the own-branch reference must compare"
+            exit 1
+          fi
 
   network-hsm:
     # A network HSM as a GitHub service container: NetHSM's test image, provisioned over REST,

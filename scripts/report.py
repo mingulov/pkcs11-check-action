@@ -276,6 +276,42 @@ def doctor_tail(path: Path, lines: int = 40) -> str:
     return "\n".join(text.splitlines()[-lines:])
 
 
+def _identity_config(identity_file: Path) -> str | None:
+    """The `config=` line of an identity.txt, or None when absent or unreadable."""
+    try:
+        text = identity_file.read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return None
+    for line in text.splitlines():
+        if line.startswith("config="):
+            return line[len("config="):]
+    return None
+
+
+def _baseline_dir(baseline: str) -> Path:
+    """Directory holding a baseline: itself, or the parent of a results.json path."""
+    path = Path(baseline)
+    return path if path.is_dir() else path.parent
+
+
+def reference_mismatch(baseline_dir: Path, report_dir: Path) -> str | None:
+    """Why a found reference cannot be paired with this run, or None when it can.
+
+    Both reports carry an identity.txt (see prepare.sh); when their `config` lines differ
+    the reference is from a different check that happens to share the artifact name
+    (another matrix leg, other inputs). A missing file on either side (a reference from
+    before identity.txt existed) is not a mismatch.
+    """
+    current = _identity_config(report_dir / "identity.txt")
+    baseline = _identity_config(baseline_dir / "identity.txt")
+    if current is None or baseline is None or current == baseline:
+        return None
+    return (
+        "the reference report is from a different check "
+        "(same artifact-name, different matrix leg or inputs)"
+    )
+
+
 # --- failure policy ------------------------------------------------------------------
 
 
@@ -518,6 +554,13 @@ def _summarize(env: Mapping[str, str]) -> int:
     skip_rows, warnings = read_quality(report_dir / "quality.json")
     baseline = env.get("P11CA_BASELINE", "")
     baseline_exit = env.get("P11CA_BASELINE_EXIT", "").strip()
+    baseline_spec = env.get("P11CA_BASELINE_SPEC", "")
+    mismatch = ""
+    if baseline_spec and baseline:
+        mismatch = reference_mismatch(_baseline_dir(baseline), report_dir) or ""
+    if mismatch:
+        # A reference from another check is no reference at all: nothing was compared.
+        baseline, baseline_exit = "", ""
     regressions = {"1": "true", "0": "false"}.get(baseline_exit, "") if baseline else ""
     requested = env.get("P11CA_FETCH_DATA", "").replace(",", " ").split()
     vectors = env.get("P11CA_VECTORS") or "none"
@@ -550,8 +593,8 @@ def _summarize(env: Mapping[str, str]) -> int:
         vectors=vectors,
         missing_vectors=missing_vectors(results, requested) if requested else [],
         extra_counts=extra_counts(results),
-        baseline_spec=env.get("P11CA_BASELINE_SPEC", ""),
-        reference_note=_reference_note(env) if env.get("P11CA_BASELINE_SPEC") else "",
+        baseline_spec=baseline_spec,
+        reference_note=(mismatch or _reference_note(env)) if baseline_spec else "",
     )
 
     lines = [f"{key}={value}" for key, value in counts.items()]
@@ -601,9 +644,15 @@ def _policy(env: Mapping[str, str]) -> int:
         _append(env.get("GITHUB_STEP_SUMMARY"), f"\nReport artifact: {url}\n")
     results = Path(env.get("P11CA_REPORT_DIR") or os.devnull) / "results.json"
     baseline = env.get("P11CA_BASELINE", "")
+    spec = env.get("P11CA_BASELINE_SPEC", "")
+    mismatch = ""
+    if spec and baseline:
+        mismatch = reference_mismatch(_baseline_dir(baseline), results.parent) or ""
+    if mismatch:
+        # A reference from another check is no reference at all: nothing gates.
+        baseline = ""
     baseline_path = resolve_results_path(Path(baseline)) if baseline else None
     lost = lost_evidence(results, baseline_path)
-    spec = env.get("P11CA_BASELINE_SPEC", "")
     current_version = tool_version_of(results) or env.get("P11CA_TOOL_VERSION", "")
     base_version = tool_version_of(baseline_path) if baseline_path is not None else None
     code, message = decide(
@@ -619,7 +668,7 @@ def _policy(env: Mapping[str, str]) -> int:
         version_mismatch=bool(current_version and base_version and current_version != base_version),
     )
     if spec and not baseline and code == 0:
-        message += f" ({_reference_note(env)})"
+        message += f" ({mismatch or _reference_note(env)})"
     if code == 0 and baseline_path is not None and not lost and load_counts(results)[1]:
         message += " (run incomplete, as in the baseline)"
     if code:

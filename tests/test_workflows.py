@@ -112,3 +112,12 @@ def test_ci_reference_job_can_find_a_real_reference():
         if s["with"].get("baseline") == "branch:${{ github.head_ref || github.ref_name }}"
     ]
     assert len(own) == 1 and own[0]["with"].get("upload-artifacts", "true") != "false"
+
+
+def test_scheduled_reference_must_compare():
+    # A scheduled run follows a push run of the same code, so the own-branch call must have
+    # compared: a miss means the report identity drifted.
+    job = _load("ci.yml")["jobs"]["reference"]
+    step = next(s for s in job["steps"] if "OWN_REG" in (s.get("env") or {}))
+    assert "${{ github.event_name }}" in step["env"].values()
+    assert "schedule" in step["run"] and "OWN_REG" in step["run"]
