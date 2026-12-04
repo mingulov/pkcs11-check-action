@@ -164,8 +164,15 @@ jobs:
           A_DIR: ${{ steps.a.outputs.report-dir }}
           B_DIR: ${{ steps.b.outputs.report-dir }}
         run: |
-          if grep -rIl -- "p11ca-canary-4711" "$A_DIR" "$B_DIR"; then
+          for d in "$A_DIR" "$B_DIR"; do
+            if [ -z "$d" ] || [ ! -d "$d" ]; then echo "::error::report dir missing: '$d'"; exit 1; fi
+          done
+          rc=0; grep -rIl -- "p11ca-canary-4711" "$A_DIR" "$B_DIR" || rc=$?
+          if [ "$rc" -eq 0 ]; then
             echo "::error::PIN found in report files"
+            exit 1
+          elif [ "$rc" -ne 1 ]; then
+            echo "::error::PIN scan failed (grep exit $rc)"
             exit 1
           fi
 
