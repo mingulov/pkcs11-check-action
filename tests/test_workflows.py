@@ -318,8 +318,16 @@ def test_scheduled_failure_reports_to_issue():
     job = doc["jobs"]["report"]
     assert job["permissions"] == {"issues": "write"}
     assert "issues" not in (doc.get("permissions") or {})
+    # One shared window fires all three reporters at once: serialize them so
+    # concurrent runs cannot each miss the issue and create duplicates.
+    assert job.get("concurrency") == {
+        "group": "scheduled-failure-tracker",
+        "cancel-in-progress": False,
+    }
     runs = " ".join(s.get("run", "") for s in job["steps"])
     assert runs.count("Scheduled run failing") >= 2  # open path + update path, same title
+    assert "gh issue list" in runs
+    assert "--search" not in runs  # search index lags; list + jq exact match instead
     assert "gh issue create" in runs and "gh issue comment" in runs
     assert "RUN_URL" in runs  # the body carries the run URL...
     assert "gh run view" not in runs and "--log" not in runs  # ...and no logs
@@ -339,8 +347,15 @@ def test_scheduled_failure_reports_to_issue():
         assert "github.run_id" in report["with"]["run-url"]
         assert report["with"]["workflow-name"] == "${{ github.workflow }}"
         assert "issues" not in str(caller.get("permissions") or {})
-        for other in caller["jobs"].values():
-            assert "issues" not in (other.get("permissions") or {}), name
+        # A reusable workflow can only keep or lower the caller's token
+        # permissions, so the caller job must grant issues: write for the
+        # nested report job's grant to be valid. Least privilege: only this
+        # one job per workflow carries it.
+        assert report.get("permissions") == {"issues": "write"}, f"{name}: {job_id}"
+        for other_id, other in caller["jobs"].items():
+            if other_id == job_id:
+                continue
+            assert "issues" not in (other.get("permissions") or {}), f"{name}: {other_id}"
 
 
 EXAMPLES = ROOT / "examples"

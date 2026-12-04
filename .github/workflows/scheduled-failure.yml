@@ -22,6 +22,12 @@ jobs:
   report:
     name: Report scheduled failure
     runs-on: ubuntu-24.04
+    # All three callers share one weekly window, so their reporters can run
+    # within seconds of each other. Serialize across workflows so concurrent
+    # runs cannot each miss the issue and create duplicates.
+    concurrency:
+      group: scheduled-failure-tracker
+      cancel-in-progress: false
     permissions:
       issues: write
     steps:
@@ -34,7 +40,7 @@ jobs:
         run: |
           body="The scheduled run of $WORKFLOW_NAME failed: $RUN_URL"
           number="$(gh issue list --repo "$GH_REPO" --state open \
-            --search "Scheduled run failing in:title" \
+            --limit 200 \
             --json number,title \
             --jq '[.[] | select(.title == "Scheduled run failing")][0].number // empty')"
           if [ -n "$number" ]; then
