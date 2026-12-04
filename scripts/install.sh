@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
-# install.sh PYTHON VERSION VENV_DIR: a private venv with pkcs11-check. Nothing touches the
-# caller's interpreter, PATH or GITHUB_ENV; the tool is later called by absolute path.
-# Run it under pristine.sh (network work). When P11CA_LOG is set, the combined output
-# is tee'd there and the exit status is preserved through PIPESTATUS.
+# install.sh PYTHON VERSION: a private venv with pkcs11-check under
+# $RUNNER_TEMP/p11ca-venv/$P11CA_CACHE_KEY. A venv that is already there and
+# live (its interpreter is executable, runs, and holds the expected
+# pkcs11-check) is reused; anything else is wiped and rebuilt from scratch,
+# so a poisoned cache fails closed. Nothing touches the caller's interpreter,
+# PATH or GITHUB_ENV; the tool is later called by absolute path.
+# Run it under pristine.sh (network work). When P11CA_LOG is set, the combined
+# output is tee'd there and the exit status is preserved through PIPESTATUS.
 set -euo pipefail
 
 MIN_TOOL_VERSION=0.3.2
@@ -28,21 +32,40 @@ main() {
   # The tee dispatch below runs with set +e; restore it here so the first
   # failing command aborts with its own code instead of cascading.
   set -e
-  python=${1:?usage: install.sh PYTHON VERSION VENV_DIR}
+  python=${1:?usage: install.sh PYTHON VERSION}
   version=${2-}
-  venv=${3:?usage: install.sh PYTHON VERSION VENV_DIR}
 
   case "$version" in
-    "" | latest) spec=pkcs11-check ;;
+    "" | latest)
+      spec=pkcs11-check
+      # The install-plan step resolved `latest` through a pip dry-run; empty
+      # when pip was too old to resolve, and then nothing is reused.
+      expected=${P11CA_EXPECTED_VERSION-}
+      ;;
     *[!0-9A-Za-z.+!_-]*)
       echo "::error::pkcs11-check-version must be 'latest' or a version such as 0.3.2, got '$version'"
       exit 2
       ;;
-    *) spec="pkcs11-check==$version" ;;
+    *)
+      spec="pkcs11-check==$version"
+      expected=$version
+      ;;
   esac
 
-  export PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_INPUT=1
-  "$python" -m venv "$venv"
+  key=${P11CA_CACHE_KEY-}
+  case "$key" in
+    "" | *[!0-9A-Za-z._-]* | .* | *..*)
+      echo "::error::P11CA_CACHE_KEY is missing or unsafe: '$key'"
+      exit 2
+      ;;
+  esac
+  [ -n "${RUNNER_TEMP-}" ] || {
+    echo "::error::RUNNER_TEMP is not set (needed for the tool venv)"
+    exit 2
+  }
+  root="$RUNNER_TEMP/p11ca-venv"
+  if [ "${RUNNER_OS-}" = Windows ]; then root=${root//\\//}; fi
+  venv="$root/$key"
   if [ "${RUNNER_OS-}" = Windows ]; then
     venv_python="$venv/Scripts/python.exe"
     tool="$venv/Scripts/pkcs11-check.exe"
@@ -50,6 +73,36 @@ main() {
     venv_python="$venv/bin/python"
     tool="$venv/bin/pkcs11-check"
   fi
+
+  # Reuse: the gate is exactly executable bit + `python -V` + exact version
+  # (toolcache.py check). Any failure rebuilds, and nothing from the old venv
+  # is used: the fresh install below wipes it first.
+  if [ -n "$expected" ] && "$python" "${0%/*}/toolcache.py" check "$venv" "$expected"; then
+    tool_version=$("$venv_python" -c \
+      'from importlib.metadata import version; print(version("pkcs11-check"))')
+    echo "install: reused $tool_version"
+    {
+      echo "bin=$tool"
+      echo "python=$venv_python"
+      echo "tool-version=$tool_version"
+      echo "cache-key=$key"
+      echo "venv=$venv"
+      echo "reused=true"
+    } >>"${GITHUB_OUTPUT:?GITHUB_OUTPUT is not set}"
+    return 0
+  fi
+
+  case "$venv" in
+    "$root"/*) ;;
+    *)
+      echo "::error::refusing to build a venv outside $root"
+      exit 2
+      ;;
+  esac
+  rm -rf "$venv"
+  mkdir -p "$root"
+  export PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_INPUT=1
+  "$python" -m venv "$venv"
   "$venv_python" -m pip install --progress-bar off "$spec"
   tool_version=$("$venv_python" -c \
     'from importlib.metadata import version; print(version("pkcs11-check"))')
@@ -58,11 +111,15 @@ main() {
     exit 2
   fi
   "$tool" version
+  echo "install: installed $tool_version"
 
   {
     echo "bin=$tool"
     echo "python=$venv_python"
     echo "tool-version=$tool_version"
+    echo "cache-key=$key"
+    echo "venv=$venv"
+    echo "reused=false"
   } >>"${GITHUB_OUTPUT:?GITHUB_OUTPUT is not set}"
 }
 

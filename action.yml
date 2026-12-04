@@ -65,6 +65,10 @@ inputs:
     description: "Path to a Python 3.12+ interpreter to build the tool venv with. Empty (default) picks one: actions/setup-python on hosted runners, a system python3 3.12+, else uv-managed Python under RUNNER_TEMP. The caller's interpreter is never modified."
     required: false
     default: ""
+  cache:
+    description: "true (default) caches the tool venv across jobs with actions/cache. false still reuses it between calls in the same job."
+    required: false
+    default: "true"
 
 outputs:
   exit-code:
@@ -115,6 +119,9 @@ outputs:
   tool-version:
     description: Installed pkcs11-check version, e.g. 0.3.2
     value: ${{ steps.install.outputs.tool-version }}
+  tool-reused:
+    description: "true when this call reused the tool venv from an earlier call or the cache instead of installing it"
+    value: ${{ steps.install.outputs.reused }}
   artifact-name:
     description: Name of the report artifact
     value: ${{ steps.prepare.outputs.artifact-name }}
@@ -166,6 +173,24 @@ runs:
         python-version: "3.13"
         update-environment: false
 
+    - name: Plan tool install (cache key)
+      id: install-plan
+      shell: bash
+      env:
+        P11CA_PY: ${{ steps.pick-python.outputs.python || steps.py.outputs.python-path }}
+        P11CA_VERSION: ${{ inputs.pkcs11-check-version }}
+      run: |
+        bash "$GITHUB_ACTION_PATH/scripts/pristine.sh" \
+          "$P11CA_PY" "$GITHUB_ACTION_PATH/scripts/toolcache.py" plan
+
+    - name: Restore tool venv from cache
+      id: trestore
+      if: inputs.cache == 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/p11ca-venv
+        key: ${{ steps.install-plan.outputs.cache-key }}
+
     - name: Install pkcs11-check (private venv)
       id: install
       shell: bash
@@ -173,11 +198,22 @@ runs:
         # Empty for source=setup-python, so this falls through to setup-python's path.
         P11CA_PY: ${{ steps.pick-python.outputs.python || steps.py.outputs.python-path }}
         P11CA_VERSION: ${{ inputs.pkcs11-check-version }}
-        P11CA_WORK_DIR: ${{ steps.prepare.outputs.work-dir }}
+        P11CA_CACHE_KEY: ${{ steps.install-plan.outputs.cache-key }}
+        P11CA_EXPECTED_VERSION: ${{ steps.install-plan.outputs.expected-version }}
         P11CA_LOG: ${{ steps.prepare.outputs.work-dir }}/logs/install.log
       run: |
         bash "$GITHUB_ACTION_PATH/scripts/pristine.sh" \
-          bash "$GITHUB_ACTION_PATH/scripts/install.sh" "$P11CA_PY" "$P11CA_VERSION" "$P11CA_WORK_DIR/venv"
+          bash "$GITHUB_ACTION_PATH/scripts/install.sh" "$P11CA_PY" "$P11CA_VERSION"
+
+    - name: Save tool venv to cache
+      id: tsave
+      if: always() && inputs.cache == 'true' && steps.install.outputs.reused == 'false'
+      # Concurrent matrix legs race to save the same key; only one wins, which is fine.
+      continue-on-error: true
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/p11ca-venv
+        key: ${{ steps.install-plan.outputs.cache-key }}
 
     - name: Plan test vectors
       id: vplan

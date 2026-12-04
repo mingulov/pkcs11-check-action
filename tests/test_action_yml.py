@@ -18,17 +18,17 @@ STEPS = ACTION["runs"]["steps"]
 INPUTS = [
     "module", "pin", "so-pin", "slot", "marker", "match", "fetch-data", "args", "baseline",
     "fail-on-findings", "upload-artifacts", "artifact-name", "pkcs11-check-version",
-    "python",
+    "python", "cache",
 ]
 DEFAULTS = {
     "pin": "1234", "so-pin": "", "slot": "0", "marker": "smoke", "match": "", "fetch-data": "",
     "args": "", "baseline": "", "fail-on-findings": "auto", "upload-artifacts": "true",
-    "artifact-name": "", "pkcs11-check-version": "latest", "python": "",
+    "artifact-name": "", "pkcs11-check-version": "latest", "python": "", "cache": "true",
 }
 OUTPUTS = {
     "exit-code", "result", "report-dir", "passed", "failed", "crashed", "timeout", "xfailed",
     "skipped", "total", "xpassed", "error", "incomplete", "regressions", "vectors",
-    "tool-version", "artifact-name", "artifact-url", "identity", "reference",
+    "tool-version", "tool-reused", "artifact-name", "artifact-url", "identity", "reference",
 }
 
 _COND_TOKEN_RE = re.compile(r"\(|\)|&&|\|\||==|!=|'[^']*'|\"[^\"]*\"|[A-Za-z0-9_.-]+")
@@ -129,7 +129,7 @@ def _assert_same_condition(actual, expected):
     )
 
 
-def test_inputs_exactly_fourteen_with_defaults():
+def test_inputs_exactly_fifteen_with_defaults():
     assert list(ACTION["inputs"]) == INPUTS
     assert ACTION["inputs"]["module"]["required"] is True
     for name, default in DEFAULTS.items():
@@ -148,9 +148,9 @@ def test_outputs():
 
 def test_step_ids_in_order():
     ids = [step.get("id") for step in STEPS if step.get("id")]
-    order = ["prepare", "pick-python", "py", "install", "vplan", "vrestore", "vfetch",
-             "vsave", "doctor", "test", "ref", "refdl", "baseline", "report", "upload",
-             "policy"]
+    order = ["prepare", "pick-python", "py", "install-plan", "trestore", "install", "tsave",
+             "vplan", "vrestore", "vfetch", "vsave", "doctor", "test", "ref", "refdl",
+             "baseline", "report", "upload", "policy"]
     assert ids == [i for i in order if i in ids]
     assert {"prepare", "py", "install", "doctor", "test", "report", "upload", "policy"} <= set(ids)
 
@@ -443,9 +443,53 @@ def test_all_p11ca_py_envs_resolve_the_picked_interpreter():
     # picker's output and only fall through to setup-python's path.
     by_id = {s.get("id"): s for s in STEPS}
     users = {i: s["env"]["P11CA_PY"] for i, s in by_id.items() if "P11CA_PY" in s.get("env", {})}
-    assert {"install", "ref", "baseline", "report", "policy"} <= set(users)
+    assert {"install-plan", "install", "ref", "baseline", "report", "policy"} <= set(users)
     for step_id, value in users.items():
         assert "steps.pick-python.outputs.python" in value, step_id
         assert value == (
             "${{ steps.pick-python.outputs.python || steps.py.outputs.python-path }}"
         ), step_id
+
+
+def test_action_cache_steps_present_and_gated_by_input():
+    assert ACTION["inputs"]["cache"]["default"] == "true"
+    by_id = {s.get("id"): s for s in STEPS}
+    ids = [step.get("id") for step in STEPS]
+    assert ids.index("py") < ids.index("install-plan")
+    assert ids.index("install-plan") < ids.index("trestore") < ids.index("install")
+    assert ids.index("install") < ids.index("tsave") < ids.index("vplan")
+    # The plan computes the key without installing, so the venv path is known
+    # even with cache: false (in-job reuse still applies); it always runs.
+    plan = by_id["install-plan"]
+    assert plan["shell"] == "bash"
+    assert plan["env"]["P11CA_PY"] == (
+        "${{ steps.pick-python.outputs.python || steps.py.outputs.python-path }}"
+    )
+    assert plan["env"]["P11CA_VERSION"] == "${{ inputs.pkcs11-check-version }}"
+    assert "scripts/toolcache.py" in plan["run"] and "plan" in plan["run"]
+    assert "pristine.sh" in plan["run"]  # the dry-run is network work
+    assert "if" not in plan
+    restore, save = by_id["trestore"], by_id["tsave"]
+    assert restore["uses"].startswith("actions/cache/restore@")
+    assert save["uses"].startswith("actions/cache/save@")
+    for step in (restore, save):
+        assert step["with"]["path"] == "${{ runner.temp }}/p11ca-venv"
+        assert step["with"]["key"] == "${{ steps.install-plan.outputs.cache-key }}"
+    _assert_same_condition(
+        restore["if"], ("==", [("ref", "inputs.cache"), ("lit", "true")]))
+    # The save always runs (a failed test phase must not lose the venv), but
+    # only when caching is on and the install did not reuse.
+    assert save["if"].startswith("always()")
+    assert "inputs.cache == 'true'" in save["if"]
+    assert "steps.install.outputs.reused == 'false'" in save["if"]
+    assert save["continue-on-error"] is True
+    install = by_id["install"]
+    assert install["env"]["P11CA_CACHE_KEY"] == (
+        "${{ steps.install-plan.outputs.cache-key }}"
+    )
+    assert install["env"]["P11CA_EXPECTED_VERSION"] == (
+        "${{ steps.install-plan.outputs.expected-version }}"
+    )
+    assert "P11CA_WORK_DIR" not in install["env"]
+    assert 'install.sh" "$P11CA_PY" "$P11CA_VERSION"' in install["run"]
+    assert ACTION["outputs"]["tool-reused"]["value"] == "${{ steps.install.outputs.reused }}"

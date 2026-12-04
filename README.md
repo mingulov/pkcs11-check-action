@@ -131,6 +131,7 @@ Known-answer suites additionally need their vectors via `fetch-data`.
 | `artifact-name` | `""` | Empty: a name unique per job, matrix leg and invocation. |
 | `pkcs11-check-version` | `latest` | A PyPI version such as `0.3.2` (the minimum supported). Pin it for reproducible runs and when gating on a baseline. |
 | `python` | `""` | Path to a Python 3.12+ interpreter for the tool venv. Empty picks one automatically (see Where it runs). |
+| `cache` | `true` | Cache the tool venv across jobs. `false` still reuses it between calls in the same job. |
 
 What the action guarantees about your job:
 
@@ -156,6 +157,7 @@ What the action guarantees about your job:
 | `regressions` | `true`/`false` against `baseline`; empty without one, when no reference was found, or when the comparison was invalid |
 | `vectors` | `none`, `present` (already current), `restored` (cache), `fetched` (downloaded), `missing` (download failed; the step fails) |
 | `tool-version` | The pkcs11-check version that ran |
+| `tool-reused` | `true` when the call reused the tool venv instead of installing it |
 | `report-dir` | This call's report directory (under `RUNNER_TEMP`) |
 | `artifact-name`, `artifact-url` | The uploaded report |
 | `identity` | This check's stable identity: the same check in another run has the same one (see below) |
