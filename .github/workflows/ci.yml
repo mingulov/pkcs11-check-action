@@ -477,14 +477,32 @@ jobs:
             [ "$attempt" = 6 ] || sleep 10
           done
           exit 1
-      # Same-run download by the name the API returned. (Downloading by run id from a run
-      # still in progress can miss a just-uploaded artifact; the action's own download is by
-      # run id from a completed run, covered by the `own` call below on later runs.)
+      # Same-run download by the name the API returned. The listing can name an artifact
+      # whose blob is not downloadable yet, so retry like the find step above (gh instead
+      # of the single-shot download action so attempts can repeat). Layout matches what
+      # the download action produced: results.json directly under the destination dir.
+      # (The action's own download is by run id from a completed run, covered by the
+      # `own` call below on later runs.)
       - name: Download it by the name the API returned
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: ${{ steps.find.outputs.artifact-name }}
-          path: ${{ runner.temp }}/found
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          ART_NAME: ${{ steps.find.outputs.artifact-name }}
+          DEST: ${{ runner.temp }}/found
+        run: |
+          rm -rf "$RUNNER_TEMP/dl"
+          for attempt in 1 2 3 4 5 6; do
+            rm -rf "$RUNNER_TEMP/dl/$ART_NAME"
+            if gh run download "$RUN_ID" -n "$ART_NAME" -D "$RUNNER_TEMP/dl"; then
+              rm -rf "$DEST"
+              mv "$RUNNER_TEMP/dl/$ART_NAME" "$DEST"
+              exit 0
+            fi
+            [ "$attempt" = 6 ] || sleep 10
+          done
+          echo "::error::could not download artifact $ART_NAME"
+          exit 1
       - name: Compare against the downloaded report
         id: again
         uses: ./

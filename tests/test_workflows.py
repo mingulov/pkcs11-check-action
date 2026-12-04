@@ -84,9 +84,6 @@ def test_ci_exercises_reference_lookup():
     assert "scripts/reference.py find-in-run" in runs
     calls = [s for s in job["steps"] if s.get("uses") == "./"]
     assert any(s["with"].get("baseline") == "branch" for s in calls)
-    assert any(
-        str(s.get("uses", "")).startswith("actions/download-artifact@") for s in job["steps"]
-    )
 
 
 def test_issue_templates():
@@ -204,6 +201,20 @@ def test_reference_find_step_retries():
     assert re.search(r"\b(for|while|until)\b", run), run
     assert "sleep" in run
     assert "reference.py find-in-run" in run
+
+
+def test_reference_download_step_retries():
+    # Same-run artifact download races the upload (the listing can name an
+    # artifact whose blob is not downloadable yet): the download step retries
+    # with the gh CLI instead of a single-shot download-artifact call.
+    job = _load("ci.yml")["jobs"]["reference"]
+    step = next(
+        s for s in job["steps"] if s.get("name") == "Download it by the name the API returned"
+    )
+    run = step.get("run", "")
+    assert re.search(r"^\s*for\s", run, re.M), run
+    assert "sleep" in run
+    assert "gh run download" in run
 
 
 def _pr_job_count(doc: dict) -> int:
