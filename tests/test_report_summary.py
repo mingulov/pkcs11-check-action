@@ -602,6 +602,25 @@ def test_failed_phase_selection_zero_tests(tmp_path):
     assert "0 tests selected: check `marker` and `match`" in text
 
 
+@pytest.mark.parametrize(
+    "content",
+    [
+        "120 tests collected\n",
+        "10 tests passed\n",
+        "Collected 40 tests\n",
+        "0 tests were deselected\n",
+    ],
+)
+def test_failed_phase_selection_ignores_partial_counts(tmp_path, content):
+    # Only the exact run.sh marker line selects; larger counts or other
+    # sentences containing "0 tests" must not report a selection failure.
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    (logs / "test.log").write_text(content, encoding="utf-8")
+    env = {"P11CA_WORK_DIR": str(tmp_path), "P11CA_OUTCOME_TEST": "success"}
+    assert report.failed_phase(env) is None
+
+
 def test_summary_shows_install_tail(monkeypatch, tmp_path, capsys):
     work = tmp_path / "work"
     (work / "logs").mkdir(parents=True)
