@@ -206,6 +206,25 @@ def test_every_old_assertion_present(job_id, marker):
     assert marker in runs, f"assertion from {job_id} lost: {marker!r}"
 
 
+@pytest.mark.parametrize(
+    "job_id,step",
+    [
+        ("usage-errors", "Init a second token with the default PIN"),
+        ("usage-errors", "Run with the JSON report redirected (must fail)"),
+        ("matrix-names", "Second call (default artifact name)"),
+        ("vectors", "Point a fresh data dir at the cache"),
+        ("vectors", "Call with a fresh data dir"),
+    ],
+)
+def test_merged_second_halves_always_run(job_id, step):
+    # Merged jobs keep half-independence: second-half setup/run steps run
+    # even if the first half failed, so the second assert reports its own
+    # verdict instead of failing on skipped prerequisites.
+    steps = _load("ci.yml")["jobs"][job_id]["steps"]
+    found = next(s for s in steps if s.get("name") == step)
+    assert found.get("if") == "always()"
+
+
 def test_context_probe_only_on_workflow_dispatch():
     # The context probe is a diagnostic: it runs only on manual dispatches.
     steps = [
