@@ -367,7 +367,9 @@ def failed_phase(env: Mapping[str, str]) -> str | None:
 
     `selection` needs no failed outcome: run.sh exits 0 and records the tool's
     code, so an empty selection (marker/match matched nothing) shows up only as
-    the zero-selection marker line run.sh appends to the test log.
+    the zero-selection marker line run.sh appends to the test log. A tool
+    crash (exit 2/3/...) likewise arrives as outcome success + a non-0/1
+    exit code — that run failed in `test`.
     """
     if env.get("P11CA_OUTCOME_INSTALL") == "failure":
         return "install"
@@ -390,6 +392,14 @@ def failed_phase(env: Mapping[str, str]) -> str | None:
         selected_none = False
     if selected_none:
         return "selection"
+    # run.sh test mode records the tool's exit code and exits 0 (policy
+    # decides later), so a tool crash arrives as outcome success with a
+    # non-0/1 exit code. success proves the step ran (a skipped step must
+    # never report test); a missing exit code is phantom state, not a
+    # failure.
+    exit_code = env.get("P11CA_EXIT_CODE", "").strip()
+    if env.get("P11CA_OUTCOME_TEST") == "success" and exit_code not in ("", "0", "1"):
+        return "test"
     if env.get("P11CA_OUTCOME_TEST") == "failure":
         return "test"
     return None
@@ -592,6 +602,22 @@ def build_summary(ctx: SummaryContext) -> str:
             out += [f"{fence}text", ctx.failed_tail, fence, ""]
         else:
             out += [f"{ctx.failed_phase} did not run (no log captured)", ""]
+        # R1.2: the doctor tail renders "when doctor ran". A doctor failure
+        # already leads with its 20-line failed block, so the collapsed
+        # details show only beside a NON-doctor failed phase.
+        if ctx.failed_phase != "doctor" and ctx.doctor_text:
+            out += [
+                "",
+                "### Setup diagnosis (doctor)",
+                "",
+                "<details><summary>doctor output (last 40 lines)</summary>",
+                "",
+                "````text",
+                ctx.doctor_text,
+                "````",
+                "",
+                "</details>",
+            ]
     if ctx.incomplete:
         out += [
             "> **Run incomplete:** some evidence could not be verified or was lost; "
@@ -662,19 +688,6 @@ def build_summary(ctx: SummaryContext) -> str:
         if ctx.baseline_text:
             excerpt = "\n".join(ctx.baseline_text.splitlines()[:_EXCERPT_LINES])
             out += ["", "````text", excerpt, "````"]
-    if ctx.doctor_failed and ctx.doctor_text:
-        out += [
-            "",
-            "### Setup diagnosis (doctor)",
-            "",
-            "<details><summary>doctor output (last 40 lines)</summary>",
-            "",
-            "````text",
-            ctx.doctor_text,
-            "````",
-            "",
-            "</details>",
-        ]
     return "\n".join(out) + "\n"
 
 
