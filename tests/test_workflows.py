@@ -752,6 +752,7 @@ def test_ci_has_container_legs():
     job = doc["jobs"]["containers"]
     assert job["runs-on"] == "ubuntu-24.04"
     assert job["if"] == gated
+    assert job["strategy"]["fail-fast"] is False
     assert job["container"]["image"] == "${{ matrix.image }}"
     legs = job["strategy"]["matrix"]["include"]
     assert {leg["distro"]: leg["image"] for leg in legs} == {
@@ -759,16 +760,32 @@ def test_ci_has_container_legs():
         "debian": "debian:12",
         "almalinux": "almalinux:9",
     }
-    # One smoke action call: the default marker is smoke, so no override.
+    # Per-distro install: SoftHSM+python3 always, curl only when missing
+    # (EL/fedora minimal images ship curl-minimal, which conflicts with curl).
+    install = next(s for s in job["steps"] if "Install SoftHSM" in (s.get("name") or ""))
+    assert "apt-get install -y softhsm2 python3" in install["run"]
+    assert "dnf install -y softhsm python3" in install["run"]
+    assert "command -v curl >/dev/null ||" in install["run"]
+    assert "python3 curl" not in install["run"]
+    # One smoke action call: the default marker is smoke, so no override; the
+    # module is the one the token step located on that distro.
     calls = [s for s in job["steps"] if s.get("uses") == "./"]
     assert len(calls) == 1
     assert "marker" not in (calls[0].get("with") or {})
+    assert calls[0]["with"]["module"] == "${{ env.MODULE_UNDER_TEST }}"
     runs = " ".join(s.get("run", "") for s in job["steps"])
     assert "softhsm2-util --init-token" in runs
-    assert "steps.run.outputs.result" in str(job["steps"])
+    (check,) = [s for s in job["steps"] if (s.get("name") or "").startswith("Assert ")]
+    assert check.get("if") == "always()"
+    # The strict value: a pass|findings weakening must fail the test.
+    assert 'test "$RESULT" = pass' in check["run"]
+    assert check["env"]["RESULT"] == "${{ steps.run.outputs.result }}"
     # pick-python.source is an internal step output; the assert rules out
     # setup-python through the venv's base interpreter instead.
-    assert "pyvenv.cfg" in runs
+    assert "pyvenv.cfg" in check["run"]
+    assert "RUNNER_TOOL_CACHE" in check["run"]
+    assert 'case "$home" in' in check["run"]
+    assert '"$cache"/*' in check["run"]
 
     bare = doc["jobs"]["no-toolcache"]
     assert bare["runs-on"] == "ubuntu-24.04"
@@ -777,6 +794,20 @@ def test_ci_has_container_legs():
     calls = [s for s in bare["steps"] if s.get("uses") == "./"]
     assert len(calls) == 1
     assert calls[0]["with"]["python"] == "/usr/bin/python3"
+    # The empty dir is real: created before the action runs, asserted to exist
+    # and be empty as a precondition, and asserted still empty after the run.
+    created = next(
+        s for s in bare["steps"] if 'mkdir -p "$RUNNER_TOOL_CACHE"' in s.get("run", "")
+    )
+    assert 'test -d "$RUNNER_TOOL_CACHE"' in created["run"]
+    assert 'ls -A "$RUNNER_TOOL_CACHE"' in created["run"]
+    assert bare["steps"].index(created) < bare["steps"].index(calls[0])
+    (bare_check,) = [s for s in bare["steps"] if (s.get("name") or "").startswith("Assert ")]
+    assert bare_check.get("if") == "always()"
+    assert 'test "$RESULT" = pass' in bare_check["run"]
+    assert bare_check["env"]["RESULT"] == "${{ steps.run.outputs.result }}"
+    assert 'ls -A "$RUNNER_TOOL_CACHE"' in bare_check["run"]
+    assert 'test "$home" = /usr/bin' in bare_check["run"]
 
 
 def test_vectors_job_asserts_tool_venv_reuse():
