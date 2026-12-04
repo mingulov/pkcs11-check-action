@@ -83,15 +83,66 @@ _STALE_AFTER_S = 60
 _POLL_S = 0.5
 
 
+def _win32_pid_alive(pid: int) -> bool:
+    """True when pid names a live process on Windows (win32 only).
+
+    OpenProcess + GetExitCodeProcess: an exit code of STILL_ACTIVE (259) means
+    running; anything else means dead. A NULL handle with ERROR_INVALID_PARAMETER
+    (87) means the pid names no process (dead); a NULL handle with any other
+    error (e.g. access denied) means the process exists but is not queryable,
+    so it must be treated as alive. Any probe failure that cannot prove the
+    holder dead is treated as ALIVE (wait, never take over): taking over a live
+    holder would corrupt the shared data dir, while waiting is bounded by the
+    lock deadline + TimeoutError. Only called when sys.platform == "win32";
+    ctypes.windll must never be evaluated on POSIX.
+    """
+    try:
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not handle:
+            ERROR_INVALID_PARAMETER = 87
+            return kernel32.GetLastError() != ERROR_INVALID_PARAMETER
+        try:
+            STILL_ACTIVE = 259
+            exit_code = ctypes.c_ulong()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                return True  # status unreadable -> unknown -> wait
+            return exit_code.value == STILL_ACTIVE
+        finally:
+            with contextlib.suppress(OSError):
+                kernel32.CloseHandle(handle)
+    except OSError:
+        # Safety-critical direction (see _pid_alive): a probe error means the
+        # holder is UNKNOWN, not dead -> wait. The deadline covers stuck holders.
+        return True
+
+
 def _pid_alive(pid: int) -> bool:
     """True when pid names a live process on this host (EPERM means alive)."""
     if pid <= 0:
         return False
+    if sys.platform == "win32":
+        # os.kill(pid, 0) is not a liveness probe on Windows: sig 0 is the
+        # special CTRL_C_EVENT console signal, not an existence check (it can
+        # raise WinError 87 or deliver Ctrl+C to a live holder). Use the Win32
+        # API instead; the ctypes.windll access lives in _win32_pid_alive so
+        # POSIX never evaluates it.
+        return _win32_pid_alive(pid)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
     except PermissionError:
+        return True
+    except OSError:
+        # Safety-critical direction: an unexpected probe error means the holder
+        # is UNKNOWN, not dead -> treat as alive (wait, never take over).
+        # Taking over a live holder would corrupt the shared data dir, while
+        # waiting is bounded by the lock deadline, which raises TimeoutError
+        # naming the path.
         return True
     return True
 
@@ -188,8 +239,12 @@ def data_lock(path: Path, timeout_s: int = 600) -> Iterator[None]:
             lock_dir.mkdir()
             pid_file.write_text(me, encoding="utf-8")
             break
-        if _take_over_stale_lock(lock_dir, pid_file):
-            continue
+        # The takeover path shares the deadline check + sleep below: a takeover
+        # whose rmtree persistently fails (foreign-owned stale lock, read-only
+        # dir, Windows handle lock) must still time out naming the path, never
+        # busy-spin on a bare continue. A successful takeover simply retries
+        # the mkdir on the next lap.
+        _take_over_stale_lock(lock_dir, pid_file)
         if time.monotonic() >= deadline:
             raise TimeoutError(
                 f"timed out after {timeout_s:g}s waiting for the vector data lock "
