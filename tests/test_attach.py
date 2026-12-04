@@ -17,13 +17,25 @@ NAME = f"pkcs11-check-{IDENT}.zip"
 class FakeApi:
     """Answers release lookups, asset deletes and uploads; records every request."""
 
-    def __init__(self, release: dict | None):
+    def __init__(
+        self,
+        release: dict | None,
+        *,
+        listing: list[dict] | None = None,
+        upload_status: int = 201,
+    ):
         self.release = release
+        if listing is None:
+            listing = [release] if release is not None else []
+        self.listing = listing
+        self.upload_status = upload_status
         self.calls: list[tuple[str, str, dict[str, str], bytes]] = []
 
     def __call__(self, method: str, url: str, headers: dict[str, str], body: bytes | None):
         self.calls.append((method, url, dict(headers), body or b""))
         path = urlsplit(url).path
+        if method == "GET" and path == f"/repos/{REPO}/releases":
+            return 200, {}, json.dumps(self.listing).encode()
         if method == "GET" and path == f"/repos/{REPO}/releases/tags/v1.0.0":
             if self.release is None:
                 return 404, {}, b'{"message": "Not Found"}'
@@ -31,6 +43,8 @@ class FakeApi:
         if method == "DELETE" and path.startswith(f"/repos/{REPO}/releases/assets/"):
             return 204, {}, b""
         if method == "POST" and url.startswith("https://uploads.github.com/"):
+            if self.upload_status != 201:
+                return self.upload_status, {}, b"{}"
             name = parse_qs(urlsplit(url).query)["name"][0]
             doc = {
                 "browser_download_url": f"https://github.com/{REPO}/releases/download/v1.0.0/{name}"
@@ -39,10 +53,20 @@ class FakeApi:
         return 404, {}, b"{}"
 
 
-def release(assets=()) -> dict:
+def release(
+    assets=(),
+    *,
+    release_id: int = 42,
+    tag: str = "v1.0.0",
+    draft: bool = False,
+    created_at: str = "2026-01-01T00:00:00Z",
+) -> dict:
     return {
-        "id": 42,
-        "upload_url": f"https://uploads.github.com/repos/{REPO}/releases/42/assets{{?name,label}}",
+        "id": release_id,
+        "tag_name": tag,
+        "draft": draft,
+        "created_at": created_at,
+        "upload_url": f"https://uploads.github.com/repos/{REPO}/releases/{release_id}/assets{{?name,label}}",
         "assets": [{"id": i, "name": n} for i, n in assets],
     }
 
@@ -119,6 +143,30 @@ def test_attach_explicit_tag_off_a_tag_ref(tmp_path):
 def test_attach_missing_release_fails(tmp_path, capsys):
     assert attach.main(env=env_for(tmp_path), request=FakeApi(None)) == 2
     assert "no GitHub Release for tag v1.0.0" in capsys.readouterr().out
+
+
+def test_attach_prefers_a_draft_release(tmp_path):
+    draft = release(release_id=7, draft=True, created_at="2026-02-01T00:00:00Z")
+    published = release(release_id=8, draft=False, created_at="2026-03-01T00:00:00Z")
+    fake = FakeApi(published, listing=[published, draft])
+    assert attach.main(env=env_for(tmp_path), request=fake) == 0
+    post = [c for c in fake.calls if c[0] == "POST"]
+    assert len(post) == 1
+    assert post[0][1] == f"https://uploads.github.com/repos/{REPO}/releases/7/assets?name={NAME}"
+
+
+def test_attach_uses_listing_when_tag_endpoint_404s(tmp_path):
+    fake = FakeApi(None, listing=[release(release_id=7, draft=True)])
+    assert attach.main(env=env_for(tmp_path), request=fake) == 0
+    post = [c for c in fake.calls if c[0] == "POST"]
+    assert len(post) == 1
+    assert post[0][1] == f"https://uploads.github.com/repos/{REPO}/releases/7/assets?name={NAME}"
+
+
+def test_attach_immutable_422_message(tmp_path, capsys):
+    fake = FakeApi(release(), upload_status=422)
+    assert attach.main(env=env_for(tmp_path), request=fake) == 2
+    assert "attach while the release is a draft" in capsys.readouterr().out
 
 
 def test_attach_needs_a_tag(tmp_path, capsys):

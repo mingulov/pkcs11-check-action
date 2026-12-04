@@ -1,7 +1,11 @@
 # Store the report of each release on its GitHub Release (pkcs11-check-<identity>.zip), compared
 # with the previous release. Release assets do not expire, so `baseline: release` in
-# compare-over-time.yml keeps finding it. The release must exist when the job attaches; this
-# example creates it from the tag first (skip that step if your release process already does).
+# compare-over-time.yml keeps finding it.
+#
+# Published releases are immutable: assets can only be added while the release is a draft. So
+# the `check` job (read-only) runs the action and uploads its report as an artifact, and the
+# `evidence` job (contents: write) downloads that artifact, creates the release as a draft,
+# attaches the report, then publishes the release.
 # The job id and the action inputs match compare-over-time.yml, so the identities match.
 name: pkcs11-check (release evidence)
 
@@ -10,14 +14,21 @@ on:
     tags: ["v*"]
 
 permissions:
-  contents: write # create the release and attach the report
-  actions: read # find the previous release's report if it is a run artifact
+  contents: read
 
 jobs:
   check:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read # find the previous release's report if it is a run artifact
+    outputs:
+      identity: ${{ steps.check.outputs.identity }}
+      artifact-name: ${{ steps.check.outputs.artifact-name }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Install SoftHSM2 and create a token
         run: |
           sudo apt-get update -qq && sudo apt-get install -y softhsm2
@@ -36,13 +47,35 @@ jobs:
           fail-on-findings: false # evidence, not a gate
           pkcs11-check-version: "0.3.2"
 
-      - name: Create the release if it does not exist yet
+  evidence:
+    runs-on: ubuntu-24.04
+    needs: check
+    permissions:
+      contents: write # create the draft release, attach the report, publish it
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.check.outputs.artifact-name }}
+          path: report
+
+      - name: Create the draft release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --verify-tag --generate-notes
+        run: |
+          case "$TAG" in
+            *-*) extra="--prerelease" ;;
+            *) extra="" ;;
+          esac
+          gh release create "$TAG" --draft $extra --verify-tag --generate-notes
 
       - uses: mingulov/pkcs11-check-action/attach@v1
         with:
-          report-dir: ${{ steps.check.outputs.report-dir }}
-          identity: ${{ steps.check.outputs.identity }}
+          report-dir: report
+          identity: ${{ needs.check.outputs.identity }}
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release edit "$TAG" --draft=false
