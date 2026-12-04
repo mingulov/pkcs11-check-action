@@ -192,6 +192,15 @@ def test_readme_quick_start_has_permissions():
     assert "actions: read" in quick_start
 
 
+def test_readme_quick_start_has_push_trigger():
+    # baseline: branch needs trusted runs on the target branch; pull-request
+    # runs alone never produce a reference, so the Quick start must also run
+    # on push to main or nothing would ever gate.
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    quick_start = readme.split("## Quick start", 1)[1].split("## ", 1)[0]
+    assert "push:" in quick_start and "branches:" in quick_start
+
+
 def test_user_facing_docs_claim_no_lost_coverage():
     # compare-results does not count pass->skip as regressions, so user-facing
     # docs must not list "lost coverage" among regressions. Scope is exactly
@@ -241,3 +250,13 @@ def test_release_evidence_example_least_privilege():
     runs = " ".join(s.get("run", "") for s in jobs["evidence"]["steps"])
     assert "--draft" in runs and "--prerelease" in runs
     assert "${{" not in runs
+    evidence_steps = jobs["evidence"]["steps"]
+    assert not any(
+        str(s.get("uses", "")).startswith("actions/checkout@") for s in evidence_steps
+    )
+    for step in evidence_steps:
+        if "gh " in step.get("run", ""):
+            assert step.get("env", {}).get("GH_REPO") == "${{ github.repository }}", (
+                "gh steps in a job without checkout need GH_REPO (gh cannot "
+                "find the repo outside a git checkout)"
+            )

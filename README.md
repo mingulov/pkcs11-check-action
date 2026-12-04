@@ -20,6 +20,8 @@ your module and token):
 name: pkcs11-check
 on:
   pull_request:
+  push:
+    branches: [main]
 permissions:
   contents: read
   actions: read
@@ -50,6 +52,9 @@ it the run is PIN-less and login-dependent tests skip.
 
 Why each line is there:
 
+- `push: branches: [main]` uploads the target branch's report that `baseline: branch`
+  compares against — pull-request runs alone never produce a reference, so without
+  this nothing would ever gate.
 - `permissions: contents: read` is enough because the job never writes to the repository.
 - `permissions: actions: read` lets `baseline: branch` download the target branch's report.
 - `baseline: branch` compares with the target branch, so the step fails only on regressions
