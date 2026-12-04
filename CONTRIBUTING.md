@@ -78,8 +78,13 @@ version, not a minor; deprecations warn for at least one minor release first.
 
 ### On each pkcs11-check release
 
-1. Run the Tool canary against the release (`workflow_dispatch` on
-   `.github/workflows/tool-canary.yml`): a red run means the release needs an
-   action change before users hit it.
-2. When the canary is green, ship a minor release that adopts the new tool
+1. Dispatch CI (`workflow_dispatch` on `.github/workflows/ci.yml`) and
+   confirm green: its jobs install the default `latest`, which resolves to
+   the new release from PyPI. A red run means the release needs an action
+   change before users hit it.
+2. When CI is green, ship a minor release that adopts the new tool
    (raise `MIN_TOOL_VERSION` in `scripts/install.sh` when the floor moves).
+
+The Tool canary is the advance signal, not the release gate: it builds
+upstream `main` ahead of each release, so a green canary only means `main`
+was healthy before the release shipped.
