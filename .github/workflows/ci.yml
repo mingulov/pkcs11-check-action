@@ -811,9 +811,6 @@ jobs:
 
       - name: Assert the bad version fails in install
         env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.run_id }}
           OUTCOME: "${{ steps.badversion.outcome }}"
           RESULT: "${{ steps.badversion.outputs.result }}"
         run: |
@@ -821,19 +818,10 @@ jobs:
           test "$RESULT" = error || { echo "::error::expected result=error, got '$RESULT'"; exit 1; }
           grep -lF "**Failed in: install**" "$(dirname "$GITHUB_STEP_SUMMARY")"/step_summary_* \
             || { echo "::error::install failure missing from the job summary"; exit 1; }
-          # The ::error annotation lands on this job's check run; allow for API lag.
-          for attempt in $(seq 1 12); do
-            check_url=$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs" --paginate \
-              --jq '.jobs[] | select(.name == "Setup errors fail the step") | .check_run_url')
-            if gh api "$check_url/annotations" --jq '.[].title' 2>/dev/null \
-                | grep -qxF "pkcs11-check install"; then
-              echo "annotation found: pkcs11-check install"
-              exit 0
-            fi
-            [ "$attempt" = 12 ] || sleep 10
-          done
-          echo "::error::no 'pkcs11-check install' annotation on this job"
-          exit 1
+          # No mid-job annotation query here: check-run annotations are not listable
+          # while the job runs (verified: 2 min of polling saw nothing; the
+          # annotation is present once the run completes). Emission itself is
+          # unit-pinned (test asserts the exact ::error title= line).
 
   scheduled-failure:
     # On a scheduled failure, open or update the one tracking issue with the
