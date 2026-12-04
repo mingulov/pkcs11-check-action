@@ -255,8 +255,8 @@ jobs:
 
   vectors:
     # First call fetches (or restores) cctv and saves it to the cache; a second call in
-    # the same job finds it current; a call with a fresh data dir restores it from the
-    # cache instead of downloading it again.
+    # the same job finds it current; emptying the default data dir and calling again
+    # restores it from the cache (same key+path) instead of downloading it again.
     name: Vectors - fetch, present, restored
     runs-on: ubuntu-24.04
     steps:
@@ -296,11 +296,10 @@ jobs:
           assert cctv["present"] is True, cctv
           print("cctv visible to the run:", cctv["commit"])
           ' "$REPORT_DIR/results.json"
-      - name: Point a fresh data dir at the cache
+      - name: Empty the default data dir
         if: always()
-        run: |
-          echo "PKCS11_CHECK_DATA_DIR=$RUNNER_TEMP/vectors-reuse-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
-      - name: Call with a fresh data dir
+        run: rm -rf "$HOME/.local/share/pkcs11-check/data"
+      - name: Call with the emptied data dir
         if: always()
         id: reuse
         uses: ./
