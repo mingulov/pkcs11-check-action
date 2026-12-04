@@ -622,6 +622,8 @@ def _summarize(env: Mapping[str, str]) -> int:
         _annotate("warning", "pkcs11-check incomplete run", "some evidence was lost or unverified")
     if ctx.baseline_spec and env.get("P11CA_REFERENCE_DOWNLOAD") == "failure":
         _annotate("warning", "pkcs11-check reference", ctx.reference_note)
+    if mismatch:
+        _annotate("warning", "pkcs11-check reference", mismatch)
     if ctx.baseline_spec and baseline and baseline_exit not in ("0", "1", ""):
         _annotate(
             "warning",

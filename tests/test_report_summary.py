@@ -460,7 +460,7 @@ def test_main_summarize_warns_when_found_reference_is_unusable(monkeypatch, tmp_
     assert "reference report could not be compared" in capsys.readouterr().out
 
 
-def test_main_summarize_mismatched_reference_not_compared(monkeypatch, tmp_path, write_run):
+def test_main_summarize_mismatched_reference_not_compared(monkeypatch, tmp_path, capsys, write_run):
     write_run(tmp_path, summary={"failed": 1, "total": 1})
     (tmp_path / "identity.txt").write_text(
         "identity=my-check\nconfig=11111111\n", encoding="utf-8")
@@ -474,6 +474,8 @@ def test_main_summarize_mismatched_reference_not_compared(monkeypatch, tmp_path,
     assert report.main(["summarize"]) == 0
     assert _outputs(out)["regressions"] == ""
     assert "different check" in summary.read_text(encoding="utf-8")
+    stdout = capsys.readouterr().out
+    assert "::warning" in stdout and "different check" in stdout
 
 
 def test_main_policy_unusable_found_reference_passes(monkeypatch, tmp_path, capsys, write_run):
