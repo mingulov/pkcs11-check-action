@@ -711,6 +711,11 @@ jobs:
     # On a scheduled failure, open or update the one tracking issue with the
     # run URL, so the weekly window never fails silently.
     name: Report scheduled failure
+    # Grant for the reusable workflow: a called workflow can only keep or
+    # lower the caller's permissions, so the nested report job's issues:
+    # write needs this job-level grant.
+    permissions:
+      issues: write
     if: github.event_name == 'schedule' && failure()
     needs:
       - validate
