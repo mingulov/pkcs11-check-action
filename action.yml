@@ -158,6 +158,7 @@ runs:
         P11CA_PY: ${{ steps.py.outputs.python-path }}
         P11CA_VERSION: ${{ inputs.pkcs11-check-version }}
         P11CA_WORK_DIR: ${{ steps.prepare.outputs.work-dir }}
+        P11CA_LOG: ${{ steps.prepare.outputs.work-dir }}/logs/install.log
       run: |
         bash "$GITHUB_ACTION_PATH/scripts/pristine.sh" \
           bash "$GITHUB_ACTION_PATH/scripts/install.sh" "$P11CA_PY" "$P11CA_VERSION" "$P11CA_WORK_DIR/venv"
@@ -190,9 +191,12 @@ runs:
         P11CA_BIN: ${{ steps.install.outputs.bin }}
         P11CA_SOURCES: ${{ steps.vplan.outputs.sources }}
         P11CA_DATA_DIR: ${{ steps.vplan.outputs.data-dir }}
+        P11CA_LOG: ${{ steps.prepare.outputs.work-dir }}/logs/vectors.log
       run: |
+        mkdir -p "${P11CA_LOG%/*}"
         bash "$GITHUB_ACTION_PATH/scripts/pristine.sh" \
-          "$P11CA_VPY" "$GITHUB_ACTION_PATH/scripts/vectors.py" fetch
+          "$P11CA_VPY" "$GITHUB_ACTION_PATH/scripts/vectors.py" fetch 2>&1 | tee "$P11CA_LOG"
+        exit "${PIPESTATUS[0]}"
 
     - name: Save test vectors to cache
       id: vsave
@@ -216,6 +220,7 @@ runs:
         P11CA_ARGS: ${{ inputs.args }}
         P11CA_DATA_DIR: ${{ steps.vplan.outputs.data-dir }}
         P11CA_REPORT_DIR: ${{ steps.prepare.outputs.report-dir }}
+        P11CA_LOG: ${{ steps.prepare.outputs.work-dir }}/logs/doctor.log
         P11CA_DRY_RUN: ""
         P11CA_DRY_RUN_ENV: ""
       run: bash "$GITHUB_ACTION_PATH/scripts/run.sh" doctor
@@ -234,6 +239,7 @@ runs:
         P11CA_ARGS: ${{ inputs.args }}
         P11CA_DATA_DIR: ${{ steps.vplan.outputs.data-dir }}
         P11CA_REPORT_DIR: ${{ steps.prepare.outputs.report-dir }}
+        P11CA_LOG: ${{ steps.prepare.outputs.work-dir }}/logs/test.log
         P11CA_DRY_RUN: ""
         P11CA_DRY_RUN_ENV: ""
       run: bash "$GITHUB_ACTION_PATH/scripts/run.sh" test
@@ -285,6 +291,11 @@ runs:
       env:
         P11CA_PY: ${{ steps.py.outputs.python-path }}
         P11CA_REPORT_DIR: ${{ steps.prepare.outputs.report-dir }}
+        P11CA_WORK_DIR: ${{ steps.prepare.outputs.work-dir }}
+        P11CA_OUTCOME_INSTALL: ${{ steps.install.outcome }}
+        P11CA_OUTCOME_VFETCH: ${{ steps.vfetch.outcome }}
+        P11CA_OUTCOME_DOCTOR: ${{ steps.doctor.outcome }}
+        P11CA_OUTCOME_TEST: ${{ steps.test.outcome }}
         P11CA_EXIT_CODE: ${{ steps.test.outputs.exit-code }}
         P11CA_FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
         P11CA_MODULE: ${{ inputs.module }}

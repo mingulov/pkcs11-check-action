@@ -267,13 +267,58 @@ def missing_vectors(results_path: Path, requested: list[str]) -> list[str]:
     return [name for name in requested if name in absent]
 
 
-def doctor_tail(path: Path, lines: int = 40) -> str:
-    """Last `lines` lines of the doctor transcript, or '' when absent."""
+def log_tail(path: Path, lines: int = 20) -> str:
+    """Last `lines` lines of a phase log, or '' when missing/unreadable."""
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return ""
     return "\n".join(text.splitlines()[-lines:])
+
+
+def doctor_tail(path: Path, lines: int = 40) -> str:
+    """Last `lines` lines of the doctor transcript, or '' when absent."""
+    return log_tail(path, lines)
+
+
+_PHASE_LOGS = {
+    "install": "install.log",
+    "vectors": "vectors.log",
+    "doctor": "doctor.log",
+    "test": "test.log",
+    "selection": "test.log",
+}
+
+
+def _logs_dir(env: Mapping[str, str]) -> Path:
+    """Where the phase logs live ($work_dir/logs); never the cwd."""
+    return Path(env.get("P11CA_WORK_DIR") or os.devnull) / "logs"
+
+
+def failed_phase(env: Mapping[str, str]) -> str | None:
+    """First failed phase (install/vectors/doctor/test), or selection on 0 tests.
+
+    `selection` needs no failed outcome: run.sh exits 0 and records the tool's
+    code, so an empty selection (marker/match matched nothing) shows up only as
+    the `0 tests` marker run.sh appends to the test log.
+    """
+    if env.get("P11CA_OUTCOME_INSTALL") == "failure":
+        return "install"
+    if env.get("P11CA_OUTCOME_VFETCH") == "failure":
+        return "vectors"
+    if env.get("P11CA_OUTCOME_DOCTOR") == "failure":
+        return "doctor"
+    try:
+        selected_none = "0 tests" in (_logs_dir(env) / "test.log").read_text(
+            encoding="utf-8", errors="replace"
+        )
+    except OSError:
+        selected_none = False
+    if selected_none:
+        return "selection"
+    if env.get("P11CA_OUTCOME_TEST") == "failure":
+        return "test"
+    return None
 
 
 def _identity_config(identity_file: Path) -> str | None:
@@ -430,6 +475,8 @@ class SummaryContext:
     baseline_spec: str = ""
     reference_note: str = ""
     verdict: tuple[int, str] = (0, "")
+    failed_phase: str = ""
+    failed_tail: str = ""
 
 
 def _basename(path: str) -> str:
@@ -440,6 +487,18 @@ def _code(text: str) -> str:
     return "`" + text.replace("`", "") + "`"
 
 
+def _fence_for(text: str) -> str:
+    """A text fence longer than any backtick run in `text` (at least ````)."""
+    longest = run = 0
+    for char in text:
+        if char == "`":
+            run += 1
+            longest = max(longest, run)
+        else:
+            run = 0
+    return "`" * max(4, longest + 1)
+
+
 def build_summary(ctx: SummaryContext) -> str:
     """Markdown for $GITHUB_STEP_SUMMARY."""
     status = "PASS" if ctx.verdict[0] == 0 else "FAIL"
@@ -447,6 +506,15 @@ def build_summary(ctx: SummaryContext) -> str:
         out = [f"### pkcs11-check: {status} — {ctx.verdict[1]}", ""]
     else:
         out = [f"### pkcs11-check: {status}", ""]
+    if ctx.failed_phase:
+        out += [f"**Failed in: {ctx.failed_phase}**", ""]
+        if ctx.failed_phase == "selection":
+            out += ["0 tests selected: check `marker` and `match`", ""]
+        if ctx.failed_tail.strip():
+            fence = _fence_for(ctx.failed_tail)
+            out += [f"{fence}text", ctx.failed_tail, fence, ""]
+        else:
+            out += [f"{ctx.failed_phase} did not run (no log captured)", ""]
     if ctx.incomplete:
         out += [
             "> **Run incomplete:** some evidence could not be verified or was lost; "
@@ -610,6 +678,8 @@ def _summarize(env: Mapping[str, str]) -> int:
         )
     except OSError:
         baseline_text = ""
+    failed = failed_phase(env)
+    failed_tail = log_tail(_logs_dir(env) / _PHASE_LOGS[failed]) if failed else ""
     ctx = SummaryContext(
         result=result,
         exit_code=exit_code,
@@ -636,6 +706,8 @@ def _summarize(env: Mapping[str, str]) -> int:
         baseline_spec=baseline_spec,
         reference_note=(mismatch or _reference_note(env)) if baseline_spec else "",
         verdict=_decide_from_env(env),
+        failed_phase=failed or "",
+        failed_tail=failed_tail,
     )
 
     lines = [f"{key}={value}" for key, value in counts.items()]
@@ -647,6 +719,12 @@ def _summarize(env: Mapping[str, str]) -> int:
     ]
     _append(env.get("GITHUB_OUTPUT"), "\n".join(lines) + "\n")
 
+    if failed:
+        first = next(
+            (line for line in failed_tail.splitlines() if line.strip()),
+            f"{failed} did not run (no log captured)",
+        )
+        _annotate("error", f"pkcs11-check {failed}", first[:1000])
     level = "notice" if result == "pass" else "warning"
     _annotate(
         level,

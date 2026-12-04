@@ -537,3 +537,121 @@ def test_policy_and_summary_agree(monkeypatch, tmp_path, write_run, exit_code, f
         assert "PASS" in first
     else:
         assert "FAIL" in first
+
+
+# --- Task 2: the failed phase names itself (R1.2) ---
+
+
+@pytest.mark.parametrize(
+    ("outcomes", "want"),
+    [
+        ({"P11CA_OUTCOME_INSTALL": "failure"}, "install"),
+        ({"P11CA_OUTCOME_VFETCH": "failure"}, "vectors"),
+        ({"P11CA_OUTCOME_DOCTOR": "failure"}, "doctor"),
+        ({"P11CA_OUTCOME_TEST": "failure"}, "test"),
+        (
+            {
+                "P11CA_OUTCOME_INSTALL": "failure",
+                "P11CA_OUTCOME_VFETCH": "failure",
+                "P11CA_OUTCOME_DOCTOR": "failure",
+                "P11CA_OUTCOME_TEST": "failure",
+            },
+            "install",
+        ),
+        (
+            {"P11CA_OUTCOME_VFETCH": "failure", "P11CA_OUTCOME_TEST": "failure"},
+            "vectors",
+        ),
+        (
+            {"P11CA_OUTCOME_DOCTOR": "failure", "P11CA_OUTCOME_TEST": "failure"},
+            "doctor",
+        ),
+        ({}, None),
+        (
+            {
+                "P11CA_OUTCOME_INSTALL": "success",
+                "P11CA_OUTCOME_VFETCH": "skipped",
+                "P11CA_OUTCOME_DOCTOR": "success",
+                "P11CA_OUTCOME_TEST": "success",
+            },
+            None,
+        ),
+    ],
+)
+def test_failed_phase_order(tmp_path, outcomes, want):
+    env = {"P11CA_WORK_DIR": str(tmp_path), **outcomes}
+    assert report.failed_phase(env) == want
+
+
+def test_failed_phase_selection_zero_tests(tmp_path):
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    (logs / "test.log").write_text(
+        "tool output\n0 tests selected: check marker and match\n", encoding="utf-8"
+    )
+    env = {"P11CA_WORK_DIR": str(tmp_path), "P11CA_OUTCOME_TEST": "success"}
+    assert report.failed_phase(env) == "selection"
+    # An earlier failed phase still wins over the marker.
+    assert report.failed_phase(env | {"P11CA_OUTCOME_INSTALL": "failure"}) == "install"
+    # Without the marker, a successful test step is no failed phase.
+    (logs / "test.log").write_text("133 passed\n", encoding="utf-8")
+    assert report.failed_phase(env) is None
+    # The selection block points at marker and match.
+    text = report.build_summary(_ctx(failed_phase="selection", failed_tail="0 tests"))
+    assert "**Failed in: selection**" in text
+    assert "0 tests selected: check `marker` and `match`" in text
+
+
+def test_summary_shows_install_tail(monkeypatch, tmp_path, capsys):
+    work = tmp_path / "work"
+    (work / "logs").mkdir(parents=True)
+    (work / "logs" / "install.log").write_text(
+        "\nERROR: No matching distribution found for pkcs11-check==9.9.9\n",
+        encoding="utf-8",
+    )
+    _, summary = _env(
+        monkeypatch, tmp_path, P11CA_EXIT_CODE="", P11CA_WORK_DIR=str(work),
+        P11CA_OUTCOME_INSTALL="failure",
+    )
+    assert report.main(["summarize"]) == 0
+    lines = summary.read_text(encoding="utf-8").splitlines()
+    assert lines[0].startswith("### pkcs11-check: FAIL")
+    assert lines[2] == "**Failed in: install**"
+    assert "ERROR: No matching distribution found for pkcs11-check==9.9.9" in lines
+    assert "````text" in lines
+    out = capsys.readouterr().out
+    assert (
+        "::error title=pkcs11-check install::"
+        "ERROR: No matching distribution found for pkcs11-check==9.9.9" in out
+    )
+
+
+def test_summary_tail_is_fenced_and_bounded(tmp_path):
+    log = tmp_path / "big.log"
+    log.write_text("".join(f"line {i}\n" for i in range(500)), encoding="utf-8")
+    assert report.log_tail(log).splitlines() == [f"line {i}" for i in range(480, 500)]
+    assert report.log_tail(tmp_path / "missing.log") == ""
+    text = report.build_summary(_ctx(failed_phase="test", failed_tail="first\n```\nlast"))
+    lines = text.splitlines()
+    opener = lines.index("````text")
+    closer = lines.index("````", opener + 1)
+    assert "```" in lines[opener + 1 : closer]
+    nastier = report.build_summary(_ctx(failed_phase="test", failed_tail="````evil"))
+    assert "`````text" in nastier.splitlines()
+
+
+@pytest.mark.parametrize("content", [None, ""])
+def test_summary_missing_log_says_not_run(monkeypatch, tmp_path, capsys, content):
+    work = tmp_path / "work"
+    (work / "logs").mkdir(parents=True)
+    if content is not None:
+        (work / "logs" / "install.log").write_text(content, encoding="utf-8")
+    _, summary = _env(
+        monkeypatch, tmp_path, P11CA_EXIT_CODE="", P11CA_WORK_DIR=str(work),
+        P11CA_OUTCOME_INSTALL="failure",
+    )
+    assert report.main(["summarize"]) == 0
+    text = summary.read_text(encoding="utf-8")
+    assert "**Failed in: install**" in text
+    assert "did not run" in text
+    assert "::error title=pkcs11-check install::" in capsys.readouterr().out
