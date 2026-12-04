@@ -211,6 +211,17 @@ def test_user_facing_docs_claim_no_lost_coverage():
     assert bad == []
 
 
+def test_security_and_contributing_exist():
+    for name in ("SECURITY.md", "CONTRIBUTING.md"):
+        assert (ROOT / name).read_text(encoding="utf-8").strip()
+
+
+def test_changelog_single_unreleased_section():
+    lines = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").splitlines()
+    headings = [line for line in lines if line.startswith("## ") and "(unreleased)" in line]
+    assert len(headings) == 1
+
+
 def test_release_evidence_example_least_privilege():
     doc = yaml.safe_load((ROOT / "examples" / "release-evidence.yml").read_text(encoding="utf-8"))
     top = doc.get("permissions") or {}

@@ -1,42 +1,12 @@
 # Changelog
 
-## v1.1.0 (unreleased)
-
-Comparisons over time, release evidence, and an early warning for tool changes.
-
-### Added
-
-- `baseline` keywords: `branch` / `branch:<name>` compare with the same check's report from
-  the target (or named) branch's latest trusted run; `release` / `release:<glob>` with the
-  newest matching release (a report attached to the release first, then the tag's run). A
-  missing reference, one that cannot be compared, or an identity shared by two reports in the
-  reference run is a warning and does not gate. Needs `permissions: actions: read`.
-- `identity` output: a stable identity per check (job, OS, architecture, inputs, the matrix
-  leg's values, call). Default artifact names now start with it:
-  `pkcs11-check-<identity>--<unique>`.
-- `attach` sub-action (`mingulov/pkcs11-check-action/attach@v1`): store a report on a GitHub
-  Release as `pkcs11-check-<identity>.zip`.
-- Examples: compare over time, release evidence.
-
-### Changed
-
-- A baseline made by a different pkcs11-check version is still compared and shown, but no
-  longer gates.
-- The install step fails clearly for pkcs11-check older than 0.3.2.
-- Default artifact names changed shape (see `identity`); set `artifact-name` if another job
-  downloads the report by a fixed name.
-
-### Project
-
-- Weekly canary against pkcs11-check `main`; CI cancels superseded pull-request runs, runs
-  weekly, and shares one SoftHSM token setup.
-
 ## v1.0.0 (unreleased)
 
 First stable release: a small action around a smart tool. The action wires pkcs11-check into a
-job; testing logic stays in the tool.
+job; testing logic stays in the tool. Comparisons over time, release evidence, and an early
+warning for tool changes.
 
-### Breaking changes
+### Changed since the prototype
 
 - **Report directory moved** from `./pkcs11-check-results` in the workspace to a per-call
   directory under `RUNNER_TEMP`. Use the `report-dir` output instead of a hardcoded path.
@@ -69,8 +39,18 @@ job; testing logic stays in the tool.
 - Job summary: failing tests from test records only (deduplicated), crashed and timed-out units,
   doctor output when setup fails, baseline excerpt, vectors line, incomplete-run banner.
 - An `--interface` / `-i` value in `args` is also passed to `doctor`.
+- `baseline` keywords: `branch` / `branch:<name>` compare with the same check's report from
+  the target (or named) branch's latest trusted run; `release` / `release:<glob>` with the
+  newest matching release (a report attached to the release first, then the tag's run). A
+  missing reference, one that cannot be compared, or an identity shared by two reports in the
+  reference run is a warning and does not gate. Needs `permissions: actions: read`.
+- `identity` output: a stable identity per check (job, OS, architecture, inputs, the matrix
+  leg's values, call). Default artifact names now start with it:
+  `pkcs11-check-<identity>--<unique>`.
+- `attach` sub-action (`mingulov/pkcs11-check-action/attach@v1`): store a report on a GitHub
+  Release as `pkcs11-check-<identity>.zip`.
 - Scenario examples: smoke, build your own, two backends, nightly KATs, baseline gate,
-  self-hosted HSM, PIN-less NSS, multi-OS.
+  self-hosted HSM, PIN-less NSS, multi-OS, compare over time, release evidence.
 
 ### Changed
 
@@ -81,6 +61,11 @@ job; testing logic stays in the tool.
   dir, explicit `artifact-name` values may only contain letters, digits, `.`, `_` and `-`,
   and a reference report from another check (same name, different leg or inputs) is never
   compared — findings then do not gate.
+- A baseline made by a different pkcs11-check version is still compared and shown, but no
+  longer gates.
+- The install step fails clearly for pkcs11-check older than 0.3.2.
+- Default artifact names changed shape (see `identity`); set `artifact-name` if another job
+  downloads the report by a fixed name.
 
 ### Fixed
 
@@ -100,3 +85,5 @@ job; testing logic stays in the tool.
 - Logic moved from inline YAML to unit-tested `scripts/`; actions pinned to commit SHAs,
   least-privilege workflow permissions, Dependabot, actionlint, zizmor, shellcheck and ruff in
   CI.
+- Weekly canary against pkcs11-check `main`; CI cancels superseded pull-request runs, runs
+  weekly, and shares one SoftHSM token setup.

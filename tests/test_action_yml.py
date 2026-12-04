@@ -239,6 +239,11 @@ def test_prepare_hashes_the_matrix_leg():
     assert prepare["env"]["P11CA_LEG"] == "${{ toJSON(matrix) }}"
 
 
+def test_description_under_125_chars():
+    # The Marketplace truncates long descriptions; keep ours short.
+    assert len(ACTION["description"]) < 125
+
+
 def test_prepare_hashes_fetch_data_and_whether_so_pin_is_set():
     prepare = next(s for s in STEPS if s.get("id") == "prepare")
     assert prepare["env"]["P11CA_FETCH_DATA"] == "${{ inputs.fetch-data }}"

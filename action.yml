@@ -1,5 +1,5 @@
 name: pkcs11-check
-description: Run pkcs11-check (broad, vendor-neutral PKCS#11 behavioral test client) against a PKCS#11 module and upload the machine-readable report
+description: "Test a PKCS#11 module (HSM, token, KMS, PQC) in CI with pkcs11-check: report, gate on regressions, compare."
 author: Denis Mingulov
 branding:
   icon: shield
