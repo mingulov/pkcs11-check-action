@@ -880,3 +880,68 @@ def test_missing_actions_read_is_error_annotation_but_exit_0(
     err = capsys.readouterr().out
     assert "::error title=pkcs11-check reference::" in err
     assert "actions: read" in err
+
+
+# --- Task 5: per-call headers and a PIN-less notice (R1.6, R1.7) ---
+
+
+@pytest.mark.parametrize(
+    ("call", "artifact", "module", "want"),
+    [
+        ("1", "provider-new", "/w/build/libfoo.so",
+         "#### pkcs11-check call 1: provider-new"),
+        ("2", "", "/w/build/libfoo.so", "#### pkcs11-check call 2: libfoo.so"),
+    ],
+)
+def test_header_has_call_number_and_name(monkeypatch, tmp_path, write_run, call, artifact,
+                                         module, want):
+    write_run(tmp_path, summary={"passed": 1, "total": 1})
+    _, summary = _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="0", P11CA_PIN_SET="true",
+                      P11CA_CALL=call, P11CA_ARTIFACT_NAME=artifact, P11CA_MODULE=module)
+    assert report.main(["summarize"]) == 0
+    headers = [line for line in summary.read_text(encoding="utf-8").splitlines()
+               if line.startswith("#### pkcs11-check call ")]
+    assert headers == [want]
+
+
+def test_two_calls_same_module_distinct_headers():
+    first = report.build_summary(_ctx(call_number="1", module="/w/libfoo.so"))
+    second = report.build_summary(_ctx(call_number="2", module="/w/libfoo.so"))
+    headers = [
+        [line for line in text.splitlines() if line.startswith("#### pkcs11-check call ")]
+        for text in (first, second)
+    ]
+    assert headers == [
+        ["#### pkcs11-check call 1: libfoo.so"],
+        ["#### pkcs11-check call 2: libfoo.so"],
+    ]
+
+
+NOTICE = (
+    "> **PIN-less run:** empty `pin` input and no job `P11TEST_PIN`; "
+    "login-dependent tests skip."
+)
+
+
+@pytest.mark.parametrize(("pin_set", "job_pin_set"), [("false", "false"), ("", "")])
+def test_pinless_notice(monkeypatch, tmp_path, write_run, pin_set, job_pin_set):
+    write_run(tmp_path, summary={"passed": 1, "total": 1})
+    _, summary = _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="0",
+                      P11CA_PIN_SET=pin_set, P11CA_JOB_PIN_SET=job_pin_set)
+    assert report.main(["summarize"]) == 0
+    text = summary.read_text(encoding="utf-8")
+    assert NOTICE in text
+    assert len([line for line in text.splitlines() if "PIN-less run" in line]) == 1
+
+
+@pytest.mark.parametrize(
+    ("pin_set", "job_pin_set"),
+    [("false", "true"), ("", "true"), ("true", "false"), ("true", ""), ("true", "true")],
+)
+def test_no_pinless_notice_when_job_pin_set(monkeypatch, tmp_path, write_run, pin_set,
+                                            job_pin_set):
+    write_run(tmp_path, summary={"passed": 1, "total": 1})
+    _, summary = _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="0",
+                      P11CA_PIN_SET=pin_set, P11CA_JOB_PIN_SET=job_pin_set)
+    assert report.main(["summarize"]) == 0
+    assert "PIN-less run" not in summary.read_text(encoding="utf-8")

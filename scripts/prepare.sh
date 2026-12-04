@@ -129,8 +129,13 @@ else
 fi
 printf 'identity=%s\nconfig=%s\n' "$identity" "$cfg" >"$report_dir/identity.txt"
 
+# Whether the caller's job sets P11TEST_PIN. Presence only: ${var+x} expands to
+# "x" or nothing, so the value itself is never read, logged or persisted.
+if [ -n "${P11TEST_PIN+x}" ]; then job_pin_set=true; else job_pin_set=false; fi
+
 {
   echo "invocation=$n"
+  echo "job-pin-set=$job_pin_set"
   echo "work-dir=$work_dir"
   echo "report-dir=$report_dir"
   echo "artifact-name=$artifact"
