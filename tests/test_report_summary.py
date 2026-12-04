@@ -485,3 +485,55 @@ def test_main_policy_unusable_found_reference_passes(monkeypatch, tmp_path, caps
          P11CA_REFERENCE_NOTE="main run #6")
     assert report.main(["policy"]) == 0
     assert "not gating" in capsys.readouterr().out
+
+
+def test_summary_first_line_is_verdict_pass(monkeypatch, tmp_path, write_run):
+    write_run(tmp_path, summary={"passed": 1, "total": 1})
+    _, summary = _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="0",
+                      P11CA_FAIL_ON_FINDINGS="true")
+    assert report.main(["summarize"]) == 0
+    first = summary.read_text(encoding="utf-8").splitlines()[0]
+    assert first.startswith("### pkcs11-check: PASS")
+    assert "—" in first and "clean" in first
+
+
+def test_summary_first_line_is_verdict_fail_with_reason(monkeypatch, tmp_path, write_run):
+    write_run(tmp_path, summary={"failed": 1, "total": 1},
+              records=[make_test_report("a::x", "failed")])
+    _, summary = _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1",
+                      P11CA_FAIL_ON_FINDINGS="true")
+    assert report.main(["summarize"]) == 0
+    first = summary.read_text(encoding="utf-8").splitlines()[0]
+    assert "FAIL" in first
+    assert "findings (fail-on-findings is true)" in first
+
+
+@pytest.mark.parametrize(
+    ("exit_code", "fail", "baseline_exit"),
+    [
+        ("0", "true", None),
+        ("1", "true", None),
+        ("1", "false", None),
+        ("1", "auto", None),
+        ("1", "true", "1"),
+        ("1", "true", "0"),
+    ],
+)
+def test_policy_and_summary_agree(monkeypatch, tmp_path, write_run, exit_code, fail,
+                                  baseline_exit):
+    write_run(tmp_path, summary={"failed": 1, "total": 1})
+    extra: dict[str, str] = {"P11CA_EXIT_CODE": exit_code, "P11CA_FAIL_ON_FINDINGS": fail}
+    if baseline_exit is not None:
+        base = tmp_path / "base.json"
+        base.write_text(json.dumps({"summary": {"total": 1}, "units": []}), encoding="utf-8")
+        extra["P11CA_BASELINE"] = str(base)
+        extra["P11CA_BASELINE_EXIT"] = baseline_exit
+    _, summary = _env(monkeypatch, tmp_path, **extra)
+    verdict_code, _ = report._decide_from_env(dict(os.environ))
+    assert verdict_code == report.main(["policy"])
+    assert report.main(["summarize"]) == 0
+    first = summary.read_text(encoding="utf-8").splitlines()[0]
+    if verdict_code == 0:
+        assert "PASS" in first
+    else:
+        assert "FAIL" in first
