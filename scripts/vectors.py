@@ -12,8 +12,10 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
+import threading
 import time
 import tomllib
 from collections.abc import Callable, Iterator, Mapping
@@ -71,7 +73,7 @@ def cache_key(runner_os: str, source: str, pin: str) -> str:
     wherever the run keeps its data dir), no other source's pin (a pin move
     elsewhere never invalidates this source's entry).
     """
-    return f"pkcs11-check-vectors-v1-{runner_os}-{source}-{pin}"
+    return f"pkcs11-check-vectors-v2-{runner_os}-{source}-{pin}"
 
 
 # How old a lock without a readable pid file must be before it is stale. The
@@ -81,6 +83,18 @@ def cache_key(runner_os: str, source: str, pin: str) -> str:
 _STALE_AFTER_S = 60
 # Poll interval while waiting for a held lock.
 _POLL_S = 0.5
+
+# Lock dirs currently held by THIS process, by absolute path. Threads of one
+# process share a pid, so the pid file alone cannot tell "another thread of
+# ours holds it" (wait) from "a leftover file with our pid" (stale): the
+# in-process set disambiguates, and the own-pid takeover only fires when no
+# thread here holds the lock.
+_HELD_LOCKS: set[Path] = set()
+_HELD_GUARD = threading.Lock()
+
+
+def _held_key(lock_dir: Path) -> Path:
+    return Path(os.path.abspath(lock_dir))
 
 
 def _win32_pid_alive(pid: int) -> bool:
@@ -147,34 +161,75 @@ def _pid_alive(pid: int) -> bool:
     return True
 
 
+def _parse_owner(pid_text: str) -> tuple[str, int] | None:
+    """(hostname, pid) from pid-file content, or None when it is missing, a
+    legacy bare pid (from before hostnames were recorded), or otherwise
+    unparsable. Never raises."""
+    lines = pid_text.strip().splitlines()
+    if len(lines) != 2 or not lines[0].strip():
+        return None
+    try:
+        return (lines[0].strip(), int(lines[1].strip()))
+    except ValueError:
+        return None
+
+
+def _owner_is_stale(lock_dir: Path, pid_text: str) -> bool:
+    """True when the given pid-file content proves the lock is abandoned."""
+    owner = _parse_owner(pid_text)
+    if owner is None:
+        # No (or legacy/unparsable) pid file: the age rule. The mkdir-to-pid
+        # gap is two adjacent syscalls, so anything this old is a crashed
+        # acquire, never a slow writer.
+        try:
+            age = time.time() - lock_dir.stat().st_mtime
+        except OSError:
+            return True  # vanished mid-check; retry the mkdir
+        return age >= _STALE_AFTER_S
+    host, pid = owner
+    if host != socket.gethostname():
+        # A foreign hostname: NEVER stale via the pid. Pid numbers are
+        # meaningless across hosts, so there is no safe prompt takeover — wait
+        # for the deadline (fail-safe direction).
+        return False
+    if pid == os.getpid():
+        # Our own pid: stale — UNLESS another thread of this process holds the
+        # lock right now (threads share our pid, so the file may name a live
+        # holder that is us). A leftover with our pid and no in-process holder
+        # is a crashed acquire: take it over.
+        with _HELD_GUARD:
+            if _held_key(lock_dir) in _HELD_LOCKS:
+                return False
+        return True
+    return not _pid_alive(pid)
+
+
 def _take_over_stale_lock(lock_dir: Path, pid_file: Path) -> bool:
     """Remove the lock dir when it is provably stale; True means retry mkdir.
 
-    Dead owner pid: stale at once, whatever the mtime — a dead owner can no
-    longer write. No (or unparsable) pid file: stale only once older than
+    Same-host dead owner pid: stale at once, whatever the mtime — a dead owner
+    can no longer write. The owner's own pid: stale too (see _owner_is_stale).
+    A foreign hostname: never stale via the pid — wait for the deadline. No
+    (or legacy/unparsable) pid file: stale only once older than
     _STALE_AFTER_S, so a holder between mkdir and the pid write is never
-    robbed. A live owner pid: never stale. The pid is re-read just before
-    removal, so a rival that took over first is waited on instead; two rivals
-    taking over within the same few syscalls of each other is a theoretical
-    race this mkdir+pid design cannot close (normal acquisition is race-free
-    through mkdir atomicity), accepted: takeovers only happen after a crash.
+    robbed. A live owner pid: never stale. The pid file is re-read just before
+    removal, so a rival that took over first is waited on instead, and a pid
+    reused between the two reads is waited on instead; two rivals taking over
+    within the same few syscalls of each other is a theoretical race this
+    mkdir+pid design cannot close (normal acquisition is race-free through
+    mkdir atomicity), accepted: takeovers only happen after a crash.
+
+    Residual, accepted as exotic: hosts that share a data dir while sharing a
+    hostname but NOT a pid namespace (e.g. k8s pods mounting one volume, if
+    their hostnames ever coincide) can misread liveness — the probe only sees
+    this namespace. Pod hostnames normally differ, so this needs deliberate
+    effort to hit.
     """
     try:
         pid_text = pid_file.read_text(encoding="utf-8").strip()
     except OSError:
         pid_text = ""
-    try:
-        pid = int(pid_text)
-    except ValueError:
-        pid = None
-    if pid is None:
-        try:
-            age = time.time() - lock_dir.stat().st_mtime
-        except OSError:
-            return True  # vanished mid-check; retry the mkdir
-        if age < _STALE_AFTER_S:
-            return False
-    elif _pid_alive(pid):
+    if not _owner_is_stale(lock_dir, pid_text):
         return False
     try:
         fresh = pid_file.read_text(encoding="utf-8").strip()
@@ -182,23 +237,24 @@ def _take_over_stale_lock(lock_dir: Path, pid_file: Path) -> bool:
         fresh = ""
     if fresh != pid_text:
         return False  # someone else acted since; wait on them instead
-    if fresh:
-        try:
-            alive = _pid_alive(int(fresh))
-        except ValueError:
-            alive = False
-        if alive:
-            return False  # pid reused between the two reads; wait instead
+    if fresh and not _owner_is_stale(lock_dir, fresh):
+        return False  # pid reused between the two reads; wait instead
     shutil.rmtree(lock_dir, ignore_errors=True)
     return True
 
 
 def _holder_suffix(pid_file: Path) -> str:
     try:
-        pid = pid_file.read_text(encoding="utf-8").strip()
+        pid_text = pid_file.read_text(encoding="utf-8").strip()
     except OSError:
         return ""
-    return f" (held by pid {pid})" if pid else ""
+    if not pid_text:
+        return ""
+    owner = _parse_owner(pid_text)
+    if owner is None:
+        return f" (locked by {pid_text.splitlines()[0]})"
+    host, pid = owner
+    return f" (held by pid {pid} on {host})"
 
 
 def _release_lock(lock_dir: Path, pid_file: Path, me: str) -> None:
@@ -225,19 +281,27 @@ def data_lock(path: Path, timeout_s: int = 600) -> Iterator[None]:
     itself) take no lock: a torn read only marks a source stale, and the fetch
     re-checks under the lock before downloading.
 
-    The lock is the sibling directory "<path>.lock" (mkdir is atomic), holding
-    a pid file with the owner's pid; see _take_over_stale_lock for when a
-    leftover lock is taken over. Raises TimeoutError naming path when the lock
-    is still held after timeout_s.
+    The lock is the directory "<path>/.p11ca.lock" inside the data dir itself
+    (mkdir is atomic), holding a pid file with the owner's hostname and pid;
+    see _take_over_stale_lock for when a leftover lock is taken over. Inside,
+    not beside: persistent data dirs often sit under a root-owned parent
+    (e.g. PKCS11_CHECK_DATA_DIR=/opt/vectors), where a sibling lock would die
+    with PermissionError. The per-source cache paths name explicit source
+    subdirs, so the lock file can never be saved into (or restored from) a
+    cache entry. Raises TimeoutError naming path when the lock is still held
+    after timeout_s.
     """
-    lock_dir = Path(str(path) + ".lock")
+    lock_dir = path / ".p11ca.lock"
     pid_file = lock_dir / "pid"
-    me = str(os.getpid())
+    me = f"{socket.gethostname()}\n{os.getpid()}"
+    held = _held_key(lock_dir)
     deadline = time.monotonic() + timeout_s
     while True:
         with contextlib.suppress(FileExistsError):
             lock_dir.mkdir()
             pid_file.write_text(me, encoding="utf-8")
+            with _HELD_GUARD:
+                _HELD_LOCKS.add(held)
             break
         # The takeover path shares the deadline check + sleep below: a takeover
         # whose rmtree persistently fails (foreign-owned stale lock, read-only
@@ -255,6 +319,8 @@ def data_lock(path: Path, timeout_s: int = 600) -> Iterator[None]:
     try:
         yield
     finally:
+        with _HELD_GUARD:
+            _HELD_LOCKS.discard(held)
         _release_lock(lock_dir, pid_file, me)
 
 
@@ -266,23 +332,60 @@ def default_data_dir(env: Mapping[str, str]) -> Path:
     return Path.home() / ".local" / "share" / "pkcs11-check" / "data"
 
 
-# Bridge until pkcs11-check#132: replace with fetch-data --status --output json
-def stale_sources(
-    data_dir: Path, sources: list[str], manifest: Mapping[str, Mapping[str, object]]
-) -> list[str]:
-    """Sources whose directory is missing or whose recorded commit is not the pin."""
+# Name of the pin record _fetch writes into every downloaded source dir. Each
+# cache entry carries its own record, so freshness never depends on the shared
+# versions.json (restored entries would clobber each other's rows).
+_PIN_FILENAME = ".p11ca-pin"
+
+
+def merge_restored_pins(data_dir: Path, sources: list[str]) -> None:
+    """Copy restored per-source pins into versions.json (requested rows only).
+
+    Cache restores land as bare subdir+pin pairs with no versions.json; the
+    tool still reads versions.json, so merge each requested source's pin
+    record back into it. Rows of unrequested sources are left untouched, and
+    nothing is written when no requested source has a pin record.
+    """
+    pins: dict[str, str] = {}
+    for name in sources:
+        try:
+            pin = (data_dir / name / _PIN_FILENAME).read_text(encoding="utf-8").strip()
+        except (OSError, ValueError):
+            continue
+        if pin:
+            pins[name] = pin
+    if not pins:
+        return
+    versions_file = data_dir / "versions.json"
     try:
-        recorded = json.loads((data_dir / "versions.json").read_text(encoding="utf-8"))
+        recorded = json.loads(versions_file.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         recorded = {}
     if not isinstance(recorded, dict):
         recorded = {}
+    for name, pin in pins.items():
+        recorded[name] = {"commit": pin}
+    versions_file.write_text(json.dumps(recorded, sort_keys=True), encoding="utf-8")
+
+
+# Bridge until pkcs11-check#132: replace with fetch-data --status --output json
+def stale_sources(
+    data_dir: Path, sources: list[str], manifest: Mapping[str, Mapping[str, object]]
+) -> list[str]:
+    """Sources whose directory is missing or whose pin record is not the pin.
+
+    Staleness is decided by pin equality with the manifest pin; the shared
+    versions.json plays no part (see merge_restored_pins). A present source
+    WITHOUT its pin file is treated as not-present and re-downloaded.
+    """
     stale = []
     for name in sources:
-        entry = recorded.get(name)
-        got = entry.get("commit") if isinstance(entry, dict) else None
         pinned = manifest.get(name, {}).get("commit")
-        if not (data_dir / name).is_dir() or got is None or got != pinned:
+        try:
+            pin = (data_dir / name / _PIN_FILENAME).read_text(encoding="utf-8").strip()
+        except (OSError, ValueError):
+            pin = ""
+        if not pin or pin != pinned or not (data_dir / name).is_dir():
             stale.append(name)
     return stale
 
@@ -354,6 +457,7 @@ def _fetch(env: Mapping[str, str]) -> int:
     manifest = load_manifest(manifest_path())
     sources = env.get("P11CA_SOURCES", "").split()
     data_dir = Path(env.get("P11CA_DATA_DIR", ""))
+    merge_restored_pins(data_dir, sources)
     stale = stale_sources(data_dir, sources, manifest)
     if not stale:
         _write_outputs(env, {"vectors": "restored"})
@@ -364,12 +468,19 @@ def _fetch(env: Mapping[str, str]) -> int:
             # Another leg may have fetched while we waited: re-check under the
             # lock so only one leg downloads, and a leg that downloaded nothing
             # reports restored (nothing new to save) rather than fetched.
+            merge_restored_pins(data_dir, sources)
             stale = stale_sources(data_dir, sources, manifest)
             if not stale:
                 _write_outputs(env, {"vectors": "restored"})
                 return 0
             failed = fetch_sources(env.get("P11CA_BIN", "pkcs11-check"), stale, data_dir)
-    except TimeoutError as exc:
+            for name in stale:
+                if name not in failed:
+                    (data_dir / name / _PIN_FILENAME).write_text(
+                        str(manifest.get(name, {}).get("commit")), encoding="utf-8"
+                    )
+            merge_restored_pins(data_dir, sources)
+    except (TimeoutError, OSError) as exc:
         print(f"::error::fetch-data: {exc}", flush=True)
         return 1
     if failed:

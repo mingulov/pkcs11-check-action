@@ -212,11 +212,12 @@ def test_vector_cache_wiring():
         for step in (restore, save):
             # Stable path: the restore target is the same data dir the run
             # reads (doctor/test get it from the same output), so a cache hit
-            # lands exactly where the tool looks; per-source subdir keeps each
-            # source's entry valid independent of the others.
+            # lands exactly where the tool looks; the bare per-source subdir
+            # (carrying its own .p11ca-pin record) keeps each source's entry
+            # valid independent of the others, with no shared versions.json
+            # for restores to clobber.
             assert step["with"]["path"].splitlines() == [
                 "${{ steps.vplan.outputs.data-dir }}/" + name,
-                "${{ steps.vplan.outputs.data-dir }}/versions.json",
             ]
             assert step["with"]["key"] == (
                 "${{ fromJSON(steps.vplan.outputs.keys)['" + name + "'] }}"
