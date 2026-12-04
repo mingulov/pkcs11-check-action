@@ -75,6 +75,24 @@ jobs:
       - name: Test
         run: pytest -q
 
+  unit-macos:
+    # Shell unit tests under macOS /bin/bash 3.2 (RM.3): the scripts must stay
+    # Bash 3.2 and BSD-tool compatible, so this leg runs the whole shell file
+    # with P11CA_TEST_BASH instead of skipping tool-dependent tests.
+    name: Shell unit tests under macOS Bash 3.2
+    runs-on: macos-latest
+    env:
+      P11CA_TEST_BASH: /bin/bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install test tooling
+        run: python -m pip install --quiet pytest ruff pyyaml pkcs11-check
+      - name: Test
+        run: pytest -q tests/test_shell.py
+
   usage-errors:
     # Usage errors fail loudly. Inputs reach the shell only through env: a PIN full of
     # shell metacharacters and a module path containing a space must arrive verbatim.
@@ -720,6 +738,7 @@ jobs:
     needs:
       - validate
       - unit
+      - unit-macos
       - usage-errors
       - no-leaks
       - matrix-names

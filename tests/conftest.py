@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -13,6 +14,15 @@ SCRIPTS = ROOT / "scripts"
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 sys.path.insert(0, str(SCRIPTS))
+
+
+def shell_under_test() -> str:
+    """Interpreter the shell tests run scripts under.
+
+    P11CA_TEST_BASH overrides the default so CI can run the same tests
+    under macOS /bin/bash 3.2.
+    """
+    return os.environ.get("P11CA_TEST_BASH", "bash")
 
 
 def _write_run(
