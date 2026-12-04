@@ -67,7 +67,8 @@ jobs:
             *-*) extra="--prerelease" ;;
             *) extra="" ;;
           esac
-          gh release create "$TAG" --draft $extra --verify-tag --generate-notes
+          # Skip this step if your release process already creates the draft.
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --draft $extra --verify-tag --generate-notes
 
       - uses: mingulov/pkcs11-check-action/attach@v1
         with:
