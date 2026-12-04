@@ -374,7 +374,10 @@ jobs:
         if: always()
         env:
           VECTORS: ${{ steps.reuse.outputs.vectors }}
-        run: test "$VECTORS" = restored || { echo "::error::vectors='$VECTORS', want restored"; exit 1; }
+          TOOL_REUSED: ${{ steps.reuse.outputs.tool-reused }}
+        run: |
+          test "$VECTORS" = restored || { echo "::error::vectors='$VECTORS', want restored"; exit 1; }
+          test "$TOOL_REUSED" = true || { echo "::error::tool-reused='$TOOL_REUSED', want true (install: reused)"; exit 1; }
 
   baseline:
     # Baseline gating (main action) and the compare sub-action, from one reference run.

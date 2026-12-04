@@ -1,0 +1,253 @@
+"""Tool venv cache key, reuse gate, and plan/check CLI (scripts/toolcache.py)."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+import toolcache
+
+KEY_RE = re.compile(r"^p11ca-tool-[a-z0-9-]+-[a-z0-9-]+-py\d+\.\d+-[0-9a-f]{16}$")
+
+
+def key(**overrides) -> str:
+    args = {
+        "os": "Linux", "arch": "X64", "py_version": "3.13",
+        "tool_spec": "pkcs11-check", "resolved_hash": "abc123",
+    } | overrides
+    return toolcache.cache_key(
+        args["os"], args["arch"], args["py_version"], args["tool_spec"],
+        args["resolved_hash"],
+    )
+
+
+def test_key_has_no_path(tmp_path):
+    got = key()
+    assert "/" not in got and "\\" not in got
+    assert str(tmp_path) not in got
+    assert KEY_RE.fullmatch(got), got
+
+
+def test_key_changes_with_tool_version():
+    assert key(tool_spec="pkcs11-check==0.3.2") != key(tool_spec="pkcs11-check==0.3.3")
+    assert key(tool_spec="pkcs11-check") != key(tool_spec="pkcs11-check==0.3.2")
+
+
+def test_key_changes_with_python_minor():
+    assert key(py_version="3.12") != key(py_version="3.13")
+    assert key(py_version="3.13.1") == key(py_version="3.13.5")
+
+
+def test_key_changes_with_os_arch_and_resolved_hash():
+    assert key(os="Linux") != key(os="macOS")
+    assert key(arch="X64") != key(arch="ARM64")
+    assert key(resolved_hash="aaa") != key(resolved_hash="bbb")
+
+
+def test_key_formula_is_pinned():
+    digest = hashlib.sha256(b"pkcs11-check==0.3.2deadbeef").hexdigest()[:16]
+    assert key(
+        os="Linux", arch="X64", py_version="3.13.1",
+        tool_spec="pkcs11-check==0.3.2", resolved_hash="deadbeef",
+    ) == f"p11ca-tool-linux-x64-py3.13-{digest}"
+
+
+def test_tool_spec_forms():
+    assert toolcache.tool_spec("") == "pkcs11-check"
+    assert toolcache.tool_spec("latest") == "pkcs11-check"
+    assert toolcache.tool_spec("0.3.2") == "pkcs11-check==0.3.2"
+
+
+def test_tool_spec_rejects_shell_metachars():
+    for bad in ("0.3.2; rm -rf /", "a b", "x|y", "$(id)", "a'b"):
+        with pytest.raises(ValueError, match="must be 'latest'"):
+            toolcache.tool_spec(bad)
+
+
+def test_py_minor_forms():
+    assert toolcache.py_minor("3.13") == "3.13"
+    assert toolcache.py_minor("3.13.1") == "3.13"
+    assert toolcache.py_minor("Python 3.12.0") == "3.12"
+    for bad in ("", "3", "abc", "Python"):
+        with pytest.raises(ValueError):
+            toolcache.py_minor(bad)
+
+
+def test_venv_python_windows_layout(tmp_path, monkeypatch):
+    monkeypatch.setenv("RUNNER_OS", "Windows")
+    assert toolcache.venv_python(tmp_path) == tmp_path / "Scripts" / "python.exe"
+    monkeypatch.setenv("RUNNER_OS", "Linux")
+    assert toolcache.venv_python(tmp_path) == tmp_path / "bin" / "python"
+
+
+def write_venv_python(venv: Path, version: str) -> Path:
+    interp = venv / "bin" / "python"
+    interp.parent.mkdir(parents=True, exist_ok=True)
+    interp.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = "-V" ]; then echo "Python 3.13.1"; exit 0; fi\n'
+        f'if [ "$1" = "-c" ]; then echo "{version}"; exit 0; fi\n'
+        "exit 9\n",
+        encoding="utf-8",
+    )
+    interp.chmod(interp.stat().st_mode | stat.S_IEXEC)
+    return interp
+
+
+def test_venv_ok_false_when_interpreter_missing(tmp_path):
+    assert toolcache.venv_ok(tmp_path / "no-such-venv", "0.3.2") is False
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert toolcache.venv_ok(empty, "0.3.2") is False
+
+
+def test_venv_ok_true_for_live_venv(tmp_path):
+    venv = tmp_path / "venv"
+    write_venv_python(venv, "0.3.2")
+    assert toolcache.venv_ok(venv, "0.3.2") is True
+
+
+def test_venv_ok_false_when_not_executable(tmp_path):
+    venv = tmp_path / "venv"
+    interp = write_venv_python(venv, "0.3.2")
+    interp.chmod(0o644)
+    assert toolcache.venv_ok(venv, "0.3.2") is False
+
+
+def test_venv_ok_false_on_version_mismatch(tmp_path):
+    venv = tmp_path / "venv"
+    write_venv_python(venv, "0.3.3")
+    assert toolcache.venv_ok(venv, "0.3.2") is False
+
+
+def test_venv_ok_without_expected_accepts_any_installed(tmp_path):
+    venv = tmp_path / "venv"
+    write_venv_python(venv, "0.9.9")
+    assert toolcache.venv_ok(venv) is True
+
+
+REPORT = {"version": "1", "install": [
+    {"metadata": {"name": "pkcs11-check", "version": "0.3.4"}},
+    {"metadata": {"name": "other-dep", "version": "1.0"}},
+]}
+
+
+def dry_run_ok(argv, **kwargs):
+    """Emulate `pip install --dry-run --report FILE spec`: write the report."""
+    args = list(argv)
+    path = args[args.index("--report") + 1]
+    Path(path).write_text(json.dumps(REPORT), encoding="utf-8")
+    return subprocess.CompletedProcess(argv, 0)
+
+
+def test_resolved_hash_from_dry_run_report():
+    digest, version = toolcache.resolved_hash("py", "pkcs11-check", run=dry_run_ok)
+    assert digest == hashlib.sha256(json.dumps(REPORT).encode()).hexdigest()
+    assert version == "0.3.4"
+
+
+def test_resolved_hash_pinned_keeps_expected_without_report():
+    digest, version = toolcache.resolved_hash(
+        "py", "pkcs11-check==0.3.2",
+        run=lambda *a, **k: subprocess.CompletedProcess(a, 2), today="2026-12-04",
+    )
+    assert digest == "pkcs11-check==0.3.2-2026-12-04"
+    assert version == "0.3.2"
+
+
+def test_resolved_hash_fallback_is_spec_plus_date():
+    def old_pip(argv, **kwargs):
+        return subprocess.CompletedProcess(argv, 2, stderr="no such option: --report")
+
+    digest, version = toolcache.resolved_hash(
+        "py", "pkcs11-check", run=old_pip, today="2026-12-04")
+    assert digest == "pkcs11-check-2026-12-04"
+    assert version == ""
+
+    def exploding(argv, **kwargs):
+        raise subprocess.TimeoutExpired(argv, 1)
+
+    digest, version = toolcache.resolved_hash(
+        "py", "pkcs11-check", run=exploding, today="2026-12-04")
+    assert digest == "pkcs11-check-2026-12-04"
+    assert version == ""
+
+
+def test_python_minor_from_interpreter():
+    assert toolcache.python_minor(sys.executable) == (
+        f"{sys.version_info[0]}.{sys.version_info[1]}"
+    )
+    with pytest.raises(RuntimeError):
+        toolcache.python_minor(
+            "py", run=lambda *a, **k: subprocess.CompletedProcess(a, 1))
+
+
+def test_check_cli(tmp_path, capsys):
+    venv = tmp_path / "venv"
+    write_venv_python(venv, "0.3.2")
+    assert toolcache.main(["check", str(venv), "0.3.2"]) == 0
+    assert toolcache.main(["check", str(venv), "0.3.3"]) == 1
+    err = capsys.readouterr().err
+    assert "0.3.2" in err and "0.3.3" in err
+    assert toolcache.main(["check", str(tmp_path / "missing"), "0.3.2"]) == 1
+    assert toolcache.main(["check"]) == 2
+
+
+FAKE_PLAN_PY = """#!/bin/sh
+if [ "$1" = "-c" ]; then echo "3.13"; exit 0; fi
+if [ "$OLD_PIP" = 1 ]; then echo "no such option: --report" >&2; exit 2; fi
+prev=""
+for arg in "$@"; do
+  if [ "$prev" = "--report" ]; then printf '%s' "$REPORT_JSON" > "$arg"; exit 0; fi
+  prev="$arg"
+done
+exit 9
+"""
+
+
+def test_plan_cli_end_to_end(tmp_path, monkeypatch):
+    fake = tmp_path / "fakepy"
+    fake.write_text(FAKE_PLAN_PY, encoding="utf-8")
+    fake.chmod(0o755)
+    out = tmp_path / "out.txt"
+    out.write_text("", encoding="utf-8")
+    monkeypatch.setenv("P11CA_PY", str(fake))
+    monkeypatch.setenv("P11CA_VERSION", "latest")
+    monkeypatch.setenv("RUNNER_OS", "Linux")
+    monkeypatch.setenv("RUNNER_ARCH", "X64")
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    monkeypatch.setenv("REPORT_JSON", json.dumps(REPORT))
+    monkeypatch.delenv("OLD_PIP", raising=False)
+    assert toolcache.main(["plan"]) == 0
+    outputs = dict(
+        line.split("=", 1) for line in out.read_text(encoding="utf-8").splitlines())
+    digest = hashlib.sha256(json.dumps(REPORT).encode()).hexdigest()
+    want_key = (
+        "p11ca-tool-linux-x64-py3.13-"
+        + hashlib.sha256(("pkcs11-check" + digest).encode()).hexdigest()[:16]
+    )
+    assert outputs == {"cache-key": want_key, "expected-version": "0.3.4"}
+
+
+def test_plan_cli_rejects_bad_version(tmp_path, monkeypatch, capsys):
+    out = tmp_path / "out.txt"
+    out.write_text("", encoding="utf-8")
+    monkeypatch.setenv("P11CA_PY", sys.executable)
+    monkeypatch.setenv("P11CA_VERSION", "0.3.2; evil")
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    assert toolcache.main(["plan"]) == 2
+    assert "::error::" in capsys.readouterr().out
+
+
+def test_plan_cli_needs_python_and_output(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("P11CA_PY", raising=False)
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "out.txt"))
+    assert toolcache.main(["plan"]) == 2
+    assert "P11CA_PY" in capsys.readouterr().out

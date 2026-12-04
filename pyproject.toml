@@ -10,4 +10,4 @@ line-length = 100
 select = ["E", "F", "W", "I", "B", "UP"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["conftest", "report", "vectors"]
+known-first-party = ["conftest", "report", "toolcache", "vectors"]

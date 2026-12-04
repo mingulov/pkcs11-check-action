@@ -698,3 +698,18 @@ def test_dependabot_groups_configured():
     assert "v1.x.y" in section and "v1" in section
     assert "draft" in section  # draft-first attach; published releases are immutable
     assert "canary" in section and "MIN_TOOL_VERSION" in section
+
+
+def test_vectors_job_asserts_tool_venv_reuse():
+    # R2.3: the reuse call (third in the job) finds the tool venv from the
+    # earlier calls and prints `install: reused`; CI pins that through the
+    # tool-reused output, set on the same code path as the log line.
+    steps = _load("ci.yml")["jobs"]["vectors"]["steps"]
+    asserts = [
+        s for s in steps
+        if "steps.reuse.outputs.tool-reused" in str(s.get("env") or {})
+    ]
+    assert len(asserts) == 1
+    run = asserts[0]["run"]
+    assert "install: reused" in run
+    assert asserts[0].get("if") == "always()"

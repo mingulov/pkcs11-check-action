@@ -368,8 +368,10 @@ def test_install_empty_version_means_latest(tmp_path):
     fake = tmp_path / "fakepy"
     fake.write_text('#!/usr/bin/env bash\necho "py $*" >> "$LOG"; exit 1\n', encoding="utf-8")
     fake.chmod(0o755)
-    proc = sh("install.sh", str(fake), "", str(tmp_path / "venv"),
-              env={"LOG": str(tmp_path / "log")})
+    proc = sh("install.sh", str(fake), "", env={
+        "LOG": str(tmp_path / "log"), "RUNNER_TEMP": str(tmp_path / "rt"),
+        "P11CA_CACHE_KEY": "testkey123",
+    })
     assert "usage" not in proc.stderr
     assert "-m venv" in (tmp_path / "log").read_text(encoding="utf-8")
 
@@ -377,6 +379,11 @@ def test_install_empty_version_means_latest(tmp_path):
 FAKE_PY = r"""#!/usr/bin/env bash
 # Impersonates python for install.sh: venv creation, pip, the version query, the tool itself.
 echo "argv: $*" >> "$LOG"
+# toolcache.py needs a real interpreter: run it instead of impersonating it, so the
+# install tests exercise the real reuse gate through the fake venv interpreter.
+case "${1-} ${2-}" in
+  *toolcache.py\ check) exec python3 "$@" ;;
+esac
 if [ "${1-}" = -m ] && [ "${2-}" = venv ]; then
   mkdir -p "$3/bin"; cp "$0" "$3/bin/python"; cp "$0" "$3/bin/pkcs11-check"; exit 0
 fi
@@ -392,15 +399,25 @@ echo "pkcs11-check $FAKE_VERSION"
 """
 
 
-def fake_install(tmp_path: Path, version: str, **env: str):
+def fake_install(tmp_path: Path, version: str, spec: str = "latest",
+                 key: str = "testkey123", **env: str):
+    """Run install.sh under a fake interpreter; the venv lands in RUNNER_TEMP.
+
+    `version` is what the fake tool reports as installed; `spec` is the
+    pkcs11-check-version argument (a pin doubles as the reuse expectation).
+    """
     fake = tmp_path / "fakepy"
-    fake.write_text(FAKE_PY, encoding="utf-8")
-    fake.chmod(0o755)
+    if not fake.exists():
+        fake.write_text(FAKE_PY, encoding="utf-8")
+        fake.chmod(0o755)
     out = tmp_path / "out.txt"
     out.write_text("", encoding="utf-8")
-    values = {"LOG": str(tmp_path / "log"), "FAKE_VERSION": version, "GITHUB_OUTPUT": str(out)}
-    proc = sh("install.sh", str(fake), "latest", str(tmp_path / "venv"), env=values | env)
-    log = (tmp_path / "log").read_text(encoding="utf-8")
+    values = {
+        "LOG": str(tmp_path / "log"), "FAKE_VERSION": version, "GITHUB_OUTPUT": str(out),
+        "RUNNER_TEMP": str(tmp_path / "rt"), "P11CA_CACHE_KEY": key,
+    }
+    proc = sh("install.sh", str(fake), spec, env=values | env)
+    log = (tmp_path / "log").read_text(encoding="utf-8") if (tmp_path / "log").exists() else ""
     return proc, out.read_text(encoding="utf-8"), log
 
 
@@ -421,6 +438,45 @@ def test_install_passes_pip_env_through(tmp_path):
     _, _, log = fake_install(tmp_path, "0.3.2", PIP_FIND_LINKS="/w/dist",
                              PIP_INDEX_URL="https://mirror/simple")
     assert "pip-env: PIP_FIND_LINKS=/w/dist PIP_INDEX_URL=https://mirror/simple" in log
+
+
+def test_install_reuses_valid_venv(tmp_path):
+    proc, _, _ = fake_install(tmp_path, "0.3.2", spec="0.3.2")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "install: installed 0.3.2" in proc.stdout.splitlines()
+    proc, outputs, log = fake_install(tmp_path, "0.3.2", spec="0.3.2")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "install: reused 0.3.2" in proc.stdout.splitlines()
+    # The fake pip ran once (first call); the second call reused without it.
+    assert log.count("pip-env:") == 1
+    assert log.count("argv: -m venv ") == 1
+    venv = tmp_path / "rt" / "p11ca-venv" / "testkey123"
+    assert (venv / "bin" / "python").exists()
+    assert f"venv={venv}" in outputs
+    assert "cache-key=testkey123" in outputs
+    assert "reused=true" in outputs
+    assert "tool-version=0.3.2" in outputs
+
+
+@pytest.mark.parametrize("breakage", ["missing", "not-executable", "version-mismatch"])
+def test_install_rebuilds_broken_venv(tmp_path, breakage):
+    proc, _, _ = fake_install(tmp_path, "0.3.2", spec="0.3.2")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    venv = tmp_path / "rt" / "p11ca-venv" / "testkey123"
+    interp = venv / "bin" / "python"
+    installed = "0.3.2"
+    if breakage == "missing":
+        interp.unlink()
+    elif breakage == "not-executable":
+        interp.chmod(0o644)
+    else:
+        installed = "0.3.3"  # the venv now reports a version the pin did not ask for
+    proc, outputs, log = fake_install(tmp_path, installed, spec="0.3.2")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert f"install: installed {installed}" in proc.stdout.splitlines()
+    assert "reused=false" in outputs
+    assert f"tool-version={installed}" in outputs
+    assert log.count("pip-env:") == 2
 
 
 def test_prepare_rejects_newline_values(tmp_path):
