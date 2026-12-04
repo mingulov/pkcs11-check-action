@@ -1,6 +1,6 @@
 # pkcs11-check-action: direction after v1 (draft for discussion)
 
-Status: **draft, not approved**. Nothing here is being built yet.
+Status: **superseded** by `2026-12-04-roadmap-release-and-after.md`. Phases 1-4 below shipped as v1.1 (PR #2).
 
 ## 1. The family: who does what
 
@@ -9,7 +9,6 @@ Status: **draft, not approved**. Nothing here is being built yet.
 | **pkcs11-check** | Tests a PKCS#11 provider: test logic, KAT vectors, `compare-results` | 0.3.2 released; 0.3.5 in progress |
 | **pkcs11-check-action** | Brings pkcs11-check into GitHub CI/CD, for any provider | v1 merged, not tagged |
 | **p11lab** | Ready provider environments: 24 catalogued providers, images under `ghcr.io/p11lab/*`, its own `p11lab run` action | alpha; images not yet eligible for distribution |
-| **pkcs11-check-ws** (private) | Broad provider matrix (39 Docker setups), findings, evidence | stays private for now |
 
 Rules that keep the action small:
 
