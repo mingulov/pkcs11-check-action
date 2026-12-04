@@ -118,28 +118,13 @@ def test_readme_blocks_inputs_exist():
     assert total > 0
 
 
-def _find_closing_run(text: str, start: int, length: int) -> int | None:
-    """End offset of the first run of exactly `length` backticks at/after start."""
-    i, n = start, len(text)
-    while i < n:
-        if text[i] == "`":
-            end = i
-            while end < n and text[end] == "`":
-                end += 1
-            if end - i == length:
-                return end
-            i = end
-        else:
-            i += 1
-    return None
-
-
 def _split_table_row(line: str) -> list[str]:
-    """Split a Markdown table row on pipes, honoring `\\|` escapes and code spans.
+    """Split a Markdown table row on pipes, GitHub-style.
 
-    A pipe inside a code span never splits, and a backslash escapes the next
-    punctuation char (so `\\|` is content but `\\\\|` ends the cell). An
-    unclosed span degrades to literal backticks, as in GitHub rendering.
+    Rows are split into cells before code spans are read: every unescaped
+    `|` splits, even inside backticks, and `\\|` is content (the backslash
+    is dropped) everywhere. A backslash escapes the next punctuation char,
+    so `\\\\|` still ends the cell.
     """
     text = line.strip()
     if text.startswith("|"):
@@ -153,17 +138,6 @@ def _split_table_row(line: str) -> list[str]:
         if char == "\\" and i + 1 < n and text[i + 1] in string.punctuation:
             buf.append(text[i + 1])
             i += 2
-        elif char == "`":
-            end = i
-            while end < n and text[end] == "`":
-                end += 1
-            closer = _find_closing_run(text, end, end - i)
-            if closer is None:
-                buf.append(text[i:end])
-                i = end
-            else:
-                buf.append(text[i:closer])
-                i = closer
         elif char == "|":
             cells.append("".join(buf).strip())
             buf = []
@@ -258,9 +232,9 @@ def test_unknown_local_uses_fails_loud():
 
 def test_table_parser_handles_escaped_pipes():
     assert _split_table_row("| `a` | x\\|y | z |") == ["`a`", "x|y", "z"]
-    assert _split_table_row("| `a|b` | c |") == ["`a|b`", "c"]
-    assert _split_table_row("| ``a`b|c`` | d |") == ["``a`b|c``", "d"]
-    assert _split_table_row("| `a\\|b` | c |") == ["`a\\|b`", "c"]
+    assert _split_table_row("| `a|b` | c |") == ["`a", "b`", "c"]
+    assert _split_table_row("| ``a`b|c`` | d |") == ["``a`b", "c``", "d"]
+    assert _split_table_row("| `a\\|b` | c |") == ["`a|b`", "c"]
     assert _split_table_row("| a\\\\|b | c |") == ["a\\", "b", "c"]
     assert _split_table_row("| `a|b | c |") == ["`a", "b", "c"]
     assert _split_table_row("`a` | b") == ["`a`", "b"]
