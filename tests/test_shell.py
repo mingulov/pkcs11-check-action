@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 import vectors
-from conftest import FIXTURES, SCRIPTS
+from conftest import FIXTURES, SCRIPTS, shell_under_test
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="bash helpers tested on POSIX")
 
@@ -23,7 +23,7 @@ BASE_ENV = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": os.environ.
 
 def sh(script: str, *args: str, env: dict[str, str] | None = None, cwd: Path | None = None):
     return subprocess.run(
-        ["bash", str(SCRIPTS / script), *args],
+        [shell_under_test(), str(SCRIPTS / script), *args],
         env=BASE_ENV | (env or {}),
         cwd=cwd,
         capture_output=True,
@@ -572,3 +572,19 @@ def test_baseline_sh_current_wrong_shape(tmp_path):
     }
     sh("baseline.sh", env=env)
     assert out.read_text(encoding="utf-8").splitlines()[0] == "exit-code=2"
+
+
+def test_shell_tests_honor_test_bash(tmp_path, monkeypatch):
+    # RM.3: the macOS leg runs these tests under /bin/bash 3.2 via P11CA_TEST_BASH.
+    log = tmp_path / "bash-args.log"
+    fake = tmp_path / "fake-bash"
+    fake.write_text(
+        '#!/bin/sh\necho "$@" >> "$P11CA_FAKE_BASH_LOG"\nexec bash "$@"\n',
+        encoding="utf-8",
+    )
+    fake.chmod(0o755)
+    monkeypatch.setenv("P11CA_TEST_BASH", str(fake))
+    proc = sh("pristine.sh", "true", env={"P11CA_FAKE_BASH_LOG": str(log)})
+    assert proc.returncode == 0, proc.stderr
+    assert log.exists(), "scripts were not run through P11CA_TEST_BASH"
+    assert log.read_text(encoding="utf-8").splitlines() == [f"{SCRIPTS}/pristine.sh true"]
