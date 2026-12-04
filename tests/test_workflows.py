@@ -43,7 +43,7 @@ def test_tool_canary_targets_upstream_main():
     doc = _load("tool-canary.yml")
     assert doc["on"]["schedule"] and "workflow_dispatch" in doc["on"]
     assert doc["permissions"] == {"contents": "read"}
-    steps = [s for job in doc["jobs"].values() for s in job["steps"]]
+    steps = [s for job in doc["jobs"].values() for s in (job.get("steps") or [])]
     upstream = [s for s in steps if s.get("with", {}).get("repository") == "mingulov/pkcs11-check"]
     assert upstream and all(s["with"].get("persist-credentials") is False for s in upstream)
     calls = [s for s in steps if s.get("uses") == "./"]
@@ -170,6 +170,8 @@ def _pr_job_count(doc: dict) -> int:
         cond = str(job.get("if", ""))
         if "pull_request" in cond and "!=" in cond:
             continue
+        if "== 'schedule'" in cond or '== "schedule"' in cond:
+            continue
         legs = 1
         matrix = (job.get("strategy") or {}).get("matrix") or {}
         for values in matrix.values():
@@ -260,6 +262,85 @@ def test_context_probe_only_on_workflow_dispatch():
     ]
     assert len(steps) == 1
     assert steps[0].get("if") == "github.event_name == 'workflow_dispatch'"
+
+
+@pytest.mark.parametrize("name", ["ci.yml", "provider-matrix.yml", "tool-canary.yml"])
+def test_single_weekly_cron(name):
+    # RM.2: CI, the provider matrix and the tool canary share one weekly window.
+    schedules = _load(name)["on"].get("schedule") or []
+    assert [entry["cron"] for entry in schedules] == ["17 5 * * 2"]
+
+
+def test_fork_legs_not_on_pull_request():
+    # RM.1: fork provider legs skip on pull_request only; they run on push,
+    # schedule and workflow_dispatch. Each leg carries a skip-on-pr matrix
+    # flag, and every step that could run on a fork leg is guarded by it.
+    # (A job-level if cannot read the matrix: GitHub evaluates job ifs before
+    # matrix expansion, so the guard lives on the steps.)
+    doc = _load("provider-matrix.yml")
+    job = doc["jobs"]["provider"]
+    legs = {leg["provider"]: leg for leg in job["strategy"]["matrix"]["include"]}
+    assert all("skip-on-pr" in leg for leg in legs.values())
+    forks = {name for name, leg in legs.items() if leg["skip-on-pr"] is True}
+    assert forks == {"softhsm2-fork", "kryoptic-fork"}
+    # Guard assumption: fork legs are Linux, so the non-Linux-only steps
+    # (second run, compare) already skip there without their own guard.
+    assert all(
+        str(leg["os"]).startswith("ubuntu-") for name, leg in legs.items() if name in forks
+    )
+    for step in job["steps"]:
+        cond = str(step.get("if", ""))
+        if "skip-on-pr" in cond:
+            assert "pull_request" in cond and "!=" in cond and "||" in cond, cond
+            assert "schedule" not in cond and "push" not in cond and "dispatch" not in cond, (
+                f"fork legs skip ONLY on pull_request: {cond}"
+            )
+            continue
+        provider = re.fullmatch(r"matrix\.provider == '([^']+)'", cond)
+        assert (provider and provider.group(1) not in forks) or cond == (
+            "runner.os != 'Linux'"
+        ), (
+            f"step {step.get('name', step.get('uses'))!r} can run on a fork leg "
+            f"with no PR guard: {cond!r}"
+        )
+
+
+def test_scheduled_failure_reports_to_issue():
+    # A failing scheduled run opens or updates one tracking issue: stable
+    # title, run URL in the body, no logs. Least privilege: issues: write
+    # only in the reusable workflow's reporting job.
+    doc = _load("scheduled-failure.yml")
+    assert set(doc["on"]) == {"workflow_call"}
+    inputs = doc["on"]["workflow_call"]["inputs"]
+    assert inputs["run-url"]["required"] is True
+    assert inputs["workflow-name"]["required"] is True
+    assert set(doc["jobs"]) == {"report"}
+    job = doc["jobs"]["report"]
+    assert job["permissions"] == {"issues": "write"}
+    assert "issues" not in (doc.get("permissions") or {})
+    runs = " ".join(s.get("run", "") for s in job["steps"])
+    assert runs.count("Scheduled run failing") >= 2  # open path + update path, same title
+    assert "gh issue create" in runs and "gh issue comment" in runs
+    assert "RUN_URL" in runs  # the body carries the run URL...
+    assert "gh run view" not in runs and "--log" not in runs  # ...and no logs
+    for name in ("ci.yml", "provider-matrix.yml", "tool-canary.yml"):
+        caller = _load(name)
+        reporters = [
+            (job_id, job)
+            for job_id, job in caller["jobs"].items()
+            if job.get("uses") == "./.github/workflows/scheduled-failure.yml"
+        ]
+        assert len(reporters) == 1, f"{name}: one scheduled-failure caller"
+        job_id, report = reporters[0]
+        cond = report.get("if", "")
+        assert "== 'schedule'" in cond and "failure()" in cond, f"{name}: {cond}"
+        assert set(report["needs"]) == set(caller["jobs"]) - {job_id}, f"{name} needs"
+        assert "actions/runs" in report["with"]["run-url"]
+        assert "github.run_id" in report["with"]["run-url"]
+        assert report["with"]["workflow-name"] == "${{ github.workflow }}"
+        assert "issues" not in str(caller.get("permissions") or {})
+        for other in caller["jobs"].values():
+            assert "issues" not in (other.get("permissions") or {}), name
 
 
 EXAMPLES = ROOT / "examples"

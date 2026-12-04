@@ -17,7 +17,7 @@ on:
   pull_request:
     branches: [main]
   schedule:
-    - cron: "23 4 * * 1" # weekly Monday - fork-health signal
+    - cron: "17 5 * * 2" # weekly Tuesday - fork-health signal, shared window with CI and the canary
   workflow_dispatch:
 
 concurrency:
@@ -36,7 +36,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # skip-on-pr: fork legs skip on pull_request (slow source builds);
+          # they run on push, schedule and workflow_dispatch. The guard lives
+          # on the steps: a job-level if cannot read the matrix (GitHub
+          # evaluates job ifs before matrix expansion).
           - provider: softhsm2-apt
+            skip-on-pr: false
             fetch-data: ""
             os: ubuntu-24.04
             slot: 0
@@ -44,6 +49,7 @@ jobs:
             marker: smoke
             match: ""
           - provider: softhsm2-fork
+            skip-on-pr: true
             fetch-data: ""
             os: ubuntu-24.04
             slot: 0
@@ -51,6 +57,7 @@ jobs:
             marker: smoke
             match: ""
           - provider: kryoptic-fork
+            skip-on-pr: true
             fetch-data: ""
             os: ubuntu-24.04
             slot: 0
@@ -58,6 +65,7 @@ jobs:
             marker: smoke
             match: ""
           - provider: nss-arm64
+            skip-on-pr: false
             fetch-data: ""
             os: ubuntu-24.04-arm
             slot: 1
@@ -69,6 +77,7 @@ jobs:
             # exclusion is install-layout-proof instead.
             match: "(test_encrypt or test_sign or test_digest) and not (test_digest_init_null_mechanism or test_digest_buffer_too_small or test_encrypt_buffer_too_small or test_sign_final_buffer_too_small_then_correct or (test_sign_flag_callable and (RC2_MAC or AES_MAC_GENERAL or CAMELLIA_MAC_GENERAL or CDMF_MAC_GENERAL or DES3_MAC_GENERAL or DES_MAC_GENERAL or SEED_MAC_GENERAL)))"
           - provider: softhsm2-macos
+            skip-on-pr: false
             fetch-data: cctv
             os: macos-latest
             slot: 0
@@ -76,6 +85,7 @@ jobs:
             marker: "not security"
             match: "test_encrypt or test_sign or test_digest"
           - provider: softhsm2-windows
+            skip-on-pr: false
             fetch-data: cctv
             os: windows-latest
             slot: 0
@@ -83,7 +93,10 @@ jobs:
             marker: "not security"
             match: "test_encrypt or test_sign or test_digest"
     steps:
+      # Fork legs skip on pull_request (matrix.skip-on-pr); every step below
+      # that could run on a fork leg carries the same guard.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name != 'pull_request' || matrix.skip-on-pr != true
 
       # --- softhsm2-apt: system SoftHSM2, action sanity baseline ---
       - name: Setup SoftHSM2 (apt)
@@ -104,14 +117,14 @@ jobs:
 
       # --- softhsm2-fork: build mingulov/SoftHSMv2 from source ---
       - name: Checkout SoftHSMv2 fork
-        if: matrix.provider == 'softhsm2-fork'
+        if: matrix.provider == 'softhsm2-fork' && (github.event_name != 'pull_request' || matrix.skip-on-pr != true)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: mingulov/SoftHSMv2
           path: fork-src
 
       - name: Setup SoftHSM2 (fork build)
-        if: matrix.provider == 'softhsm2-fork'
+        if: matrix.provider == 'softhsm2-fork' && (github.event_name != 'pull_request' || matrix.skip-on-pr != true)
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y automake autoconf autoconf-archive libtool \
@@ -136,18 +149,18 @@ jobs:
 
       # --- kryoptic-fork: build mingulov/kryoptic from source ---
       - name: Checkout kryoptic fork
-        if: matrix.provider == 'kryoptic-fork'
+        if: matrix.provider == 'kryoptic-fork' && (github.event_name != 'pull_request' || matrix.skip-on-pr != true)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: mingulov/kryoptic
           path: fork-src
 
       - name: Install Rust
-        if: matrix.provider == 'kryoptic-fork'
+        if: matrix.provider == 'kryoptic-fork' && (github.event_name != 'pull_request' || matrix.skip-on-pr != true)
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
 
       - name: Cache cargo
-        if: matrix.provider == 'kryoptic-fork'
+        if: matrix.provider == 'kryoptic-fork' && (github.event_name != 'pull_request' || matrix.skip-on-pr != true)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -158,7 +171,7 @@ jobs:
           restore-keys: kryoptic-fork-cargo-
 
       - name: Setup kryoptic (fork build)
-        if: matrix.provider == 'kryoptic-fork'
+        if: matrix.provider == 'kryoptic-fork' && (github.event_name != 'pull_request' || matrix.skip-on-pr != true)
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y pkg-config libssl-dev libsqlite3-dev clang opensc
@@ -233,6 +246,7 @@ jobs:
       # --- shared: run this action, assert evidence was produced ---
       - name: Run this action
         id: check
+        if: github.event_name != 'pull_request' || matrix.skip-on-pr != true
         uses: ./
         with:
           module: ${{ env.MODULE_UNDER_TEST }}
@@ -270,6 +284,7 @@ jobs:
           current: ${{ steps.again.outputs.report-dir }}
 
       - name: Assert evidence was produced
+        if: github.event_name != 'pull_request' || matrix.skip-on-pr != true
         shell: bash
         env:
           PROVIDER: "${{ matrix.provider }}"
@@ -305,3 +320,14 @@ jobs:
             test "$PARITY_EXIT" = 0 || { echo "compare exit-code=$PARITY_EXIT"; exit 1; }
             echo "baseline and compare: no regressions between two identical runs"
           fi
+
+  scheduled-failure:
+    # On a scheduled failure, open or update the one tracking issue with the
+    # run URL, so the weekly window never fails silently.
+    name: Report scheduled failure
+    if: github.event_name == 'schedule' && failure()
+    needs: [provider]
+    uses: ./.github/workflows/scheduled-failure.yml
+    with:
+      run-url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      workflow-name: ${{ github.workflow }}
