@@ -1,12 +1,14 @@
-"""vectors.py: source parsing, cache key, freshness bridge, fetch with retry."""
+"""vectors.py: source parsing, per-source cache keys, data-dir lock, fetch with retry."""
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import stat
 import subprocess
+import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -33,9 +35,25 @@ def test_parse_sources_unknown():
         vectors.parse_sources("cctv nope", KNOWN)
 
 
-def test_cache_key():
-    want = "pkcs11-check-vectors-v1-linux-cctv-wycheproof-" + hashlib.sha256(b"x").hexdigest()[:16]
-    assert vectors.cache_key("Linux", ["wycheproof", "cctv"], b"x") == want
+def test_per_source_key_independent_of_other_sources():
+    # Exact format, one source per key: only the OS, this source and its pin.
+    # Other sources have no parameter to leak through, so a pin move elsewhere
+    # can never invalidate this source's cache entry.
+    key = vectors.cache_key("linux", "cctv", "abc123")
+    assert key == "pkcs11-check-vectors-v1-linux-cctv-abc123"
+    assert vectors.cache_key("linux", "cctv", "def456") != key
+    assert vectors.cache_key("linux", "wycheproof", "abc123") != key
+    assert vectors.cache_key("windows", "cctv", "abc123") != key
+    assert "wycheproof" not in key and "def456" not in key
+
+
+def test_key_has_no_absolute_path(tmp_path):
+    # The key stays portable across runners: it never embeds the data dir (or
+    # any path), so an entry restores wherever the run keeps its vectors.
+    key = vectors.cache_key("linux", "cctv", "abc123")
+    assert "/" not in key and "\\" not in key
+    assert not os.path.isabs(key)
+    assert str(tmp_path) not in key
 
 
 def test_default_data_dir_env(tmp_path):
@@ -124,6 +142,95 @@ def test_fetch_sources_command_shape(tmp_path, monkeypatch):
     assert "OPENSSL_CONF" not in env
 
 
+def test_lock_waits_then_proceeds(tmp_path):
+    data = tmp_path / "data"
+    data.mkdir()
+    entered = threading.Event()
+
+    def waiter():
+        with vectors.data_lock(data, timeout_s=30):
+            entered.set()
+
+    with vectors.data_lock(data, timeout_s=30):
+        thread = threading.Thread(target=waiter)
+        thread.start()
+        assert not entered.wait(timeout=2), "second holder entered a held lock"
+    assert entered.wait(timeout=30), "waiter never acquired the freed lock"
+    thread.join(timeout=30)
+    assert not thread.is_alive()
+    # Released: a fresh acquire succeeds immediately and leaves nothing behind.
+    with vectors.data_lock(data, timeout_s=5):
+        pass
+    assert not (tmp_path / "data.lock").exists()
+
+
+def test_lock_timeout_message_names_path(tmp_path):
+    data = tmp_path / "data"
+    data.mkdir()
+    with vectors.data_lock(data, timeout_s=30):
+        with pytest.raises(TimeoutError) as excinfo:
+            with vectors.data_lock(data, timeout_s=1):
+                pass
+    message = str(excinfo.value)
+    assert str(data) in message
+    assert "timed out" in message
+
+
+def test_stale_lock_with_dead_pid_is_taken(tmp_path):
+    data = tmp_path / "data"
+    data.mkdir()
+    lock_dir = tmp_path / "data.lock"
+    lock_dir.mkdir()
+    # A genuinely dead pid: spawn and reap a trivial process.
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    assert proc.wait(timeout=30) == 0
+    (lock_dir / "pid").write_text(str(proc.pid), encoding="utf-8")
+    old = time.time() - 3600
+    os.utime(lock_dir, (old, old))
+    with vectors.data_lock(data, timeout_s=30):
+        assert (lock_dir / "pid").read_text(encoding="utf-8").strip() == str(os.getpid())
+    assert not lock_dir.exists(), "lock dir left behind after release"
+
+
+def test_lock_without_pid_file_is_taken_when_old(tmp_path):
+    # No pid file and an old mtime: the holder crashed between mkdir and the
+    # pid write, so the lock is stale and must be taken over.
+    data = tmp_path / "data"
+    data.mkdir()
+    lock_dir = tmp_path / "data.lock"
+    lock_dir.mkdir()
+    old = time.time() - 3600
+    os.utime(lock_dir, (old, old))
+    with vectors.data_lock(data, timeout_s=30):
+        pass
+    assert not lock_dir.exists()
+
+
+def test_lock_with_garbage_pid_is_taken_when_old(tmp_path):
+    # An unparsable pid file behaves like a missing one: stale only once old.
+    data = tmp_path / "data"
+    data.mkdir()
+    lock_dir = tmp_path / "data.lock"
+    lock_dir.mkdir()
+    (lock_dir / "pid").write_text("not-a-pid", encoding="utf-8")
+    old = time.time() - 3600
+    os.utime(lock_dir, (old, old))
+    with vectors.data_lock(data, timeout_s=30):
+        pass
+    assert not lock_dir.exists()
+
+
+def test_lock_without_pid_file_waits_when_fresh(tmp_path):
+    # No pid file but a fresh mtime: the holder may be between mkdir and the
+    # pid write, so the lock must be waited on, never stolen.
+    data = tmp_path / "data"
+    data.mkdir()
+    (tmp_path / "data.lock").mkdir()
+    with pytest.raises(TimeoutError):
+        with vectors.data_lock(data, timeout_s=1):
+            pass
+
+
 needs_tool = pytest.mark.skipif(
     __import__("importlib.util").util.find_spec("pkcs11_check") is None,
     reason="pkcs11-check not installed",
@@ -158,7 +265,30 @@ def test_main_plan_present(tmp_path, monkeypatch):
     assert got["vectors"] == "present"
     assert got["sources"] == "cctv"
     assert got["data-dir"] == str(data)
-    assert got["key"].startswith("pkcs11-check-vectors-v1-linux-cctv-")
+    assert json.loads(got["keys"]) == {
+        "cctv": f"pkcs11-check-vectors-v1-Linux-cctv-{manifest['cctv']['commit']}"
+    }
+    assert str(data) not in got["keys"], "keys must not embed the data dir"
+    assert "key" not in got, "superseded single-key output is gone"
+    for name in vectors.known_sources(manifest):
+        assert got[f"requested-{name}"] == ("true" if name == "cctv" else "false"), name
+
+
+@needs_tool
+def test_main_plan_keys_cover_every_requested_source(tmp_path, monkeypatch):
+    manifest = vectors.load_manifest(vectors.manifest_path())
+    out = tmp_path / "out.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    monkeypatch.setenv("P11CA_FETCH_DATA", "cctv wycheproof")
+    monkeypatch.setenv("RUNNER_OS", "Linux")
+    monkeypatch.setenv("PKCS11_CHECK_DATA_DIR", str(tmp_path / "data"))
+    assert vectors.main(["plan"]) == 0
+    got = _outputs(out)
+    assert got["vectors"] == "missing"
+    assert json.loads(got["keys"]) == {
+        name: f"pkcs11-check-vectors-v1-Linux-{name}-{manifest[name]['commit']}"
+        for name in ("cctv", "wycheproof")
+    }
 
 
 @needs_tool
@@ -201,6 +331,55 @@ def test_main_fetch_runs_tool_for_stale_only(tmp_path, monkeypatch):
     monkeypatch.setenv("P11CA_BIN", str(tmp_path / "does-not-exist"))
     assert vectors.main(["fetch"]) == 0
     assert _outputs(out)["vectors"] == "restored"
+
+
+@needs_tool
+def test_concurrent_fetch_second_leg_skips_download(tmp_path):
+    # Two legs racing into one empty data dir: the lock serializes the
+    # downloads, the loser re-checks under the lock and finds the source
+    # fresh, so the tool runs once and the legs report fetched + restored.
+    manifest = vectors.load_manifest(vectors.manifest_path())
+    data = tmp_path / "data"
+    tool = tmp_path / "fake-tool"
+    tool.write_text(
+        "#!/usr/bin/env python3\n"
+        "import json, sys, time, pathlib\n"
+        "name, d = sys.argv[2], pathlib.Path(sys.argv[4])\n"
+        "time.sleep(2)\n"  # hold the lock: an unlocked rival would overlap
+        "(d / name).mkdir(parents=True, exist_ok=True)\n"
+        "v = d / 'versions.json'\n"
+        "doc = json.loads(v.read_text()) if v.exists() else {}\n"
+        f"doc[name] = {{'commit': {manifest['cctv']['commit']!r}}}\n"
+        "v.write_text(json.dumps(doc))\n"
+        "open(d.parent / 'calls.log', 'a').write('fetch\\n')\n",
+        encoding="utf-8",
+    )
+    tool.chmod(tool.stat().st_mode | stat.S_IEXEC)
+    barrier = threading.Barrier(2)
+    codes: dict[int, int] = {}
+
+    def leg(n: int) -> None:
+        out = tmp_path / f"out{n}.txt"
+        env = {
+            "P11CA_BIN": str(tool),
+            "P11CA_SOURCES": "cctv",
+            "P11CA_DATA_DIR": str(data),
+            "GITHUB_OUTPUT": str(out),
+        }
+        barrier.wait(timeout=30)  # raises if the other leg never arrives
+        codes[n] = vectors._fetch(env)
+
+    threads = [threading.Thread(target=leg, args=(n,)) for n in (1, 2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=60)
+    assert not any(thread.is_alive() for thread in threads)
+    assert codes == {1: 0, 2: 0}
+    got = sorted(_outputs(tmp_path / f"out{n}.txt")["vectors"] for n in (1, 2))
+    assert got == ["fetched", "restored"]
+    assert (tmp_path / "calls.log").read_text(encoding="utf-8") == "fetch\n"
+    assert (data / "cctv").is_dir()
 
 
 def test_known_sources_skip_non_table_keys():

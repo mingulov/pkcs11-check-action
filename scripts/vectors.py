@@ -1,21 +1,22 @@
-"""pkcs11-check-action KAT vectors: which sources, cache key, freshness, fetch with retry.
+"""pkcs11-check-action KAT vectors: sources, per-source cache keys, data-dir lock, fetch.
 
 Runs under the venv interpreter that has pkcs11-check installed, because the
-cache key and the freshness check read the installed tool's own pin manifest
+cache keys and the freshness check read the installed tool's own pin manifest
 (sources.toml). Inputs arrive via environment variables (P11CA_*).
 """
 
 from __future__ import annotations
 
-import hashlib
+import contextlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
 import tomllib
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from importlib.resources import files
 from pathlib import Path
 
@@ -63,10 +64,143 @@ def load_manifest(path: Path) -> dict[str, dict[str, object]]:
         return tomllib.load(fh)
 
 
-def cache_key(runner_os: str, sources: list[str], manifest_bytes: bytes) -> str:
-    """Exact-pin cache key: a hit means exactly the pinned vector versions."""
-    digest = hashlib.sha256(manifest_bytes).hexdigest()[:16]
-    return f"pkcs11-check-vectors-v1-{runner_os.lower()}-{'-'.join(sorted(sources))}-{digest}"
+def cache_key(runner_os: str, source: str, pin: str) -> str:
+    """Exact-pin cache key for one source: a hit means exactly the pinned version.
+
+    The key carries only these fields verbatim: no path (entries restore
+    wherever the run keeps its data dir), no other source's pin (a pin move
+    elsewhere never invalidates this source's entry).
+    """
+    return f"pkcs11-check-vectors-v1-{runner_os}-{source}-{pin}"
+
+
+# How old a lock without a readable pid file must be before it is stale. The
+# mkdir-to-pid-write gap is two adjacent syscalls, so anything this old is a
+# crashed acquire, not a slow writer. Locks with a live owner pid are never
+# stale, however old.
+_STALE_AFTER_S = 60
+# Poll interval while waiting for a held lock.
+_POLL_S = 0.5
+
+
+def _pid_alive(pid: int) -> bool:
+    """True when pid names a live process on this host (EPERM means alive)."""
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _take_over_stale_lock(lock_dir: Path, pid_file: Path) -> bool:
+    """Remove the lock dir when it is provably stale; True means retry mkdir.
+
+    Dead owner pid: stale at once, whatever the mtime — a dead owner can no
+    longer write. No (or unparsable) pid file: stale only once older than
+    _STALE_AFTER_S, so a holder between mkdir and the pid write is never
+    robbed. A live owner pid: never stale. The pid is re-read just before
+    removal, so a rival that took over first is waited on instead; two rivals
+    taking over within the same few syscalls of each other is a theoretical
+    race this mkdir+pid design cannot close (normal acquisition is race-free
+    through mkdir atomicity), accepted: takeovers only happen after a crash.
+    """
+    try:
+        pid_text = pid_file.read_text(encoding="utf-8").strip()
+    except OSError:
+        pid_text = ""
+    try:
+        pid = int(pid_text)
+    except ValueError:
+        pid = None
+    if pid is None:
+        try:
+            age = time.time() - lock_dir.stat().st_mtime
+        except OSError:
+            return True  # vanished mid-check; retry the mkdir
+        if age < _STALE_AFTER_S:
+            return False
+    elif _pid_alive(pid):
+        return False
+    try:
+        fresh = pid_file.read_text(encoding="utf-8").strip()
+    except OSError:
+        fresh = ""
+    if fresh != pid_text:
+        return False  # someone else acted since; wait on them instead
+    if fresh:
+        try:
+            alive = _pid_alive(int(fresh))
+        except ValueError:
+            alive = False
+        if alive:
+            return False  # pid reused between the two reads; wait instead
+    shutil.rmtree(lock_dir, ignore_errors=True)
+    return True
+
+
+def _holder_suffix(pid_file: Path) -> str:
+    try:
+        pid = pid_file.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+    return f" (held by pid {pid})" if pid else ""
+
+
+def _release_lock(lock_dir: Path, pid_file: Path, me: str) -> None:
+    """Remove our lock dir; never remove a lock another pid owns now."""
+    try:
+        if pid_file.read_text(encoding="utf-8").strip() != me:
+            return
+    except OSError:
+        return
+    with contextlib.suppress(OSError):
+        pid_file.unlink()
+        lock_dir.rmdir()
+
+
+@contextlib.contextmanager
+def data_lock(path: Path, timeout_s: int = 600) -> Iterator[None]:
+    """Serialize writers to one shared vector data dir.
+
+    Scope: concurrent legs sharing a data dir (self-hosted runners with a
+    persistent PKCS11_CHECK_DATA_DIR, or overlapping jobs) must not download
+    into it at once: the tool writes per-source dirs plus versions.json, and
+    interleaved downloads corrupt each other's trees. Only the download
+    section takes this lock. Readers (the plan's freshness check, the tool run
+    itself) take no lock: a torn read only marks a source stale, and the fetch
+    re-checks under the lock before downloading.
+
+    The lock is the sibling directory "<path>.lock" (mkdir is atomic), holding
+    a pid file with the owner's pid; see _take_over_stale_lock for when a
+    leftover lock is taken over. Raises TimeoutError naming path when the lock
+    is still held after timeout_s.
+    """
+    lock_dir = Path(str(path) + ".lock")
+    pid_file = lock_dir / "pid"
+    me = str(os.getpid())
+    deadline = time.monotonic() + timeout_s
+    while True:
+        with contextlib.suppress(FileExistsError):
+            lock_dir.mkdir()
+            pid_file.write_text(me, encoding="utf-8")
+            break
+        if _take_over_stale_lock(lock_dir, pid_file):
+            continue
+        if time.monotonic() >= deadline:
+            raise TimeoutError(
+                f"timed out after {timeout_s:g}s waiting for the vector data lock "
+                f"on {path}{_holder_suffix(pid_file)}: another fetch into {path} "
+                f"is still running"
+            )
+        time.sleep(_POLL_S)
+    try:
+        yield
+    finally:
+        _release_lock(lock_dir, pid_file, me)
 
 
 def default_data_dir(env: Mapping[str, str]) -> Path:
@@ -145,15 +279,19 @@ def _plan(env: Mapping[str, str]) -> int:
         return 2
     data_dir = default_data_dir(env)
     present = not stale_sources(data_dir, sources, manifest)
-    _write_outputs(
-        env,
-        {
-            "sources": " ".join(sources),
-            "key": cache_key(env.get("RUNNER_OS", "unknown"), sources, path.read_bytes()),
-            "data-dir": str(data_dir),
-            "vectors": "present" if present else "missing",
-        },
-    )
+    runner_os = env.get("RUNNER_OS", "unknown")
+    keys = {
+        name: cache_key(runner_os, name, str(manifest[name].get("commit"))) for name in sources
+    }
+    outputs = {
+        "sources": " ".join(sources),
+        "keys": json.dumps(keys, sort_keys=True),
+        "data-dir": str(data_dir),
+        "vectors": "present" if present else "missing",
+    }
+    for name in known_sources(manifest):
+        outputs[f"requested-{name}"] = "true" if name in sources else "false"
+    _write_outputs(env, outputs)
     return 0
 
 
@@ -166,7 +304,19 @@ def _fetch(env: Mapping[str, str]) -> int:
         _write_outputs(env, {"vectors": "restored"})
         return 0
     data_dir.mkdir(parents=True, exist_ok=True)
-    failed = fetch_sources(env.get("P11CA_BIN", "pkcs11-check"), stale, data_dir)
+    try:
+        with data_lock(data_dir):
+            # Another leg may have fetched while we waited: re-check under the
+            # lock so only one leg downloads, and a leg that downloaded nothing
+            # reports restored (nothing new to save) rather than fetched.
+            stale = stale_sources(data_dir, sources, manifest)
+            if not stale:
+                _write_outputs(env, {"vectors": "restored"})
+                return 0
+            failed = fetch_sources(env.get("P11CA_BIN", "pkcs11-check"), stale, data_dir)
+    except TimeoutError as exc:
+        print(f"::error::fetch-data: {exc}", flush=True)
+        return 1
     if failed:
         print(f"::error::fetch-data failed for: {', '.join(failed)}", flush=True)
         return 1
