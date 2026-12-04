@@ -583,7 +583,7 @@ def test_status_no_permission_403(tmp_path):
 def test_status_rate_limited_403_with_remaining_0(tmp_path, header):
     env = resolve_env(tmp_path)
     _, fake = api_for(
-        {RUNS: (403, {"message": "API rate limit exceeded"}, {header: "0"})}
+        {RUNS: (403, {"message": "forbidden"}, {header: "0"})}
     )
     assert reference.main(["resolve"], env=env, fetch=fake) == 0
     out = outputs_of(env)
