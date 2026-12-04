@@ -13,7 +13,7 @@ inputs:
     description: The results.json to check against the baseline, or a directory holding one.
     required: true
   fail-on-regressions:
-    description: "true or false. Fail the step when the current run regressed (new failures, crashes, lost coverage). An invalid comparison always fails."
+    description: "true or false. Fail the step when the current run regressed (new failures, crashes). An invalid comparison always fails."
     required: false
     default: "false"
   pkcs11-check-version:

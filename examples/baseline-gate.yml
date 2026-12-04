@@ -1,6 +1,6 @@
 # Gate pull requests on regressions only. A provider with known findings commits a baseline
 # results.json (from a run of the same pkcs11-check version) and fails only on new failures,
-# crashes or lost coverage. Pin pkcs11-check-version: a newer tool adds tests and moves counts.
+# crashes. Pin pkcs11-check-version: a newer tool adds tests and moves counts.
 # Refresh the baseline by downloading the report artifact of a good run.
 # To compare with the target branch's latest run instead of a committed file, see
 # compare-over-time.yml (`baseline: branch`).

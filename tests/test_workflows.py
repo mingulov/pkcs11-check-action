@@ -192,6 +192,25 @@ def test_readme_quick_start_has_permissions():
     assert "actions: read" in quick_start
 
 
+def test_user_facing_docs_claim_no_lost_coverage():
+    # compare-results does not count pass->skip as regressions, so user-facing
+    # docs must not list "lost coverage" among regressions. Scope is exactly
+    # the user-facing files: .github/workflows/ci.yml legitimately uses the
+    # phrase in fixture step names, docs/ discusses the removed claim, and
+    # tests/ assert on it.
+    files = [
+        ROOT / "README.md",
+        ROOT / "action.yml",
+        ROOT / "attach" / "action.yml",
+        ROOT / "compare" / "action.yml",
+        *sorted(EXAMPLES.glob("*.yml")),
+    ]
+    bad = sorted(
+        str(p.relative_to(ROOT)) for p in files if "lost coverage" in p.read_text(encoding="utf-8")
+    )
+    assert bad == []
+
+
 def test_release_evidence_example_least_privilege():
     doc = yaml.safe_load((ROOT / "examples" / "release-evidence.yml").read_text(encoding="utf-8"))
     top = doc.get("permissions") or {}
