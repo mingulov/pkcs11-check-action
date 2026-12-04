@@ -619,6 +619,9 @@ def _selecting_tool(path: Path, report_dir: Path, total: int) -> str:
     return str(path)
 
 
+MARKER = "0 tests selected: check marker and match"
+
+
 def test_run_sh_writes_zero_tests_marker(tmp_path):
     out = tmp_path / "out.txt"
     report_dir = tmp_path / "report"
@@ -633,16 +636,91 @@ def test_run_sh_writes_zero_tests_marker(tmp_path):
               env=base | {"P11CA_BIN": _selecting_tool(tmp_path / "t0", report_dir, 0)})
     assert proc.returncode == 0
     assert "exit-code=1" in out.read_text(encoding="utf-8")
-    assert "0 tests" in proc.stdout
-    assert "0 tests" in log.read_text(encoding="utf-8")
+    # Exact whole-line match: report.py matches this exact line, so a run.sh
+    # rewording must fail loudly here instead of silently desyncing.
+    assert MARKER in proc.stdout.splitlines()
+    assert MARKER in log.read_text(encoding="utf-8").splitlines()
 
     out.write_text("", encoding="utf-8")
     log.unlink()
     proc = sh("run.sh", "test",
               env=base | {"P11CA_BIN": _selecting_tool(tmp_path / "t2", report_dir, 2)})
     assert proc.returncode == 0
-    assert "0 tests" not in proc.stdout
-    assert "0 tests" not in log.read_text(encoding="utf-8")
+    assert MARKER not in proc.stdout.splitlines()
+    assert MARKER not in log.read_text(encoding="utf-8").splitlines()
+
+
+def _empty_selection_tool(path: Path, message: str, code: int = 2) -> str:
+    """Mimic the REAL tool on empty selection: exit 2, signal on stdout, no results.json."""
+    path.write_text(
+        "#!/usr/bin/env bash\n"
+        f"echo {message!r}\n"
+        f"exit {code}\n",
+        encoding="utf-8",
+    )
+    path.chmod(path.stat().st_mode | stat.S_IEXEC)
+    return str(path)
+
+
+def test_run_sh_marks_empty_selection_without_results(tmp_path):
+    # The real tool fails fast (exit 2) before writing results.json; run.sh
+    # must still append the exact marker when the log carries (nothing to run).
+    out = tmp_path / "out.txt"
+    report_dir = tmp_path / "report"
+    report_dir.mkdir()
+    log = tmp_path / "logs" / "test.log"
+    tool = _empty_selection_tool(
+        tmp_path / "empty-tool", "No tests matched the filter (nothing to run)")
+    env = {
+        "P11CA_BIN": tool, "P11CA_MODULE": "m.so", "P11CA_SLOT": "0",
+        "P11CA_REPORT_DIR": str(report_dir), "GITHUB_OUTPUT": str(out),
+        "P11CA_LOG": str(log),
+    }
+    proc = sh("run.sh", "test", env=env)
+    assert proc.returncode == 0
+    assert out.read_text(encoding="utf-8") == "exit-code=2\n"
+    assert not (report_dir / "results.json").exists()
+    assert MARKER in proc.stdout.splitlines()
+    assert MARKER in log.read_text(encoding="utf-8").splitlines()
+
+
+def test_run_sh_no_marker_without_empty_signal(tmp_path):
+    # Exit 2 covers all usage errors (bad module path, ...); without the
+    # (nothing to run) signal there must be no selection marker.
+    out = tmp_path / "out.txt"
+    report_dir = tmp_path / "report"
+    report_dir.mkdir()
+    log = tmp_path / "logs" / "test.log"
+    tool = _empty_selection_tool(
+        tmp_path / "usage-tool", "Error: module file not found")
+    env = {
+        "P11CA_BIN": tool, "P11CA_MODULE": "m.so", "P11CA_SLOT": "0",
+        "P11CA_REPORT_DIR": str(report_dir), "GITHUB_OUTPUT": str(out),
+        "P11CA_LOG": str(log),
+    }
+    proc = sh("run.sh", "test", env=env)
+    assert proc.returncode == 0
+    assert out.read_text(encoding="utf-8") == "exit-code=2\n"
+    assert MARKER not in proc.stdout.splitlines()
+    assert MARKER not in log.read_text(encoding="utf-8").splitlines()
+
+
+def test_run_sh_empty_signal_without_log_is_silent(tmp_path):
+    # Direct run.sh use without P11CA_LOG: no log to grep, so the log-signal
+    # branch is skipped gracefully — no crash, no marker, exit code kept.
+    out = tmp_path / "out.txt"
+    report_dir = tmp_path / "report"
+    report_dir.mkdir()
+    tool = _empty_selection_tool(
+        tmp_path / "empty-tool", "No tests matched the filter (nothing to run)")
+    env = {
+        "P11CA_BIN": tool, "P11CA_MODULE": "m.so", "P11CA_SLOT": "0",
+        "P11CA_REPORT_DIR": str(report_dir), "GITHUB_OUTPUT": str(out),
+    }
+    proc = sh("run.sh", "test", env=env)
+    assert proc.returncode == 0
+    assert out.read_text(encoding="utf-8") == "exit-code=2\n"
+    assert MARKER not in proc.stdout.splitlines()
 
 
 def test_install_sh_tees_and_keeps_exit_code(tmp_path):
