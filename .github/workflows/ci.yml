@@ -109,10 +109,12 @@ jobs:
           test "$RESULT" = pass || { echo "::error::expected result=pass, got '$RESULT'"; exit 1; }
           test "${TOTAL:-0}" -gt 0 || { echo "::error::no tests ran (total=$TOTAL)"; exit 1; }
       - name: Init a second token with the default PIN
+        if: always()
         uses: ./.github/actions/softhsm-token
         with:
           token-dir: ${{ runner.temp }}/tokens-evidence
       - name: Run with the JSON report redirected (must fail)
+        if: always()
         id: check
         continue-on-error: true
         uses: ./
@@ -230,6 +232,7 @@ jobs:
         with:
           module: /usr/lib/softhsm/libsofthsm2.so
       - name: Second call (default artifact name)
+        if: always()
         uses: ./
         with:
           module: /usr/lib/softhsm/libsofthsm2.so
@@ -294,9 +297,11 @@ jobs:
           print("cctv visible to the run:", cctv["commit"])
           ' "$REPORT_DIR/results.json"
       - name: Point a fresh data dir at the cache
+        if: always()
         run: |
           echo "PKCS11_CHECK_DATA_DIR=$RUNNER_TEMP/vectors-reuse-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
       - name: Call with a fresh data dir
+        if: always()
         id: reuse
         uses: ./
         with:
