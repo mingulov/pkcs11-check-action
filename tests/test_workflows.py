@@ -163,6 +163,61 @@ def test_reference_find_step_retries():
     assert "reference.py find-in-run" in run
 
 
+def _pr_job_count(doc: dict) -> int:
+    """Jobs (matrix legs expanded) that run on pull_request."""
+    count = 0
+    for job in doc["jobs"].values():
+        cond = str(job.get("if", ""))
+        if "pull_request" in cond and "!=" in cond:
+            continue
+        legs = 1
+        matrix = (job.get("strategy") or {}).get("matrix") or {}
+        for values in matrix.values():
+            if isinstance(values, list):
+                legs *= len(values)
+        count += legs
+    return count
+
+
+def test_ci_pr_job_count_at_most_14():
+    # RM.1: small jobs merged so a PR waits on about 14 jobs, not 16.
+    count = _pr_job_count(_load("ci.yml"))
+    assert count <= 14, f"{count} PR jobs"
+
+
+@pytest.mark.parametrize(
+    "job_id,marker",
+    [
+        ("matrix-names", "pkcs11-check-matrix-names-"),
+        ("matrix-names-distinct", "distinct default artifact name per call"),
+        ("vectors-warm", "cctv visible to the run"),
+        ("vectors-reuse", "want restored"),
+        ("hostile-inputs", "no tests ran"),
+        ("no-evidence", "junit.xml not written"),
+    ],
+)
+def test_every_old_assertion_present(job_id, marker):
+    # Merged jobs keep every assertion the former jobs made: one marker string
+    # per former job must still appear in some run body.
+    doc = _load("ci.yml")
+    runs = " ".join(
+        s.get("run", "") for job in doc["jobs"].values() for s in (job.get("steps") or [])
+    )
+    assert marker in runs, f"assertion from {job_id} lost: {marker!r}"
+
+
+def test_context_probe_only_on_workflow_dispatch():
+    # The context probe is a diagnostic: it runs only on manual dispatches.
+    steps = [
+        s
+        for job in _load("ci.yml")["jobs"].values()
+        for s in (job.get("steps") or [])
+        if s.get("uses") == "./.github/actions/context-probe"
+    ]
+    assert len(steps) == 1
+    assert steps[0].get("if") == "github.event_name == 'workflow_dispatch'"
+
+
 EXAMPLES = ROOT / "examples"
 
 
