@@ -414,7 +414,15 @@ jobs:
           P11CA_RUN_ID: ${{ github.run_id }}
           P11CA_IDENTITY: ${{ steps.producer.outputs.identity }}
           P11CA_TOKEN: ${{ github.token }}
-        run: python3 scripts/reference.py find-in-run
+        run: |
+          # Same-run artifact listing lags the upload; retry for about a minute.
+          for attempt in 1 2 3 4 5 6; do
+            if python3 scripts/reference.py find-in-run; then
+              exit 0
+            fi
+            [ "$attempt" = 6 ] || sleep 10
+          done
+          exit 1
       # Same-run download by the name the API returned. (Downloading by run id from a run
       # still in progress can miss a just-uploaded artifact; the action's own download is by
       # run id from a completed run, covered by the `own` call below on later runs.)

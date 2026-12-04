@@ -150,6 +150,19 @@ def test_scheduled_reference_must_compare():
     assert "schedule" in step["run"] and "OWN_REG" in step["run"]
 
 
+def test_reference_find_step_retries():
+    # Same-run artifact listing lags the upload: the find step tolerates a missing
+    # artifact for about a minute before failing the step.
+    job = _load("ci.yml")["jobs"]["reference"]
+    step = next(
+        s for s in job["steps"] if s.get("name") == "Find it by identity through the API"
+    )
+    run = step["run"]
+    assert re.search(r"\b(for|while|until)\b", run), run
+    assert "sleep" in run
+    assert "reference.py find-in-run" in run
+
+
 EXAMPLES = ROOT / "examples"
 
 
