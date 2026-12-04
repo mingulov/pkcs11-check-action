@@ -379,6 +379,10 @@ Pin `mingulov/pkcs11-check-action@v1` (moving major tag) or an exact `v1.x.y`. T
 is the only version most users need: the tool defaults to `latest` from PyPI. See
 [CHANGELOG.md](CHANGELOG.md).
 
+The public interface is the inputs, the outputs, the artifact names and the
+identity format. Removing or renaming any of them needs a major version;
+deprecations warn for at least one minor release. `v1` moves to each `v1.x.y`.
+
 - **Minimum pkcs11-check: 0.3.2.** An older version fails the install step with a clear error.
 - **Early warning.** A weekly [canary](.github/workflows/tool-canary.yml) runs this action
   against pkcs11-check `main`, so a tool change that needs an action change is caught before
