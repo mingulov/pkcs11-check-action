@@ -2,3 +2,7 @@ self-hosted-runner:
   # Custom label used by examples/self-hosted-hsm.yml.
   labels:
     - hsm
+    # A GitHub-hosted image, not a self-hosted label: actionlint 1.7.12's
+    # built-in list predates it (used by examples/pqc.yml).
+    # Drop this once the pinned actionlint knows the image.
+    - ubuntu-26.04

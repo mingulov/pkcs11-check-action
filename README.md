@@ -84,6 +84,34 @@ for a minimal variant without a baseline.
 | Network HSM (NetHSM in a service container) | [network-hsm.yml](examples/network-hsm.yml) |
 | PIN-less provider (NSS softoken) | [pinless-nss.yml](examples/pinless-nss.yml) |
 | Linux, macOS and Windows | [multi-os.yml](examples/multi-os.yml) |
+| Compare provider version A with version B in one job | [provider-upgrade.yml](examples/provider-upgrade.yml) |
+| Post-quantum mechanisms (PKCS#11 3.2 PQC) | [pqc.yml](examples/pqc.yml) |
+
+## Profiles
+
+`marker` selects the profile. Counts are exact for pkcs11-check 0.3.2 (node ids
+selected without a provider; mechanism-driven tests expand per mechanism at run
+time). Durations are rough, unmeasured estimates for the tests alone — install,
+vectors and doctor add minutes on top, and wall clock varies by provider and
+runner.
+
+| Profile | Runs | Typical duration |
+|---|---|---|
+| `smoke` | 133 interface, slot and mechanism basics | about 3 s |
+| `pqc` | 213 post-quantum tests: ML-DSA, SLH-DSA and stateful signatures, ML-KEM encapsulation | a few minutes |
+| `v32` | 27 PKCS#11 v3.2-specific tests (interface, KEM, key usage policy) | under a minute |
+| `acvp` | 4 NIST ACVP known-answer tests (ECDH) | seconds |
+| `destructive` | 82 token-state-modifying tests (PIN, re-initialization, sessions); needs `--destructive` in `args`, never on a shared token | a few minutes |
+
+`marker: ""` runs the full collection (3,491 tests). Narrow any profile further
+with `match`.
+
+### Coming from pkcs11test
+
+Where Google's pkcs11test selects tests with command-line flags, this action
+selects them with `marker` (the profile, table above) and `match` (test names).
+The default `marker: smoke` is the quick profile; `marker: ""` runs everything.
+Known-answer suites additionally need their vectors via `fetch-data`.
 
 ## Inputs
 

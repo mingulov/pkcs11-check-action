@@ -463,6 +463,83 @@ def test_scheduled_failure_reports_to_issue():
 EXAMPLES = ROOT / "examples"
 
 
+def _load_example(name: str) -> dict:
+    return yaml.safe_load((EXAMPLES / name).read_text(encoding="utf-8"))
+
+
+def test_provider_upgrade_example_compares_two_reports():
+    # R1.8: one job runs version A (artifact-name provider-old) and version B
+    # (provider-new), then the compare sub-action diffs the two report dirs.
+    doc = _load_example("provider-upgrade.yml")
+    assert doc["permissions"] == {"contents": "read"}
+    steps = [
+        step
+        for job in doc["jobs"].values()
+        for step in (job.get("steps") or [])
+        if isinstance(step, dict)
+    ]
+    calls = [
+        step
+        for step in steps
+        if step.get("uses") == "mingulov/pkcs11-check-action@v1"
+    ]
+    assert [call["with"]["artifact-name"] for call in calls] == [
+        "provider-old",
+        "provider-new",
+    ]
+    assert {call.get("id") for call in calls} == {"old", "new"}
+    (compare,) = [
+        step
+        for step in steps
+        if step.get("uses") == "mingulov/pkcs11-check-action/compare@v1"
+    ]
+    assert compare["with"]["baseline"] == "${{ steps.old.outputs.report-dir }}"
+    assert compare["with"]["current"] == "${{ steps.new.outputs.report-dir }}"
+    assert steps.index(calls[1]) < steps.index(compare)
+
+
+def test_pqc_example_uses_pqc_marker():
+    text = (EXAMPLES / "pqc.yml").read_text(encoding="utf-8")
+    job = yaml.safe_load(text)["jobs"]["pqc"]
+    assert job["runs-on"] == "ubuntu-26.04"
+    calls = [
+        step
+        for step in job["steps"]
+        if step.get("uses") == "mingulov/pkcs11-check-action@v1"
+    ]
+    assert len(calls) == 1
+    assert calls[0]["with"]["marker"] == "pqc"
+    assert "PKCS#11 3.2" in text  # the provider comment names the mechanism set
+
+
+def test_readme_profiles_table_lists_smoke_and_pqc():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "## Profiles" in readme
+    section = readme.split("## Profiles", 1)[1].split("\n## ", 1)[0]
+    rows = [line for line in section.splitlines() if line.startswith("|")]
+    assert rows[0].startswith("| Profile |")
+    names = [row.split("|")[1].strip() for row in rows[2:]]
+    assert {"`smoke`", "`pqc`", "`v32`", "`acvp`", "`destructive`"} <= set(names)
+    smoke = next(row for row in rows[2:] if row.split("|")[1].strip() == "`smoke`")
+    assert "133" in smoke
+
+
+def test_validate_checks_readme_markers_select_tests():
+    # Every marker named in the README Profiles table must select at least one
+    # test in the installed tool (pytest collection; list-tests prints nothing
+    # under pytest 9, so the check collects directly).
+    steps = _load("ci.yml")["jobs"]["validate"]["steps"]
+    (step,) = [
+        step
+        for step in steps
+        if "marker" in str(step.get("name", "")).lower()
+    ]
+    run = step["run"]
+    assert "README.md" in run and "Profiles" in run
+    assert "collect-only" in run
+    assert "${{" not in run
+
+
 def test_examples_have_no_pin_fallback():
     bad = sorted(
         p.name for p in EXAMPLES.glob("*.yml") if "|| '1234'" in p.read_text(encoding="utf-8")

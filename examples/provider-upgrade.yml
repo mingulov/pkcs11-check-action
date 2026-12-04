@@ -1,0 +1,69 @@
+# Compare provider version A with version B in one job: distro SoftHSM2 versus
+# SoftHSMv2 built from a source tag. Each version gets a smoke run with its own
+# artifact name (provider-old, provider-new), so the two report dirs and the two
+# summary headers stay distinct; the compare sub-action then diffs the reports.
+# A library upgrade that changes behavior shows up as regressions. Report-only
+# by default: set fail-on-regressions: true on the compare step to gate on it.
+name: pkcs11-check (provider upgrade)
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  upgrade:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Install distro SoftHSM2 (version A) and create its token
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y softhsm2
+          mkdir -p "$RUNNER_TEMP/tokens-a"
+          printf 'directories.tokendir = %s\nobjectstore.backend = file\n' "$RUNNER_TEMP/tokens-a" \
+            > "$RUNNER_TEMP/softhsm-a.conf"
+          echo "SOFTHSM_A_CONF=$RUNNER_TEMP/softhsm-a.conf" >> "$GITHUB_ENV"
+          SOFTHSM2_CONF="$RUNNER_TEMP/softhsm-a.conf" softhsm2-util \
+            --init-token --slot 0 --label ci --so-pin 87654321 --pin 1234
+
+      - uses: mingulov/pkcs11-check-action@v1
+        id: old
+        env:
+          SOFTHSM2_CONF: ${{ env.SOFTHSM_A_CONF }}
+        with:
+          module: /usr/lib/softhsm/libsofthsm2.so
+          artifact-name: provider-old
+
+      - name: Build SoftHSMv2 from a source tag (version B) and create its token
+        env:
+          SOFTHSM_TAG: "2.6.1" # the tag you are upgrading to
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y autoconf automake libtool pkg-config libssl-dev libsqlite3-dev
+          git clone --quiet --depth 1 --branch "$SOFTHSM_TAG" \
+            https://github.com/opendnssec/SoftHSMv2.git /tmp/softhsm-b
+          cd /tmp/softhsm-b
+          ./autogen.sh > /dev/null
+          ./configure --prefix=/opt/softhsm-b --disable-non-paged-memory > /dev/null
+          make -j"$(nproc)" > /dev/null
+          sudo make install > /dev/null
+          mkdir -p "$RUNNER_TEMP/tokens-b"
+          printf 'directories.tokendir = %s\nobjectstore.backend = file\n' "$RUNNER_TEMP/tokens-b" \
+            > "$RUNNER_TEMP/softhsm-b.conf"
+          echo "SOFTHSM_B_CONF=$RUNNER_TEMP/softhsm-b.conf" >> "$GITHUB_ENV"
+          SOFTHSM2_CONF="$RUNNER_TEMP/softhsm-b.conf" /opt/softhsm-b/bin/softhsm2-util \
+            --init-token --slot 0 --label ci --so-pin 87654321 --pin 1234
+
+      - uses: mingulov/pkcs11-check-action@v1
+        id: new
+        env:
+          SOFTHSM2_CONF: ${{ env.SOFTHSM_B_CONF }}
+        with:
+          module: /opt/softhsm-b/lib/softhsm/libsofthsm2.so
+          artifact-name: provider-new
+
+      - uses: mingulov/pkcs11-check-action/compare@v1
+        with:
+          baseline: ${{ steps.old.outputs.report-dir }}
+          current: ${{ steps.new.outputs.report-dir }}
