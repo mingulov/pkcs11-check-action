@@ -58,6 +58,9 @@ def test_softhsm_installed_once():
     installers = [
         f"{job_id}/{step.get('name')}"
         for job_id, job in _load("ci.yml")["jobs"].items()
+        # Container legs cannot use the apt+sudo helper (fedora/almalinux have
+        # no apt; containers run as root without sudo): they install per-distro.
+        if job_id != "containers"
         for step in (job.get("steps") or [])
         if _SOFTHSM_INSTALL_RE.search(step.get("run", ""))
     ]
@@ -736,6 +739,44 @@ def test_dependabot_groups_configured():
     assert "v1.x.y" in section and "v1" in section
     assert "draft" in section  # draft-first attach; published releases are immutable
     assert "canary" in section and "MIN_TOOL_VERSION" in section
+
+
+def test_ci_has_container_legs():
+    # R2.6: the action runs in container: jobs (setup-python cannot run there,
+    # so pick-python must fall to system 3.12+ or uv) and on a bare-runner
+    # shape (empty tool cache, explicit python input). Both are schedule and
+    # workflow_dispatch only: 4 new PR legs would break the at-most-14 PR cap.
+    doc = _load("ci.yml")
+    gated = "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'"
+
+    job = doc["jobs"]["containers"]
+    assert job["runs-on"] == "ubuntu-24.04"
+    assert job["if"] == gated
+    assert job["container"]["image"] == "${{ matrix.image }}"
+    legs = job["strategy"]["matrix"]["include"]
+    assert {leg["distro"]: leg["image"] for leg in legs} == {
+        "fedora": "fedora:45",
+        "debian": "debian:12",
+        "almalinux": "almalinux:9",
+    }
+    # One smoke action call: the default marker is smoke, so no override.
+    calls = [s for s in job["steps"] if s.get("uses") == "./"]
+    assert len(calls) == 1
+    assert "marker" not in (calls[0].get("with") or {})
+    runs = " ".join(s.get("run", "") for s in job["steps"])
+    assert "softhsm2-util --init-token" in runs
+    assert "steps.run.outputs.result" in str(job["steps"])
+    # pick-python.source is an internal step output; the assert rules out
+    # setup-python through the venv's base interpreter instead.
+    assert "pyvenv.cfg" in runs
+
+    bare = doc["jobs"]["no-toolcache"]
+    assert bare["runs-on"] == "ubuntu-24.04"
+    assert bare["if"] == gated
+    assert bare["env"]["RUNNER_TOOL_CACHE"] == "/tmp/p11ca-empty-toolcache"
+    calls = [s for s in bare["steps"] if s.get("uses") == "./"]
+    assert len(calls) == 1
+    assert calls[0]["with"]["python"] == "/usr/bin/python3"
 
 
 def test_vectors_job_asserts_tool_venv_reuse():
