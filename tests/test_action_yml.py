@@ -18,11 +18,12 @@ STEPS = ACTION["runs"]["steps"]
 INPUTS = [
     "module", "pin", "so-pin", "slot", "marker", "match", "fetch-data", "args", "baseline",
     "fail-on-findings", "upload-artifacts", "artifact-name", "pkcs11-check-version",
+    "python",
 ]
 DEFAULTS = {
     "pin": "1234", "so-pin": "", "slot": "0", "marker": "smoke", "match": "", "fetch-data": "",
     "args": "", "baseline": "", "fail-on-findings": "auto", "upload-artifacts": "true",
-    "artifact-name": "", "pkcs11-check-version": "latest",
+    "artifact-name": "", "pkcs11-check-version": "latest", "python": "",
 }
 OUTPUTS = {
     "exit-code", "result", "report-dir", "passed", "failed", "crashed", "timeout", "xfailed",
@@ -128,7 +129,7 @@ def _assert_same_condition(actual, expected):
     )
 
 
-def test_inputs_exactly_thirteen_with_defaults():
+def test_inputs_exactly_fourteen_with_defaults():
     assert list(ACTION["inputs"]) == INPUTS
     assert ACTION["inputs"]["module"]["required"] is True
     for name, default in DEFAULTS.items():
@@ -147,8 +148,9 @@ def test_outputs():
 
 def test_step_ids_in_order():
     ids = [step.get("id") for step in STEPS if step.get("id")]
-    order = ["prepare", "py", "install", "vplan", "vrestore", "vfetch", "vsave", "doctor",
-             "test", "ref", "refdl", "baseline", "report", "upload", "policy"]
+    order = ["prepare", "pick-python", "py", "install", "vplan", "vrestore", "vfetch",
+             "vsave", "doctor", "test", "ref", "refdl", "baseline", "report", "upload",
+             "policy"]
     assert ids == [i for i in order if i in ids]
     assert {"prepare", "py", "install", "doctor", "test", "report", "upload", "policy"} <= set(ids)
 
@@ -413,3 +415,23 @@ def test_action_yml_report_gets_call_and_pin_env():
     assert report_env["P11CA_ARTIFACT_NAME"] == "${{ inputs.artifact-name }}"
     assert report_env["P11CA_PIN_SET"] == "${{ inputs.pin != '' }}"
     assert report_env["P11CA_JOB_PIN_SET"] == "${{ steps.prepare.outputs.job-pin-set }}"
+
+
+def test_action_setup_python_conditional():
+    assert ACTION["inputs"]["python"]["default"] == ""
+    by_id = {s.get("id"): s for s in STEPS}
+    ids = [step.get("id") for step in STEPS]
+    assert ids.index("pick-python") < ids.index("py")
+    picker = by_id["pick-python"]
+    assert picker["shell"] == "bash"
+    assert picker["env"]["P11CA_PYTHON"] == "${{ inputs.python }}"
+    assert "scripts/python.sh" in picker["run"]
+    _assert_same_condition(
+        by_id["py"]["if"],
+        ("==", [("ref", "steps.pick-python.outputs.source"), ("lit", "setup-python")]),
+    )
+    # The picker outputs an empty python path for source=setup-python, so the
+    # || falls through to setup-python's own path; every other source wins.
+    assert by_id["install"]["env"]["P11CA_PY"] == (
+        "${{ steps.pick-python.outputs.python || steps.py.outputs.python-path }}"
+    )

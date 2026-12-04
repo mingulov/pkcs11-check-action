@@ -61,6 +61,10 @@ inputs:
     description: pkcs11-check version from PyPI, or "latest" (default) to track the newest checks. Pin a version when runs must be reproducible.
     required: false
     default: "latest"
+  python:
+    description: "Path to a Python 3.12+ interpreter to build the tool venv with. Empty (default) picks one: actions/setup-python on hosted runners, a system python3 3.12+, else uv-managed Python under RUNNER_TEMP. The caller's interpreter is never modified."
+    required: false
+    default: ""
 
 outputs:
   exit-code:
@@ -146,8 +150,16 @@ runs:
         P11CA_ARGS: ${{ inputs.args }}
       run: bash "$GITHUB_ACTION_PATH/scripts/prepare.sh"
 
+    - name: Pick a Python interpreter
+      id: pick-python
+      shell: bash
+      env:
+        P11CA_PYTHON: ${{ inputs.python }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/python.sh"
+
     - name: Set up Python (private, caller's python untouched)
       id: py
+      if: steps.pick-python.outputs.source == 'setup-python'
       uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
       with:
         # Newest interpreter the tool officially supports (requires-python >=3.12).
@@ -158,7 +170,8 @@ runs:
       id: install
       shell: bash
       env:
-        P11CA_PY: ${{ steps.py.outputs.python-path }}
+        # Empty for source=setup-python, so this falls through to setup-python's path.
+        P11CA_PY: ${{ steps.pick-python.outputs.python || steps.py.outputs.python-path }}
         P11CA_VERSION: ${{ inputs.pkcs11-check-version }}
         P11CA_WORK_DIR: ${{ steps.prepare.outputs.work-dir }}
         P11CA_LOG: ${{ steps.prepare.outputs.work-dir }}/logs/install.log

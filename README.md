@@ -130,6 +130,7 @@ Known-answer suites additionally need their vectors via `fetch-data`.
 | `upload-artifacts` | `true` | `true` or `false`. |
 | `artifact-name` | `""` | Empty: a name unique per job, matrix leg and invocation. |
 | `pkcs11-check-version` | `latest` | A PyPI version such as `0.3.2` (the minimum supported). Pin it for reproducible runs and when gating on a baseline. |
+| `python` | `""` | Path to a Python 3.12+ interpreter for the tool venv. Empty picks one automatically (see Where it runs). |
 
 What the action guarantees about your job:
 
@@ -400,6 +401,24 @@ summary says so.
 | [#139](https://github.com/mingulov/pkcs11-check/issues/139) `compare-results` JSON | Regressions decided from data, the new failures listed in the summary |
 | [#140](https://github.com/mingulov/pkcs11-check/issues/140) expected-failures list | A reviewed known-gaps file as an alternative to a baseline |
 | [#141](https://github.com/mingulov/pkcs11-check/issues/141) shared tokens: per-run labels, cleanup | Safer runs against shared and network HSMs |
+
+## Where it runs
+
+The action needs a Python 3.12+ interpreter for its private tool venv, and
+picks one per runner. Your interpreter, `PATH` and environment are never
+modified.
+
+| Runner | How the interpreter is picked |
+|---|---|
+| GitHub-hosted Linux, macOS, Windows (x64 and ARM64) | `actions/setup-python` (Python 3.13) |
+| `container:` jobs on glibc images (Debian, Fedora, AlmaLinux, Ubuntu, ...) | System `python3` when it is 3.12+, else uv installs 3.13 under `RUNNER_TEMP` (pinned release, SHA-256 verified) |
+| Self-hosted runners | Same as containers: system 3.12+, else uv; or pass an explicit `python:` path |
+| Alpine and other musl-libc images | Unsupported: the action fails with `unsupported: musl libc ...`; use a glibc-based image |
+| GitHub Enterprise Server | Unsupported: validated on github.com runners only; GHES differences (tool cache, APIs) are untested |
+
+Override with `python: /usr/bin/python3` (it must run and report 3.12+).
+On a `container:` job without a new-enough system Python, either install
+`python3` from the distro or let the uv fallback handle it.
 
 ## Provider matrix (this repo's own CI)
 
