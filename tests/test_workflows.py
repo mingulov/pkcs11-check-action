@@ -215,6 +215,11 @@ def test_reference_download_step_retries():
     assert re.search(r"^\s*for\s", run, re.M), run
     assert "sleep" in run
     assert "gh run download" in run
+    # gh extracts a single artifact directly into -D (no name subdir), so the
+    # step must download straight into DEST: any mv/subdir reshaping breaks
+    # the found/results.json layout the compare step needs.
+    assert '-D "$DEST"' in run
+    assert "mv " not in run
 
 
 def _pr_job_count(doc: dict) -> int:
