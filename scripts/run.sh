@@ -2,6 +2,9 @@
 # run.sh doctor|test: run pkcs11-check against the provider with env-only inputs.
 #   doctor: output tee'd to REPORT_DIR/doctor.txt; the doctor's exit code is preserved.
 #   test:   records the exit code as the exit-code output and exits 0 (policy decides later).
+# When P11CA_LOG is set, the combined output is also tee'd there (the exit code still
+# comes through PIPESTATUS), and a run that selected 0 tests appends a marker line
+# containing "0 tests" so the report step can name the selection failure.
 # PIN, SO-PIN and the data dir are exported only when set, so an empty input lets the
 # caller's ambient value through and never leaks into later steps (no GITHUB_ENV).
 # P11CA_DRY_RUN=1 prints the argv one word per line and runs nothing;
@@ -72,14 +75,39 @@ if [ "${P11CA_DRY_RUN-}" = 1 ]; then
   exit 0
 fi
 
+ensure_log_dir() {
+  case "${P11CA_LOG-}" in
+    */*) mkdir -p "${P11CA_LOG%/*}" ;;
+  esac
+}
+
 set +e
 if [ "$mode" = doctor ]; then
-  "$bin" "${argv[@]}" 2>&1 | tee "$report_dir/doctor.txt"
+  if [ -n "${P11CA_LOG-}" ]; then
+    ensure_log_dir
+    "$bin" "${argv[@]}" 2>&1 | tee "$report_dir/doctor.txt" "$P11CA_LOG"
+  else
+    "$bin" "${argv[@]}" 2>&1 | tee "$report_dir/doctor.txt"
+  fi
   code=${PIPESTATUS[0]}
   set -e
   exit "$code"
 fi
-"$bin" "${argv[@]}"
-code=$?
+if [ -n "${P11CA_LOG-}" ]; then
+  ensure_log_dir
+  "$bin" "${argv[@]}" 2>&1 | tee "$P11CA_LOG"
+  code=${PIPESTATUS[0]}
+else
+  "$bin" "${argv[@]}"
+  code=$?
+fi
 set -e
+if grep -q '"total"[[:space:]]*:[[:space:]]*0[[:space:],}]' \
+    "$report_dir/results.json" 2>/dev/null; then
+  note="0 tests selected: check marker and match"
+  echo "$note"
+  if [ -n "${P11CA_LOG-}" ]; then
+    echo "$note" >>"$P11CA_LOG"
+  fi
+fi
 echo "exit-code=$code" >>"${GITHUB_OUTPUT:?GITHUB_OUTPUT is not set}"

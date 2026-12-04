@@ -383,6 +383,9 @@ if [ "${1-}" = -m ] && [ "${2-}" = pip ]; then
   exit 0
 fi
 if [ "${1-}" = -c ]; then printf '%s\n' "$FAKE_VERSION"; exit 0; fi
+if [ "${FAKE_TOOL_FAIL-}" = 1 ] && [ "${1-}" = version ]; then
+  echo "tool is broken"; exit 5
+fi
 echo "pkcs11-check $FAKE_VERSION"
 """
 
@@ -572,6 +575,97 @@ def test_baseline_sh_current_wrong_shape(tmp_path):
     }
     sh("baseline.sh", env=env)
     assert out.read_text(encoding="utf-8").splitlines()[0] == "exit-code=2"
+
+
+def test_run_sh_tees_and_keeps_exit_code(tmp_path):
+    out = tmp_path / "out.txt"
+    log = tmp_path / "logs" / "test.log"
+    tool = tmp_path / "fake-tool"
+    tool.write_text(
+        "#!/usr/bin/env bash\necho 'tool stdout'\necho 'tool stderr' >&2\nexit 3\n",
+        encoding="utf-8",
+    )
+    tool.chmod(tool.stat().st_mode | stat.S_IEXEC)
+    env = {
+        "P11CA_BIN": str(tool), "P11CA_MODULE": "m.so", "P11CA_SLOT": "0",
+        "P11CA_REPORT_DIR": str(tmp_path), "GITHUB_OUTPUT": str(out),
+        "P11CA_LOG": str(log),
+    }
+    proc = sh("run.sh", "test", env=env)
+    assert proc.returncode == 0
+    assert out.read_text(encoding="utf-8") == "exit-code=3\n"
+    assert "tool stdout" in proc.stdout and "tool stderr" in proc.stdout
+    logged = log.read_text(encoding="utf-8")
+    assert "tool stdout" in logged and "tool stderr" in logged
+    assert "0 tests" not in logged  # no results.json: nothing was selected-or-not
+    doctor_log = tmp_path / "logs" / "doctor.log"
+    proc = sh("run.sh", "doctor", env=env | {"P11CA_LOG": str(doctor_log)})
+    assert proc.returncode == 3
+    assert "tool stdout" in (tmp_path / "doctor.txt").read_text(encoding="utf-8")
+    assert "tool stdout" in doctor_log.read_text(encoding="utf-8")
+
+
+def _selecting_tool(path: Path, report_dir: Path, total: int) -> str:
+    """A fake tool that records TOTAL tests in results.json and exits 1."""
+    path.write_text(
+        "#!/usr/bin/env bash\n"
+        f"printf '%s' '{{\"summary\":{{\"total\":{total}}},\"units\":[]}}'"
+        f" >\"{report_dir}/results.json\"\n"
+        "echo tool ran\n"
+        "exit 1\n",
+        encoding="utf-8",
+    )
+    path.chmod(path.stat().st_mode | stat.S_IEXEC)
+    return str(path)
+
+
+def test_run_sh_writes_zero_tests_marker(tmp_path):
+    out = tmp_path / "out.txt"
+    report_dir = tmp_path / "report"
+    report_dir.mkdir()
+    log = tmp_path / "logs" / "test.log"
+    base = {
+        "P11CA_MODULE": "m.so", "P11CA_SLOT": "0",
+        "P11CA_REPORT_DIR": str(report_dir), "GITHUB_OUTPUT": str(out),
+        "P11CA_LOG": str(log),
+    }
+    proc = sh("run.sh", "test",
+              env=base | {"P11CA_BIN": _selecting_tool(tmp_path / "t0", report_dir, 0)})
+    assert proc.returncode == 0
+    assert "exit-code=1" in out.read_text(encoding="utf-8")
+    assert "0 tests" in proc.stdout
+    assert "0 tests" in log.read_text(encoding="utf-8")
+
+    out.write_text("", encoding="utf-8")
+    log.unlink()
+    proc = sh("run.sh", "test",
+              env=base | {"P11CA_BIN": _selecting_tool(tmp_path / "t2", report_dir, 2)})
+    assert proc.returncode == 0
+    assert "0 tests" not in proc.stdout
+    assert "0 tests" not in log.read_text(encoding="utf-8")
+
+
+def test_install_sh_tees_and_keeps_exit_code(tmp_path):
+    log = tmp_path / "logs" / "install.log"
+    proc, _, _ = fake_install(tmp_path, "0.3.2", P11CA_LOG=str(log))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "pkcs11-check 0.3.2" in log.read_text(encoding="utf-8")
+
+    bad = tmp_path / "bad"
+    bad.mkdir()
+    bad_log = bad / "install.log"
+    proc, _, _ = fake_install(bad, "0.3.1", P11CA_LOG=str(bad_log))
+    assert proc.returncode == 2
+    assert "older than the minimum supported" in bad_log.read_text(encoding="utf-8")
+
+    # A late failure keeps its exact code through the tee (no cascading to 0 or 2).
+    broken = tmp_path / "broken"
+    broken.mkdir()
+    broken_log = broken / "install.log"
+    proc, _, _ = fake_install(broken, "0.3.2", P11CA_LOG=str(broken_log),
+                              FAKE_TOOL_FAIL="1")
+    assert proc.returncode == 5
+    assert "tool is broken" in broken_log.read_text(encoding="utf-8")
 
 
 def test_shell_tests_honor_test_bash(tmp_path, monkeypatch):

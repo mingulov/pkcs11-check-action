@@ -369,3 +369,30 @@ def test_prepare_hashes_fetch_data_and_whether_so_pin_is_set():
     assert prepare["env"]["P11CA_FETCH_DATA"] == "${{ inputs.fetch-data }}"
     assert prepare["env"]["P11CA_SO_PIN_SET"] == "${{ inputs.so-pin != '' }}"
     assert "P11CA_SO_PIN" not in prepare["env"] and "P11CA_PIN" not in prepare["env"]
+
+
+def test_action_yml_report_gets_phase_outcomes():
+    by_id = {s.get("id"): s for s in STEPS}
+    report_env = by_id["report"]["env"]
+    assert report_env["P11CA_OUTCOME_INSTALL"] == "${{ steps.install.outcome }}"
+    assert report_env["P11CA_OUTCOME_VFETCH"] == "${{ steps.vfetch.outcome }}"
+    assert report_env["P11CA_OUTCOME_DOCTOR"] == "${{ steps.doctor.outcome }}"
+    assert report_env["P11CA_OUTCOME_TEST"] == "${{ steps.test.outcome }}"
+    assert report_env["P11CA_WORK_DIR"] == "${{ steps.prepare.outputs.work-dir }}"
+    # Each phase tees its combined output to its log; the fetch step's phase is "vectors".
+    assert by_id["install"]["env"]["P11CA_LOG"] == (
+        "${{ steps.prepare.outputs.work-dir }}/logs/install.log"
+    )
+    assert by_id["vfetch"]["env"]["P11CA_LOG"] == (
+        "${{ steps.prepare.outputs.work-dir }}/logs/vectors.log"
+    )
+    assert by_id["doctor"]["env"]["P11CA_LOG"] == (
+        "${{ steps.prepare.outputs.work-dir }}/logs/doctor.log"
+    )
+    assert by_id["test"]["env"]["P11CA_LOG"] == (
+        "${{ steps.prepare.outputs.work-dir }}/logs/test.log"
+    )
+    # pristine.sh still wraps the fetch; the tee sits outside it and keeps the exit code.
+    fetch_run = by_id["vfetch"]["run"]
+    assert "pristine.sh" in fetch_run
+    assert "| tee" in fetch_run and "PIPESTATUS" in fetch_run
