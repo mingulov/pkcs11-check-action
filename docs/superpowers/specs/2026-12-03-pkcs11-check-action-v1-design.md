@@ -359,7 +359,7 @@ above. All actionlint-checked in CI. `examples/pqctoday-hsm.yml` is replaced by
   baseline), vectors and caching, upstream-pending features (#132–#134), versioning,
   development.
 - **Corrections:** remove the false "skipped per-source when cached" claim and the static-key
-  cache example, and drop the link to the private pkcs11-check-ws repo.
+  cache example, and drop the link to a private repository.
 - **CHANGELOG.md:** `v1.0.0` lists the breaking changes (report-dir location, artifact-name
   default, PIN no longer visible to later steps, caller's Python untouched).
 - **Release:** tag `v1.0.0` and move `v1` after CI is green and the owner says go.

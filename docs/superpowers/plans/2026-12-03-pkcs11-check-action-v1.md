@@ -629,7 +629,7 @@ pytest and ruff (dev only); actionlint, shellcheck and zizmor (CI only); pkcs11-
 - [ ] **Step 2: Rewrite `README.md`.**
   - Sections in the spec's order. The quick start is at most 10 YAML lines.
   - The "Using the results" section has `jq` lines for `results.json` and the outputs.
-  - Delete the false caching claim, the static-key cache example and the pkcs11-check-ws link.
+  - Delete the false caching claim, the static-key cache example and the private-repository link.
   - Add an "Upstream pending" table (#128, #132, #133, #134).
 - [ ] **Step 3: Write `CHANGELOG.md`.** `## v1.0.0 (unreleased)`, with the breaking changes from
   the spec's Docs section and the new features.
