@@ -491,12 +491,9 @@ jobs:
           ART_NAME: ${{ steps.find.outputs.artifact-name }}
           DEST: ${{ runner.temp }}/found
         run: |
-          rm -rf "$RUNNER_TEMP/dl"
           for attempt in 1 2 3 4 5 6; do
-            rm -rf "$RUNNER_TEMP/dl/$ART_NAME"
-            if gh run download "$RUN_ID" -n "$ART_NAME" -D "$RUNNER_TEMP/dl"; then
-              rm -rf "$DEST"
-              mv "$RUNNER_TEMP/dl/$ART_NAME" "$DEST"
+            rm -rf "$DEST"
+            if gh run download "$RUN_ID" -n "$ART_NAME" -D "$DEST"; then
               exit 0
             fi
             [ "$attempt" = 6 ] || sleep 10
