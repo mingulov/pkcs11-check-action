@@ -33,10 +33,35 @@ def test_ci_runs_weekly():
     assert _load("ci.yml")["on"]["schedule"]
 
 
+_SOFTHSM_INSTALL_RE = re.compile(r"\bapt-get\s+install\b[^|&;\n]*\bsofthsm2\b")
+
+
+def _all_run_bodies(doc):
+    if "jobs" in doc:
+        steps = [
+            step
+            for job in doc["jobs"].values()
+            for step in (job.get("steps") or [])
+        ]
+    else:
+        steps = doc["runs"]["steps"]
+    return [step.get("run", "") for step in steps if isinstance(step, dict)]
+
+
 def test_softhsm_installed_once():
-    helper = ROOT / ".github" / "actions" / "softhsm-token" / "action.yml"
-    assert "apt-get install -y softhsm2" in helper.read_text(encoding="utf-8")
-    assert "apt-get install -y softhsm2" not in (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+    helper = yaml.safe_load(
+        (ROOT / ".github" / "actions" / "softhsm-token" / "action.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert any(_SOFTHSM_INSTALL_RE.search(body) for body in _all_run_bodies(helper))
+    installers = [
+        f"{job_id}/{step.get('name')}"
+        for job_id, job in _load("ci.yml")["jobs"].items()
+        for step in (job.get("steps") or [])
+        if _SOFTHSM_INSTALL_RE.search(step.get("run", ""))
+    ]
+    assert installers == []
 
 
 def test_tool_canary_targets_upstream_main():
@@ -84,6 +109,19 @@ def test_ci_tests_a_network_hsm_in_a_service_container():
     assert call["env"]["P11NETHSM_CONFIG_FILE"].endswith("p11nethsm.conf")
 
 
+_COMPARISON_RE = re.compile(
+    r"\s*(?P<lhs>[A-Za-z0-9_.-]+)\s*(?P<op>==|!=)\s*(?P<rhs>'[^']*'|\"[^\"]*\")\s*"
+)
+
+
+def _assert_comparison(cond, lhs, op, rhs):
+    match = _COMPARISON_RE.fullmatch(cond)
+    assert match, f"not a simple comparison: {cond!r}"
+    assert (match.group("lhs"), match.group("op"), match.group("rhs")[1:-1]) == (
+        lhs, op, rhs,
+    )
+
+
 def test_matrix_non_linux_legs_exercise_vectors_baseline_and_compare():
     doc = _load("provider-matrix.yml")
     legs = {
@@ -95,10 +133,19 @@ def test_matrix_non_linux_legs_exercise_vectors_baseline_and_compare():
     check = next(s for s in steps if s.get("id") == "check")
     assert check["with"]["fetch-data"] == "${{ matrix.fetch-data }}"
     again = next(s for s in steps if s.get("id") == "again")
-    assert again["if"] == "runner.os != 'Linux'"
+    _assert_comparison(again["if"], "runner.os", "!=", "Linux")
     assert again["with"]["baseline"] == "${{ steps.check.outputs.report-dir }}"
     parity = next(s for s in steps if s.get("id") == "parity")
-    assert parity["uses"] == "./compare" and parity["if"] == "runner.os != 'Linux'"
+    assert parity["uses"] == "./compare"
+    _assert_comparison(parity["if"], "runner.os", "!=", "Linux")
+
+
+def _is_own_branch_baseline(value):
+    # `branch:` plus head_ref-or-ref_name: the previous trusted run of this branch.
+    if not isinstance(value, str) or not value.startswith("branch:") or "||" not in value:
+        return False
+    head, ref = value.find("github.head_ref"), value.find("github.ref_name")
+    return head != -1 and ref != -1 and head < ref
 
 
 def test_ci_reference_job_can_find_a_real_reference():
@@ -106,11 +153,7 @@ def test_ci_reference_job_can_find_a_real_reference():
     # so the found -> download -> compare path runs on real runners, not only "no reference".
     job = _load("ci.yml")["jobs"]["reference"]
     calls = [s for s in job["steps"] if s.get("uses") == "./"]
-    own = [
-        s
-        for s in calls
-        if s["with"].get("baseline") == "branch:${{ github.head_ref || github.ref_name }}"
-    ]
+    own = [s for s in calls if _is_own_branch_baseline(s["with"].get("baseline"))]
     assert len(own) == 1 and own[0]["with"].get("upload-artifacts", "true") != "false"
 
 

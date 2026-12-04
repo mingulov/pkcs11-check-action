@@ -30,6 +30,103 @@ OUTPUTS = {
     "tool-version", "artifact-name", "artifact-url", "identity",
 }
 
+_COND_TOKEN_RE = re.compile(r"\(|\)|&&|\|\||==|!=|'[^']*'|\"[^\"]*\"|[A-Za-z0-9_.-]+")
+
+
+def _tokenize_condition(text):
+    tokens, pos = [], 0
+    while pos < len(text):
+        if text[pos].isspace():
+            pos += 1
+            continue
+        match = _COND_TOKEN_RE.match(text, pos)
+        assert match, f"cannot tokenize condition near {text[pos:pos + 20]!r}"
+        tokens.append(match.group(0))
+        pos = match.end()
+    assert tokens, "empty `if:` condition"
+    return tokens
+
+
+def _parse_condition(text):
+    """Parse a step `if:` condition into nested ("op", [operands]) tuples.
+
+    Covers what action.yml uses: ==, !=, &&, ||, parens, dotted references
+    and quoted literals. Anything else fails loudly.
+    """
+    tokens = _tokenize_condition(text)
+    pos = 0
+
+    def peek():
+        return tokens[pos] if pos < len(tokens) else None
+
+    def next_token():
+        nonlocal pos
+        token = tokens[pos]
+        pos += 1
+        return token
+
+    def parse_or():
+        operands = [parse_and()]
+        while peek() == "||":
+            next_token()
+            operands.append(parse_and())
+        return ("or", operands) if len(operands) > 1 else operands[0]
+
+    def parse_and():
+        operands = [parse_equality()]
+        while peek() == "&&":
+            next_token()
+            operands.append(parse_equality())
+        return ("and", operands) if len(operands) > 1 else operands[0]
+
+    def parse_equality():
+        left = parse_primary()
+        if peek() in ("==", "!="):
+            return (next_token(), [left, parse_primary()])
+        return left
+
+    def parse_primary():
+        token = next_token()
+        if token == "(":
+            node = parse_or()
+            assert next_token() == ")", f"unbalanced parens in {text!r}"
+            return node
+        if token.startswith(("'", '"')):
+            return ("lit", token[1:-1])
+        assert re.fullmatch(r"[A-Za-z0-9_.-]+", token), f"bad operand {token!r} in {text!r}"
+        return ("ref", token)
+
+    node = parse_or()
+    assert pos == len(tokens), f"trailing tokens in {text!r}"
+    return node
+
+
+def _normalize_condition(node):
+    """Canonical form of a parsed condition: redundant parens never enter the
+    AST, and commutative operands (&&, ||, ==, !=) are flattened and sorted, so
+    harmless rewrites compare equal while any semantic change does not."""
+    op = node[0]
+    if op in ("ref", "lit"):
+        return node
+    operands = []
+    for child in node[1]:
+        child = _normalize_condition(child)
+        if child[0] == op and op in ("or", "and"):
+            operands.extend(child[1])
+        else:
+            operands.append(child)
+    if op in ("or", "and", "==", "!="):
+        operands.sort(key=repr)
+    return (op, tuple(operands))
+
+
+def _assert_same_condition(actual, expected):
+    want = _normalize_condition(expected)
+    got = _normalize_condition(_parse_condition(actual))
+    assert got == want, (
+        f"`if:` condition changed semantics:\nactual: {actual}\n got: {got!r}\nwant: {want!r}"
+    )
+
 
 def test_inputs_exactly_thirteen_with_defaults():
     assert list(ACTION["inputs"]) == INPUTS
@@ -95,9 +192,12 @@ def test_vector_cache_wiring():
     for step in (restore, save):
         assert step["with"]["path"] == "${{ steps.vplan.outputs.data-dir }}"
         assert step["with"]["key"] == "${{ steps.vplan.outputs.key }}"
-    assert restore["if"] == "steps.vplan.outputs.vectors == 'missing'"
-    assert fetch["if"] == "steps.vplan.outputs.vectors == 'missing'"
-    assert save["if"] == "steps.vfetch.outputs.vectors == 'fetched'"
+    missing = ("==", [("ref", "steps.vplan.outputs.vectors"), ("lit", "missing")])
+    _assert_same_condition(restore["if"], missing)
+    _assert_same_condition(fetch["if"], missing)
+    _assert_same_condition(
+        save["if"], ("==", [("ref", "steps.vfetch.outputs.vectors"), ("lit", "fetched")])
+    )
     # Concurrent legs race to save one key; losing that race must not fail the run.
     assert save["continue-on-error"] is True
 
@@ -111,11 +211,25 @@ def test_doctor_and_test_see_the_vector_dir():
 def test_baseline_step():
     by_id = {s.get("id"): s for s in STEPS}
     step = by_id["baseline"]
-    assert step["if"] == (
-        "(steps.prepare.outputs.baseline != '' || (steps.ref.outputs.found == 'true' && "
-        "(steps.ref.outputs.source == 'asset' || steps.refdl.outcome == 'success'))) && "
-        "(steps.test.outputs.exit-code == '0' || steps.test.outputs.exit-code == '1')"
-    )
+    # A baseline at hand (an explicit path, or a found reference already local:
+    # a release asset, or a downloaded artifact) and comparable results.
+    exit_0_or_1 = ("or", [
+        ("==", [("ref", "steps.test.outputs.exit-code"), ("lit", "0")]),
+        ("==", [("ref", "steps.test.outputs.exit-code"), ("lit", "1")]),
+    ])
+    _assert_same_condition(step["if"], ("and", [
+        ("or", [
+            ("!=", [("ref", "steps.prepare.outputs.baseline"), ("lit", "")]),
+            ("and", [
+                ("==", [("ref", "steps.ref.outputs.found"), ("lit", "true")]),
+                ("or", [
+                    ("==", [("ref", "steps.ref.outputs.source"), ("lit", "asset")]),
+                    ("==", [("ref", "steps.refdl.outcome"), ("lit", "success")]),
+                ]),
+            ]),
+        ]),
+        exit_0_or_1,
+    ]))
     assert step["env"]["P11CA_BASELINE"] == (
         "${{ steps.prepare.outputs.baseline || steps.ref.outputs.path }}"
     )
@@ -134,10 +248,14 @@ def test_baseline_step():
 def test_reference_steps():
     by_id = {s.get("id"): s for s in STEPS}
     ref = by_id["ref"]
-    assert ref["if"] == (
-        "steps.prepare.outputs.baseline-spec != '' && "
-        "(steps.test.outputs.exit-code == '0' || steps.test.outputs.exit-code == '1')"
-    )
+    # A keyword baseline was requested, and the run produced comparable results.
+    _assert_same_condition(ref["if"], ("and", [
+        ("!=", [("ref", "steps.prepare.outputs.baseline-spec"), ("lit", "")]),
+        ("or", [
+            ("==", [("ref", "steps.test.outputs.exit-code"), ("lit", "0")]),
+            ("==", [("ref", "steps.test.outputs.exit-code"), ("lit", "1")]),
+        ]),
+    ]))
     assert ref["env"]["P11CA_TOKEN"] == "${{ github.token }}"
     assert ref["env"]["P11CA_IDENTITY"] == "${{ steps.prepare.outputs.identity }}"
     assert ref["env"]["P11CA_ARTIFACT_EXACT"] == "${{ inputs.artifact-name }}"
@@ -145,7 +263,9 @@ def test_reference_steps():
     dl = by_id["refdl"]
     assert re.fullmatch(r"actions/download-artifact@[0-9a-f]{40}", dl["uses"])
     assert dl["continue-on-error"] is True
-    assert dl["if"] == "steps.ref.outputs.source == 'artifact'"
+    _assert_same_condition(
+        dl["if"], ("==", [("ref", "steps.ref.outputs.source"), ("lit", "artifact")])
+    )
     assert dl["with"] == {
         "name": "${{ steps.ref.outputs.artifact-name }}",
         "run-id": "${{ steps.ref.outputs.run-id }}",
