@@ -232,6 +232,17 @@ def lost_evidence(results_path: Path, baseline_path: Path | None) -> bool:
     return bool(incomplete_markers(results_path) - incomplete_markers(baseline_path))
 
 
+def crashed_units(results_path: Path) -> bool:
+    """True when some unit crashed, timed out or hit the crash limit."""
+    doc = _read_json(results_path)
+    units = doc.get("units") if isinstance(doc, dict) else None
+    if not isinstance(units, list):
+        return False
+    return any(
+        isinstance(unit, dict) and unit.get("status") in _BAD_UNIT_STATUSES for unit in units
+    )
+
+
 def _provenance(results_path: Path) -> dict:
     doc = _read_json(results_path)
     prov = doc.get("provenance") if isinstance(doc, dict) else None
@@ -270,18 +281,22 @@ def doctor_tail(path: Path, lines: int = 40) -> str:
 
 def decide(
     exit_code: str,
-    fail_on_findings: bool,
+    fail_on_findings: bool | str,
     baseline_set: bool,
     baseline_exit: str,
     evidence_ok: bool,
     lost: bool,
     *,
+    crashed: bool = False,
     reference_missing: bool = False,
     version_mismatch: bool = False,
     from_reference: bool = False,
 ) -> tuple[int, str]:
     """Final step verdict: (process exit code, message). See the design's policy table.
 
+    fail_on_findings is "true", "false" or "auto" (True and False still work): "auto"
+    gates like "true" with a baseline, while without one only crashes, timeouts and lost
+    evidence fail. crashed: some unit ended "crashed", "timeout" or "crash_limited".
     evidence_ok: results.json is a readable results document. lost: see lost_evidence().
     reference_missing: `baseline` named a reference (branch/release) that was not available;
     nothing about findings gates then. version_mismatch: baseline and run used different
@@ -290,6 +305,10 @@ def decide(
     compared (its run failed early, the tool changed format) that does not gate either.
     """
     code = exit_code.strip()
+    if isinstance(fail_on_findings, bool):
+        mode = "true" if fail_on_findings else "false"
+    else:
+        mode = str(fail_on_findings)
     if not code:
         return 1, "pkcs11-check did not run (a previous step failed)"
     if code in ("2", "3"):
@@ -322,18 +341,22 @@ def decide(
                 "pkcs11-check version"
             )
         return 0, "no regressions vs baseline (the baseline used a different pkcs11-check version)"
-    if lost and fail_on_findings:
+    if lost and mode in ("true", "auto"):
         if baseline_set:
             return 1, "run incomplete beyond the baseline: evidence lost (see the job summary)"
         return 1, "run incomplete: evidence lost (see the job summary)"
+    if mode == "auto" and not baseline_set and crashed:
+        return 1, "crashes or timeouts (fail-on-findings is auto)"
     if baseline_set:
         if baseline_exit == "1":
-            if fail_on_findings:
+            if mode in ("true", "auto"):
                 return 1, "regressions vs baseline"
             return 0, "regressions vs baseline (not gating: fail-on-findings is false)"
         return 0, "no regressions vs baseline"
     if code == "1":
-        if fail_on_findings:
+        if mode == "auto":
+            return 0, "findings, not gating without a baseline (fail-on-findings: auto)"
+        if mode == "true":
             return 1, "findings (fail-on-findings is true)"
         return 0, "findings (fail-on-findings is false)"
     return 0, "clean"
@@ -585,11 +608,12 @@ def _policy(env: Mapping[str, str]) -> int:
     base_version = tool_version_of(baseline_path) if baseline_path is not None else None
     code, message = decide(
         env.get("P11CA_EXIT_CODE", ""),
-        env.get("P11CA_FAIL_ON_FINDINGS", "true") == "true",
+        env.get("P11CA_FAIL_ON_FINDINGS", "auto"),
         bool(baseline),
         env.get("P11CA_BASELINE_EXIT", "").strip(),
         baseline_shape_ok(results),
         lost,
+        crashed=crashed_units(results),
         reference_missing=bool(spec) and not baseline,
         from_reference=bool(spec) and bool(baseline),
         version_mismatch=bool(current_version and base_version and current_version != base_version),

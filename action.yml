@@ -46,9 +46,9 @@ inputs:
     required: false
     default: ""
   fail-on-findings:
-    description: "true or false. Fail the step when the run has findings (with baseline: regressions) or lost evidence. Setup and usage errors always fail."
+    description: "auto, true or false. auto (default): crashes, timeouts and lost evidence fail; findings fail only as regressions against a baseline. true: any finding fails. false: findings never fail. Setup and usage errors always fail."
     required: false
-    default: "true"
+    default: "auto"
   upload-artifacts:
     description: "true or false. Upload the report directory as a workflow artifact."
     required: false

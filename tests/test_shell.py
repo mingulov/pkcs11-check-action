@@ -155,9 +155,20 @@ def prep(tmp_path: Path, **env: str):
 def test_prepare_bool_validation(tmp_path):
     proc, _ = prep(tmp_path, P11CA_FAIL_ON_FINDINGS="yes")
     assert proc.returncode == 2
-    assert "::error::fail-on-findings must be true or false, got 'yes'" in proc.stdout
+    assert "::error::fail-on-findings must be true, false or auto, got 'yes'" in proc.stdout
     proc, _ = prep(tmp_path, P11CA_UPLOAD="True")
     assert proc.returncode == 2
+
+
+def test_prepare_accepts_fail_on_findings_auto(tmp_path):
+    proc, _ = prep(tmp_path, P11CA_FAIL_ON_FINDINGS="auto")
+    assert proc.returncode == 0, proc.stdout
+
+
+def test_prepare_rejects_fail_on_findings_maybe(tmp_path):
+    proc, _ = prep(tmp_path, P11CA_FAIL_ON_FINDINGS="maybe")
+    assert proc.returncode == 2
+    assert "true, false or auto" in proc.stdout
 
 
 def test_prepare_invocations_distinct(tmp_path):

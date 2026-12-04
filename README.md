@@ -19,7 +19,9 @@ side effects on the rest of that job.
 ```
 
 The token must exist before the step runs (see [examples/smoke.yml](examples/smoke.yml) for a
-complete SoftHSM2 job). The default `smoke` profile takes a few minutes.
+complete SoftHSM2 job). The default `smoke` profile takes a few minutes. By default the step
+fails on crashes, timeouts and lost evidence, and on regressions once you set `baseline`;
+other findings are reported but do not fail it (`fail-on-findings: auto`).
 
 ## Scenarios
 
@@ -50,7 +52,7 @@ complete SoftHSM2 job). The default `smoke` profile takes a few minutes.
 | `fetch-data` | `""` | Vector sources, separated by spaces or commas (`wycheproof cctv`), or `all`. |
 | `args` | `""` | Extra `pkcs11-check test` arguments, split on whitespace (no globbing, no quotes). `--interface X` / `-i X` is also passed to doctor. |
 | `baseline` | `""` | What to compare with; findings then mean *new* findings. A path to a previous `results.json` (or a directory holding one), or `branch`, `branch:<name>`, `release`, `release:<glob>`: see [Comparing over time](#comparing-over-time-baseline-branch--release). |
-| `fail-on-findings` | `true` | `true` or `false` (anything else is an error). |
+| `fail-on-findings` | `auto` | `auto` (default): crashes, timeouts and lost evidence fail; findings fail only as regressions against a baseline. `true`: any finding fails. `false`: findings never fail. Setup and usage errors always fail. |
 | `upload-artifacts` | `true` | `true` or `false`. |
 | `artifact-name` | `""` | Empty: a name unique per job, matrix leg and invocation. |
 | `pkcs11-check-version` | `latest` | A PyPI version such as `0.3.2` (the minimum supported). Pin it for reproducible runs and when gating on a baseline. |
@@ -183,13 +185,16 @@ Output: `asset-url`.
 | Exit 0 or 1 but no readable `results.json` (for example `args` redirected the report) | fails (`result=error`) |
 | Invalid baseline (missing, not JSON, not a results file) | fails |
 | Exit 0, no baseline | passes |
-| Exit 1, no baseline | fails if `fail-on-findings: true` |
+| Exit 1, no baseline | fails with `fail-on-findings: true`; passes with `auto` or `false` |
+| Exit 1, no baseline, `fail-on-findings: auto` (default) | passes: findings do not gate without a baseline |
+| A unit crashed, timed out or hit the crash limit, no baseline, `auto` | fails |
 | With baseline: regressions (new failures, crashes, lost coverage) | fails if `fail-on-findings: true`, else passes with a warning |
+| With baseline, `fail-on-findings: auto` (default) | exactly like `true`: regressions and new lost evidence fail |
 | With baseline: no regressions | passes |
 | `baseline: branch` / `release` and no reference found | passes with a warning (nothing to compare, findings do not gate) |
 | `baseline: branch` / `release` found a reference that cannot be compared (its run failed early) | passes with a warning |
 | Baseline made by a different pkcs11-check version | comparison shown with a warning, never gating |
-| Incomplete run (a unit timed out, hit the crash limit, or could not be verified) | fails if `fail-on-findings: true`, else passes with a warning. With a baseline, only incompleteness the baseline did not have counts, so a provider's known hang does not keep the gate red |
+| Incomplete run (a unit timed out, hit the crash limit, or could not be verified) | fails with `fail-on-findings: true` or `auto` (default), else passes with a warning. With a baseline, only incompleteness the baseline did not have counts, so a provider's known hang does not keep the gate red |
 
 A newer pkcs11-check adds tests and changes counts, so pin `pkcs11-check-version` when gating
 on a baseline: a baseline from a different version is reported but does not gate.

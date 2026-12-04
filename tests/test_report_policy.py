@@ -169,3 +169,45 @@ def test_decide_invalid_cross_version_comparison_does_not_gate():
     code, message = report.decide("1", T, T, "2", True, False, version_mismatch=True)
     assert code == 0
     assert "different pkcs11-check" in message
+
+
+def test_auto_without_baseline_findings_pass():
+    code, msg = report.decide("1", "auto", False, "", True, False)
+    assert code == 0 and "not gating without a baseline" in msg
+
+
+def test_auto_without_baseline_crash_or_timeout_fails():
+    assert report.decide("1", "auto", False, "", True, False, crashed=True)[0] == 1
+
+
+def test_auto_without_baseline_lost_evidence_fails():
+    assert report.decide("1", "auto", False, "", True, True)[0] == 1
+
+
+def test_auto_with_baseline_regressions_fail():
+    assert report.decide("1", "auto", True, "1", True, False)[0] == 1
+
+
+def test_auto_with_baseline_no_regressions_pass():
+    assert report.decide("1", "auto", True, "0", True, False)[0] == 0
+
+
+def test_auto_xpassed_only_passes():
+    assert report.decide("0", "auto", False, "", True, False)[0] == 0
+
+
+def test_bool_modes_still_accepted():
+    assert report.decide("1", True, False, "", True, False)[0] == 1
+    assert report.decide("1", False, False, "", True, False)[0] == 0
+
+
+def test_main_policy_auto_crash_in_results_fails(monkeypatch, tmp_path, write_run):
+    write_run(
+        tmp_path,
+        summary={"failed": 1, "total": 1},
+        units=[{"target": "testcases/test_x.py", "status": "crashed"}],
+    )
+    monkeypatch.setenv("P11CA_REPORT_DIR", str(tmp_path))
+    monkeypatch.setenv("P11CA_EXIT_CODE", "1")
+    monkeypatch.setenv("P11CA_FAIL_ON_FINDINGS", "auto")
+    assert report.main(["policy"]) == 1

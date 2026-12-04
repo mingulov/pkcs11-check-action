@@ -52,8 +52,9 @@ job; testing logic stays in the tool.
 - **Incomplete runs and baselines:** an incomplete run fails only with
   `fail-on-findings: true`, and with a baseline only when the incompleteness is new against
   the baseline.
-- **`fail-on-findings` and `upload-artifacts` must be exactly `true` or `false`**; other values
-  fail the step instead of silently meaning `false`.
+- **`fail-on-findings` and `upload-artifacts` reject undocumented values**
+  (`auto`/`true`/`false` and `true`/`false`); other values fail the step instead of
+  silently meaning `false`.
 
 ### Added
 
@@ -70,6 +71,12 @@ job; testing logic stays in the tool.
 - An `--interface` / `-i` value in `args` is also passed to `doctor`.
 - Scenario examples: smoke, build your own, two backends, nightly KATs, baseline gate,
   self-hosted HSM, PIN-less NSS, multi-OS.
+
+### Changed
+
+- `fail-on-findings` gains `auto` (the new default): crashes, timeouts and lost evidence
+  fail, while plain findings fail only as regressions against a baseline. `true` keeps
+  failing on any finding.
 
 ### Fixed
 
