@@ -498,6 +498,26 @@ def test_provider_upgrade_example_compares_two_reports():
     assert steps.index(calls[1]) < steps.index(compare)
 
 
+def test_provider_upgrade_example_tag_newer_than_distro():
+    # Ubuntu 24.04 (noble) ships softhsm2 2.6.1 frozen: the worked upgrade case
+    # must build a different (newer) source tag, or version A and version B
+    # are the same release and the example can never show an upgrade regression.
+    doc = _load_example("provider-upgrade.yml")
+    steps = [
+        step
+        for job in doc["jobs"].values()
+        for step in (job.get("steps") or [])
+        if isinstance(step, dict)
+    ]
+    tags = [
+        str(step["env"]["SOFTHSM_TAG"])
+        for step in steps
+        if "SOFTHSM_TAG" in (step.get("env") or {})
+    ]
+    assert len(tags) == 1
+    assert tags[0] != "2.6.1"
+
+
 def test_pqc_example_uses_pqc_marker():
     text = (EXAMPLES / "pqc.yml").read_text(encoding="utf-8")
     job = yaml.safe_load(text)["jobs"]["pqc"]

@@ -37,7 +37,7 @@ jobs:
 
       - name: Build SoftHSMv2 from a source tag (version B) and create its token
         env:
-          SOFTHSM_TAG: "2.6.1" # the tag you are upgrading to
+          SOFTHSM_TAG: "2.7.0" # distro (noble) ships 2.6.1, frozen; set this to the version you are moving to (must stay newer)
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y autoconf automake libtool pkg-config libssl-dev libsqlite3-dev
