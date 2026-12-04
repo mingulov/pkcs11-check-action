@@ -227,17 +227,18 @@ runs:
           "$P11CA_VPY" "$GITHUB_ACTION_PATH/scripts/vectors.py" plan
 
     # One restore step per known vector source (composite actions can't loop):
-    # each entry holds data-dir/<source> plus versions.json under that source's
-    # own key, so a pin move in one source leaves the others' entries valid.
+    # each entry holds data-dir/<source> — the tree plus its .p11ca-pin record —
+    # under that source's own key, so a pin move in one source leaves the
+    # others' entries valid. No shared versions.json travels with the entries
+    # (restores would clobber each other's rows); the fetch merges restored
+    # pins back into it instead.
     # The path is the same data dir the run reads (see doctor/test below).
     - name: Restore wycheproof vectors from cache
       id: vrestore-wycheproof
       if: steps.vplan.outputs.vectors == 'missing' && steps.vplan.outputs.requested-wycheproof == 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: |
-          ${{ steps.vplan.outputs.data-dir }}/wycheproof
-          ${{ steps.vplan.outputs.data-dir }}/versions.json
+        path: ${{ steps.vplan.outputs.data-dir }}/wycheproof
         key: ${{ fromJSON(steps.vplan.outputs.keys)['wycheproof'] }}
 
     - name: Restore cctv vectors from cache
@@ -245,9 +246,7 @@ runs:
       if: steps.vplan.outputs.vectors == 'missing' && steps.vplan.outputs.requested-cctv == 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: |
-          ${{ steps.vplan.outputs.data-dir }}/cctv
-          ${{ steps.vplan.outputs.data-dir }}/versions.json
+        path: ${{ steps.vplan.outputs.data-dir }}/cctv
         key: ${{ fromJSON(steps.vplan.outputs.keys)['cctv'] }}
 
     - name: Restore acvp vectors from cache
@@ -255,9 +254,7 @@ runs:
       if: steps.vplan.outputs.vectors == 'missing' && steps.vplan.outputs.requested-acvp == 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: |
-          ${{ steps.vplan.outputs.data-dir }}/acvp
-          ${{ steps.vplan.outputs.data-dir }}/versions.json
+        path: ${{ steps.vplan.outputs.data-dir }}/acvp
         key: ${{ fromJSON(steps.vplan.outputs.keys)['acvp'] }}
 
     - name: Restore x509-limbo vectors from cache
@@ -265,9 +262,7 @@ runs:
       if: steps.vplan.outputs.vectors == 'missing' && steps.vplan.outputs.requested-x509-limbo == 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: |
-          ${{ steps.vplan.outputs.data-dir }}/x509-limbo
-          ${{ steps.vplan.outputs.data-dir }}/versions.json
+        path: ${{ steps.vplan.outputs.data-dir }}/x509-limbo
         key: ${{ fromJSON(steps.vplan.outputs.keys)['x509-limbo'] }}
 
     - name: Fetch test vectors
@@ -294,9 +289,7 @@ runs:
       continue-on-error: true
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: |
-          ${{ steps.vplan.outputs.data-dir }}/wycheproof
-          ${{ steps.vplan.outputs.data-dir }}/versions.json
+        path: ${{ steps.vplan.outputs.data-dir }}/wycheproof
         key: ${{ fromJSON(steps.vplan.outputs.keys)['wycheproof'] }}
 
     - name: Save cctv vectors to cache
@@ -305,9 +298,7 @@ runs:
       continue-on-error: true
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: |
-          ${{ steps.vplan.outputs.data-dir }}/cctv
-          ${{ steps.vplan.outputs.data-dir }}/versions.json
+        path: ${{ steps.vplan.outputs.data-dir }}/cctv
         key: ${{ fromJSON(steps.vplan.outputs.keys)['cctv'] }}
 
     - name: Save acvp vectors to cache
@@ -316,9 +307,7 @@ runs:
       continue-on-error: true
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: |
-          ${{ steps.vplan.outputs.data-dir }}/acvp
-          ${{ steps.vplan.outputs.data-dir }}/versions.json
+        path: ${{ steps.vplan.outputs.data-dir }}/acvp
         key: ${{ fromJSON(steps.vplan.outputs.keys)['acvp'] }}
 
     - name: Save x509-limbo vectors to cache
@@ -327,9 +316,7 @@ runs:
       continue-on-error: true
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: |
-          ${{ steps.vplan.outputs.data-dir }}/x509-limbo
-          ${{ steps.vplan.outputs.data-dir }}/versions.json
+        path: ${{ steps.vplan.outputs.data-dir }}/x509-limbo
         key: ${{ fromJSON(steps.vplan.outputs.keys)['x509-limbo'] }}
 
     - name: Diagnose the setup (doctor)

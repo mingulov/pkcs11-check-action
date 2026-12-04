@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import json
 import os
+import socket
 import stat
 import subprocess
 import sys
@@ -41,7 +42,7 @@ def test_per_source_key_independent_of_other_sources():
     # Other sources have no parameter to leak through, so a pin move elsewhere
     # can never invalidate this source's cache entry.
     key = vectors.cache_key("linux", "cctv", "abc123")
-    assert key == "pkcs11-check-vectors-v1-linux-cctv-abc123"
+    assert key == "pkcs11-check-vectors-v2-linux-cctv-abc123"
     assert vectors.cache_key("linux", "cctv", "def456") != key
     assert vectors.cache_key("linux", "wycheproof", "abc123") != key
     assert vectors.cache_key("windows", "cctv", "abc123") != key
@@ -74,8 +75,13 @@ def _versions(data_dir: Path, payload: str) -> None:
     (data_dir / "versions.json").write_text(payload, encoding="utf-8")
 
 
+def _pin(data_dir: Path, source: str, pin: str) -> None:
+    (data_dir / source).mkdir(parents=True, exist_ok=True)
+    (data_dir / source / ".p11ca-pin").write_text(pin, encoding="utf-8")
+
+
 def test_stale_sources_current(tmp_path):
-    (tmp_path / "cctv").mkdir()
+    _pin(tmp_path, "cctv", "abc")
     _versions(tmp_path, json.dumps({"cctv": {"commit": "abc"}}))
     assert vectors.stale_sources(tmp_path, ["cctv"], MANIFEST) == []
 
@@ -86,15 +92,75 @@ def test_stale_sources_missing_dir(tmp_path):
 
 
 def test_stale_sources_other_commit(tmp_path):
-    (tmp_path / "cctv").mkdir()
+    _pin(tmp_path, "cctv", "old")
     _versions(tmp_path, json.dumps({"cctv": {"commit": "old"}}))
     assert vectors.stale_sources(tmp_path, ["cctv"], MANIFEST) == ["cctv"]
 
 
-def test_stale_sources_corrupt_versions(tmp_path):
-    (tmp_path / "cctv").mkdir()
+def test_stale_sources_pin_decides_despite_corrupt_versions(tmp_path):
+    # Freshness is decided by pin equality, never by the shared versions.json:
+    # a corrupt versions.json cannot stale a source whose pin matches.
+    _pin(tmp_path, "cctv", "abc")
     _versions(tmp_path, "{not json")
+    assert vectors.stale_sources(tmp_path, ["cctv"], MANIFEST) == []
+
+
+def test_restored_pins_decide_freshness_two_sources(tmp_path):
+    # Clobber regression: two cache entries restore as bare subdir+pin pairs
+    # with NO shared versions.json (it is no longer cached, so restores cannot
+    # clobber each other's rows); each source is fresh when its restored pin
+    # equals its manifest pin.
+    for name in ("cctv", "wycheproof"):
+        _pin(tmp_path, name, MANIFEST[name]["commit"])
+    assert vectors.stale_sources(tmp_path, ["cctv", "wycheproof"], MANIFEST) == []
+
+
+def test_restored_pin_mismatch_stales_only_that_source(tmp_path):
+    # A pin move in one source stales only that source's entry.
+    _pin(tmp_path, "cctv", "abc")
+    _pin(tmp_path, "wycheproof", "moved")
+    assert vectors.stale_sources(tmp_path, ["cctv", "wycheproof"], MANIFEST) == [
+        "wycheproof"
+    ]
+
+
+def test_source_without_pin_file_is_stale(tmp_path):
+    # A present source tree WITHOUT its pin record is treated as not-present
+    # (a pinless/legacy entry): it must be downloaded fresh even when the
+    # leftover versions.json row matches.
+    (tmp_path / "cctv").mkdir()
+    _versions(tmp_path, json.dumps({"cctv": {"commit": "abc"}}))
     assert vectors.stale_sources(tmp_path, ["cctv"], MANIFEST) == ["cctv"]
+
+
+def test_merge_restored_pins_leaves_unrequested_rows_untouched(tmp_path):
+    _pin(tmp_path, "cctv", "abc")
+    _versions(
+        tmp_path, json.dumps({"cctv": {"commit": "old"}, "wycheproof": {"commit": "def"}})
+    )
+    vectors.merge_restored_pins(tmp_path, ["cctv"])
+    assert json.loads((tmp_path / "versions.json").read_text(encoding="utf-8")) == {
+        "cctv": {"commit": "abc"},
+        "wycheproof": {"commit": "def"},
+    }
+
+
+def test_merge_restored_pins_creates_versions_when_missing(tmp_path):
+    # Fresh runner: restores land on an empty dir with no versions.json at all.
+    _pin(tmp_path, "cctv", "abc")
+    vectors.merge_restored_pins(tmp_path, ["cctv"])
+    assert json.loads((tmp_path / "versions.json").read_text(encoding="utf-8")) == {
+        "cctv": {"commit": "abc"}
+    }
+
+
+def test_merge_restored_pins_recovers_corrupt_versions(tmp_path):
+    _pin(tmp_path, "cctv", "abc")
+    _versions(tmp_path, "{not json")
+    vectors.merge_restored_pins(tmp_path, ["cctv"])
+    assert json.loads((tmp_path / "versions.json").read_text(encoding="utf-8")) == {
+        "cctv": {"commit": "abc"}
+    }
 
 
 def test_pristine_env_drops():
@@ -161,8 +227,11 @@ def test_lock_waits_then_proceeds(tmp_path):
     assert not thread.is_alive()
     # Released: a fresh acquire succeeds immediately and leaves nothing behind.
     with vectors.data_lock(data, timeout_s=5):
-        pass
-    assert not (tmp_path / "data.lock").exists()
+        # The lock lives inside the data dir itself, never beside it (a
+        # root-owned parent dir must not block acquisition).
+        assert (data / ".p11ca.lock").is_dir()
+        assert not (tmp_path / "data.lock").exists()
+    assert not (data / ".p11ca.lock").exists()
 
 
 def test_lock_timeout_message_names_path(tmp_path):
@@ -180,16 +249,20 @@ def test_lock_timeout_message_names_path(tmp_path):
 def test_stale_lock_with_dead_pid_is_taken(tmp_path):
     data = tmp_path / "data"
     data.mkdir()
-    lock_dir = tmp_path / "data.lock"
+    lock_dir = data / ".p11ca.lock"
     lock_dir.mkdir()
     # A genuinely dead pid: spawn and reap a trivial process.
     proc = subprocess.Popen([sys.executable, "-c", "pass"])
     assert proc.wait(timeout=30) == 0
-    (lock_dir / "pid").write_text(str(proc.pid), encoding="utf-8")
-    old = time.time() - 3600
-    os.utime(lock_dir, (old, old))
+    (lock_dir / "pid").write_text(
+        f"{socket.gethostname()}\n{proc.pid}", encoding="utf-8"
+    )
+    # Fresh mtime: the takeover must come from the dead same-host pid, not the
+    # age rule.
     with vectors.data_lock(data, timeout_s=30):
-        assert (lock_dir / "pid").read_text(encoding="utf-8").strip() == str(os.getpid())
+        assert (lock_dir / "pid").read_text(encoding="utf-8") == (
+            f"{socket.gethostname()}\n{os.getpid()}"
+        )
     assert not lock_dir.exists(), "lock dir left behind after release"
 
 
@@ -198,7 +271,7 @@ def test_lock_without_pid_file_is_taken_when_old(tmp_path):
     # pid write, so the lock is stale and must be taken over.
     data = tmp_path / "data"
     data.mkdir()
-    lock_dir = tmp_path / "data.lock"
+    lock_dir = data / ".p11ca.lock"
     lock_dir.mkdir()
     old = time.time() - 3600
     os.utime(lock_dir, (old, old))
@@ -211,7 +284,7 @@ def test_lock_with_garbage_pid_is_taken_when_old(tmp_path):
     # An unparsable pid file behaves like a missing one: stale only once old.
     data = tmp_path / "data"
     data.mkdir()
-    lock_dir = tmp_path / "data.lock"
+    lock_dir = data / ".p11ca.lock"
     lock_dir.mkdir()
     (lock_dir / "pid").write_text("not-a-pid", encoding="utf-8")
     old = time.time() - 3600
@@ -226,10 +299,84 @@ def test_lock_without_pid_file_waits_when_fresh(tmp_path):
     # pid write, so the lock must be waited on, never stolen.
     data = tmp_path / "data"
     data.mkdir()
-    (tmp_path / "data.lock").mkdir()
+    (data / ".p11ca.lock").mkdir()
     with pytest.raises(TimeoutError):
         with vectors.data_lock(data, timeout_s=1):
             pass
+
+
+def test_lock_foreign_host_dead_pid_waits(tmp_path):
+    # A pid from another host says nothing about liveness here (pid numbers
+    # are meaningless across hosts): even old and dead-over-there, the lock is
+    # never taken over via the pid — wait for the deadline instead.
+    data = tmp_path / "data"
+    data.mkdir()
+    lock_dir = data / ".p11ca.lock"
+    lock_dir.mkdir()
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    assert proc.wait(timeout=30) == 0
+    entry = f"definitely-foreign-host.invalid\n{proc.pid}"
+    assert entry.splitlines()[0] != socket.gethostname()
+    (lock_dir / "pid").write_text(entry, encoding="utf-8")
+    old = time.time() - 3600
+    os.utime(lock_dir, (old, old))
+    with pytest.raises(TimeoutError) as excinfo:
+        with vectors.data_lock(data, timeout_s=1):
+            pass
+    assert str(data) in str(excinfo.value)
+    assert lock_dir.exists(), "foreign host's lock was stolen"
+    assert (lock_dir / "pid").read_text(encoding="utf-8") == entry
+
+
+def test_lock_own_pid_is_taken_promptly(tmp_path):
+    # Our own pid in the file is a leftover (a live holder cannot be us while
+    # we are probing): stale at once, whatever the mtime.
+    data = tmp_path / "data"
+    data.mkdir()
+    lock_dir = data / ".p11ca.lock"
+    lock_dir.mkdir()
+    (lock_dir / "pid").write_text(
+        f"{socket.gethostname()}\n{os.getpid()}", encoding="utf-8"
+    )
+    start = time.monotonic()
+    with vectors.data_lock(data, timeout_s=30):
+        pass
+    assert time.monotonic() - start < 10, "own-pid takeover was not prompt"
+    assert not lock_dir.exists()
+
+
+def test_lock_legacy_pid_file_uses_age_rule(tmp_path):
+    # A bare pid (the pre-hostname format) is unparsable now: it takes the
+    # pidless path, so a FRESH legacy lock is waited on even when the pid is
+    # dead — never taken over via the pid.
+    data = tmp_path / "data"
+    data.mkdir()
+    lock_dir = data / ".p11ca.lock"
+    lock_dir.mkdir()
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    assert proc.wait(timeout=30) == 0
+    (lock_dir / "pid").write_text(str(proc.pid), encoding="utf-8")
+    with pytest.raises(TimeoutError):
+        with vectors.data_lock(data, timeout_s=1):
+            pass
+    assert lock_dir.exists()
+
+
+def test_lock_inside_data_dir_with_readonly_parent(tmp_path):
+    # Persistent dirs often live under a root-owned parent (e.g.
+    # PKCS11_CHECK_DATA_DIR=/opt/vectors): the lock lives inside the data dir,
+    # so acquisition needs no write access to the parent.
+    parent = tmp_path / "parent"
+    data = parent / "data"
+    data.mkdir(parents=True)
+    os.chmod(parent, 0o555)
+    try:
+        with vectors.data_lock(data, timeout_s=30):
+            assert (data / ".p11ca.lock").is_dir()
+            assert not (parent / "data.lock").exists()
+    finally:
+        os.chmod(parent, 0o755)
+    assert not (data / ".p11ca.lock").exists()
 
 
 class _FakeKernel32:
@@ -328,11 +475,12 @@ def test_win32_lock_live_holder_waits(tmp_path, monkeypatch):
     # win32 probe says live, so data_lock must wait and time out naming path.
     data = tmp_path / "data"
     data.mkdir()
-    lock_dir = tmp_path / "data.lock"
+    lock_dir = data / ".p11ca.lock"
     lock_dir.mkdir()
     proc = subprocess.Popen([sys.executable, "-c", "pass"])
     assert proc.wait(timeout=30) == 0
-    (lock_dir / "pid").write_text(str(proc.pid), encoding="utf-8")
+    entry = f"{socket.gethostname()}\n{proc.pid}"
+    (lock_dir / "pid").write_text(entry, encoding="utf-8")
     kernel = _FakeKernel32(open_handle=999, exit_code=259)
     _mock_win32(monkeypatch, kernel)
     with pytest.raises(TimeoutError) as excinfo:
@@ -341,7 +489,7 @@ def test_win32_lock_live_holder_waits(tmp_path, monkeypatch):
     assert str(data) in str(excinfo.value)
     assert kernel.open_calls >= 1, "win32 branch never consulted OpenProcess"
     assert lock_dir.exists(), "live holder's lock was stolen"
-    assert (lock_dir / "pid").read_text(encoding="utf-8").strip() == str(proc.pid)
+    assert (lock_dir / "pid").read_text(encoding="utf-8") == entry
 
 
 def test_win32_lock_dead_holder_is_taken(tmp_path, monkeypatch):
@@ -349,13 +497,17 @@ def test_win32_lock_dead_holder_is_taken(tmp_path, monkeypatch):
     # win32 probe says dead, so data_lock must take over promptly.
     data = tmp_path / "data"
     data.mkdir()
-    lock_dir = tmp_path / "data.lock"
+    lock_dir = data / ".p11ca.lock"
     lock_dir.mkdir()
-    (lock_dir / "pid").write_text(str(os.getppid()), encoding="utf-8")
+    (lock_dir / "pid").write_text(
+        f"{socket.gethostname()}\n{os.getppid()}", encoding="utf-8"
+    )
     kernel = _FakeKernel32(open_handle=999, exit_code=1)  # != STILL_ACTIVE
     _mock_win32(monkeypatch, kernel)
     with vectors.data_lock(data, timeout_s=5):
-        assert (lock_dir / "pid").read_text(encoding="utf-8").strip() == str(os.getpid())
+        assert (lock_dir / "pid").read_text(encoding="utf-8") == (
+            f"{socket.gethostname()}\n{os.getpid()}"
+        )
     assert kernel.open_calls >= 1, "win32 branch never consulted OpenProcess"
     assert not lock_dir.exists()
 
@@ -366,7 +518,7 @@ def test_lock_takeover_failure_times_out_without_busy_spin(tmp_path, monkeypatch
     # raise TimeoutError naming the path — never busy-spin on bare continue.
     data = tmp_path / "data"
     data.mkdir()
-    lock_dir = tmp_path / "data.lock"
+    lock_dir = data / ".p11ca.lock"
     lock_dir.mkdir()
     old = time.time() - 3600
     os.utime(lock_dir, (old, old))
@@ -411,7 +563,7 @@ def _outputs(path: Path) -> dict[str, str]:
 def test_main_plan_present(tmp_path, monkeypatch):
     manifest = vectors.load_manifest(vectors.manifest_path())
     data = tmp_path / "data"
-    (data / "cctv").mkdir(parents=True)
+    _pin(data, "cctv", manifest["cctv"]["commit"])
     _versions(data, json.dumps({"cctv": {"commit": manifest["cctv"]["commit"]}}))
     out = tmp_path / "out.txt"
     monkeypatch.setenv("GITHUB_OUTPUT", str(out))
@@ -424,7 +576,7 @@ def test_main_plan_present(tmp_path, monkeypatch):
     assert got["sources"] == "cctv"
     assert got["data-dir"] == str(data)
     assert json.loads(got["keys"]) == {
-        "cctv": f"pkcs11-check-vectors-v1-Linux-cctv-{manifest['cctv']['commit']}"
+        "cctv": f"pkcs11-check-vectors-v2-Linux-cctv-{manifest['cctv']['commit']}"
     }
     assert str(data) not in got["keys"], "keys must not embed the data dir"
     assert "key" not in got, "superseded single-key output is gone"
@@ -444,7 +596,7 @@ def test_main_plan_keys_cover_every_requested_source(tmp_path, monkeypatch):
     got = _outputs(out)
     assert got["vectors"] == "missing"
     assert json.loads(got["keys"]) == {
-        name: f"pkcs11-check-vectors-v1-Linux-{name}-{manifest[name]['commit']}"
+        name: f"pkcs11-check-vectors-v2-Linux-{name}-{manifest[name]['commit']}"
         for name in ("cctv", "wycheproof")
     }
 
@@ -489,6 +641,84 @@ def test_main_fetch_runs_tool_for_stale_only(tmp_path, monkeypatch):
     monkeypatch.setenv("P11CA_BIN", str(tmp_path / "does-not-exist"))
     assert vectors.main(["fetch"]) == 0
     assert _outputs(out)["vectors"] == "restored"
+
+
+@needs_tool
+def test_fetch_writes_pin_records_for_downloaded_sources(tmp_path, monkeypatch):
+    # Every downloaded source gets a pin record (<source>/.p11ca-pin) carrying
+    # the manifest pin, so the saved cache entry restores self-describing.
+    manifest = vectors.load_manifest(vectors.manifest_path())
+    data = tmp_path / "data"
+    tool = tmp_path / "fake-tool"
+    tool.write_text(
+        "#!/usr/bin/env python3\n"
+        "import json, sys, pathlib\n"
+        "name, d = sys.argv[2], pathlib.Path(sys.argv[4])\n"
+        "(d / name).mkdir(parents=True, exist_ok=True)\n"
+        "v = d / 'versions.json'\n"
+        "doc = json.loads(v.read_text()) if v.exists() else {}\n"
+        f"doc[name] = {{'commit': {manifest['cctv']['commit']!r}}}\n"
+        "v.write_text(json.dumps(doc))\n",
+        encoding="utf-8",
+    )
+    tool.chmod(tool.stat().st_mode | stat.S_IEXEC)
+    out = tmp_path / "out.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    monkeypatch.setenv("P11CA_BIN", str(tool))
+    monkeypatch.setenv("P11CA_SOURCES", "cctv")
+    monkeypatch.setenv("P11CA_DATA_DIR", str(data))
+    assert vectors.main(["fetch"]) == 0
+    assert _outputs(out)["vectors"] == "fetched"
+    assert (data / "cctv" / ".p11ca-pin").read_text(encoding="utf-8") == (
+        manifest["cctv"]["commit"]
+    )
+
+
+@needs_tool
+def test_fetch_restored_pins_report_restored_without_tool(tmp_path, monkeypatch):
+    # End-to-end clobber fix: two entries restored as bare subdir+pin pairs
+    # (no shared versions.json) are both fresh — fetch reports restored, never
+    # invokes the tool, and merges the pins back into versions.json.
+    manifest = vectors.load_manifest(vectors.manifest_path())
+    data = tmp_path / "data"
+    for name in ("cctv", "wycheproof"):
+        _pin(data, name, manifest[name]["commit"])
+    out = tmp_path / "out.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    monkeypatch.setenv("P11CA_BIN", str(tmp_path / "does-not-exist"))
+    monkeypatch.setenv("P11CA_SOURCES", "cctv wycheproof")
+    monkeypatch.setenv("P11CA_DATA_DIR", str(data))
+    assert vectors.main(["fetch"]) == 0
+    assert _outputs(out)["vectors"] == "restored"
+    merged = json.loads((data / "versions.json").read_text(encoding="utf-8"))
+    assert merged == {
+        name: {"commit": manifest[name]["commit"]} for name in ("cctv", "wycheproof")
+    }
+
+
+@needs_tool
+def test_fetch_lock_oserror_is_clear_error(tmp_path, monkeypatch, capsys):
+    # A lock acquisition that fails outright (an unwritable data dir) reports
+    # through the same clear channel as the lock timeout: ::error:: naming the
+    # path and exit 1, never a bare traceback.
+    data = tmp_path / "data"
+    data.mkdir()
+    lock_path = data / ".p11ca.lock"
+
+    def broken_lock(_path, _timeout_s=600):
+        raise PermissionError(13, "Permission denied", str(lock_path))
+
+    monkeypatch.setattr(vectors, "data_lock", broken_lock)
+    env = {
+        "P11CA_BIN": "tool",
+        "P11CA_SOURCES": "cctv",
+        "P11CA_DATA_DIR": str(data),
+    }
+    assert vectors._fetch(env) == 1
+    out = capsys.readouterr().out
+    assert "::error::fetch-data:" in out
+    assert str(lock_path) in out
+    assert "Traceback" not in out
 
 
 @needs_tool
