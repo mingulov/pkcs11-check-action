@@ -68,11 +68,48 @@ def test_summary_caps_failing_list():
     assert "… and 5 more functions" in text
 
 
-def test_summary_doctor_tail_only_on_failure():
-    failed = report.build_summary(_ctx(doctor_failed=True, doctor_text="module file: not found"))
-    assert "<details>" in failed
-    assert "module file: not found" in failed
-    assert "<details>" not in report.build_summary(_ctx(doctor_text="all good"))
+@pytest.mark.parametrize("doctor_failed", [True, False])
+def test_summary_doctor_details_with_non_doctor_failure(doctor_failed):
+    # R1.2: the doctor tail renders "when doctor ran" — a failed phase other
+    # than doctor shows the collapsed 40-line details block right after the
+    # failed-phase block, whether or not the doctor step itself failed.
+    text = report.build_summary(
+        _ctx(
+            failed_phase="test",
+            failed_tail="tool exploded",
+            doctor_failed=doctor_failed,
+            doctor_text="module file: not found",
+        )
+    )
+    assert "<details>" in text
+    assert "module file: not found" in text
+    assert text.index("**Failed in: test**") < text.index("### Setup diagnosis (doctor)")
+    assert text.index("</details>") < text.index("#### pkcs11-check call")
+
+
+def test_summary_doctor_failure_has_no_duplicate_details():
+    # A doctor failure already leads with the 20-line failed block; the
+    # 40-line details block must not repeat the same output.
+    text = report.build_summary(
+        _ctx(
+            failed_phase="doctor",
+            failed_tail="module file: not found",
+            doctor_failed=True,
+            doctor_text="module file: not found",
+        )
+    )
+    assert "**Failed in: doctor**" in text
+    assert "<details>" not in text
+
+
+@pytest.mark.parametrize("doctor_failed", [True, False])
+def test_summary_no_failed_phase_has_no_doctor_details(doctor_failed):
+    # Findings runs show no failed-phase block and no doctor details.
+    text = report.build_summary(
+        _ctx(doctor_failed=doctor_failed, doctor_text="module file: not found")
+    )
+    assert "Failed in:" not in text
+    assert "<details>" not in text
 
 
 def test_summary_baseline_version_warning():
@@ -620,6 +657,76 @@ def test_failed_phase_selection_ignores_partial_counts(tmp_path, content):
     (logs / "test.log").write_text(content, encoding="utf-8")
     env = {"P11CA_WORK_DIR": str(tmp_path), "P11CA_OUTCOME_TEST": "success"}
     assert report.failed_phase(env) is None
+
+
+@pytest.mark.parametrize("exit_code", ["2", "3", "42"])
+def test_failed_phase_test_exit_beyond_findings(tmp_path, exit_code):
+    # run.sh test mode records the tool code and exits 0, so a tool crash
+    # (exit 2/3/...) arrives as outcome success + a non-0/1 exit code with
+    # no marker — that run failed in test.
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    (logs / "test.log").write_text("tool output, no marker here\n", encoding="utf-8")
+    env = {
+        "P11CA_WORK_DIR": str(tmp_path),
+        "P11CA_OUTCOME_TEST": "success",
+        "P11CA_EXIT_CODE": exit_code,
+    }
+    assert report.failed_phase(env) == "test"
+    text = report.build_summary(_ctx(failed_phase="test", failed_tail="tool output"))
+    assert "**Failed in: test**" in text
+    assert "tool output" in text
+
+
+@pytest.mark.parametrize("exit_code", ["", "0", "1", " 1 "])
+def test_failed_phase_test_exit_zero_or_one_ok(tmp_path, exit_code):
+    # Pass, findings, and missing exit codes are not phase failures. (Gap:
+    # no existing test pins outcome success WITH an explicit 0/1 exit.)
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    (logs / "test.log").write_text("tool output, no marker here\n", encoding="utf-8")
+    env = {
+        "P11CA_WORK_DIR": str(tmp_path),
+        "P11CA_OUTCOME_TEST": "success",
+        "P11CA_EXIT_CODE": exit_code,
+    }
+    assert report.failed_phase(env) is None
+
+
+@pytest.mark.parametrize("outcome", ["skipped", "cancelled", ""])
+def test_failed_phase_skipped_test_never_reports_test(tmp_path, outcome):
+    # Only a step that RAN (outcome success) can fail in test; any other
+    # outcome must not report test however the exit code reads.
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    (logs / "test.log").write_text("tool output, no marker here\n", encoding="utf-8")
+    env = {
+        "P11CA_WORK_DIR": str(tmp_path),
+        "P11CA_OUTCOME_TEST": outcome,
+        "P11CA_EXIT_CODE": "2",
+    }
+    assert report.failed_phase(env) is None
+    # A missing outcome is not a run either.
+    assert (
+        report.failed_phase({"P11CA_WORK_DIR": str(tmp_path), "P11CA_EXIT_CODE": "2"})
+        is None
+    )
+
+
+def test_failed_phase_selection_wins_over_test_exit(tmp_path):
+    # Order: the zero-selection marker still reports selection even when
+    # the tool's exit code is also non-0/1.
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    (logs / "test.log").write_text(
+        "tool output\n0 tests selected: check marker and match\n", encoding="utf-8"
+    )
+    env = {
+        "P11CA_WORK_DIR": str(tmp_path),
+        "P11CA_OUTCOME_TEST": "success",
+        "P11CA_EXIT_CODE": "2",
+    }
+    assert report.failed_phase(env) == "selection"
 
 
 def test_summary_shows_install_tail(monkeypatch, tmp_path, capsys):
