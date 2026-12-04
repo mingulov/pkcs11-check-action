@@ -29,9 +29,12 @@ _INPUTS_BY_SUB = {
 
 _LOCAL_USES_RE = re.compile(r"\./(?P<sub>compare|attach)?/?\Z")
 _REMOTE_USES_RE = re.compile(r"mingulov/pkcs11-check-action(?P<sub>/compare|/attach)?@.+\Z")
+# Local alternative is single-segment on purpose: unknown ./foo must be captured
+# (so _check_calls fails loud), while nested helpers (./.github/actions/...)
+# and third-party steps (no ./ prefix) stay out of scope.
 _USES_LINE_RE = re.compile(
     r"^\s*(?:-\s+)?uses\s*:\s*[\"']?"
-    r"(?P<ref>\./(?:compare|attach)?/?(?=[\s\"'#]|$)|mingulov/pkcs11-check-action[^\s\"']*)",
+    r"(?P<ref>\./[^/\s\"'#]*/?(?=[\s\"'#]|$)|mingulov/pkcs11-check-action[^\s\"']*)",
     re.MULTILINE,
 )
 _FENCE_RE = re.compile(r"^```(?P<lang>[^\n]*)\n(?P<body>.*?)^```[ \t]*$", re.MULTILINE | re.DOTALL)
@@ -224,6 +227,33 @@ def test_readme_inputs_table_matches_action():
         assert table[name] == expected, (
             f"Inputs table default for {name}: {table[name]!r} != action.yml {expected!r}"
         )
+
+
+def test_uses_line_matcher_scope():
+    """Unknown single-segment locals are captured; foreign uses: are not."""
+    known = ["./", "./compare", "./compare/", "./attach"]
+    for ref in known:
+        assert _USES_LINE_RE.findall(f"      - uses: {ref}\n") == [ref], ref
+    # Unknown locals (e.g. a future ./rollup) must be captured so they fail loud.
+    assert _USES_LINE_RE.findall("      - uses: ./bogus-action\n") == ["./bogus-action"]
+    assert _USES_LINE_RE.findall("      - uses: ./rollup\n") == ["./rollup"]
+    assert _inputs_for_uses("./bogus-action") is None
+    # Third-party, docker, and nested-local helpers stay out of scope.
+    foreign = [
+        "actions/checkout@v7",
+        "actions/download-artifact@v8",
+        "dtolnay/rust-toolchain@stable",
+        "docker://alpine:3.21",
+        "./.github/actions/setup-openssl",
+    ]
+    for ref in foreign:
+        assert _USES_LINE_RE.findall(f"      - uses: {ref}\n") == [], ref
+
+
+def test_unknown_local_uses_fails_loud():
+    doc = {"jobs": {"t": {"steps": [{"uses": "./bogus-action", "with": {"x": 1}}]}}}
+    with pytest.raises(AssertionError, match="matches no known uses: form"):
+        _check_calls(doc, "- uses: ./bogus-action\n", "synthetic")
 
 
 def test_table_parser_handles_escaped_pipes():
