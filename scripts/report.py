@@ -123,6 +123,66 @@ def failing_nodeids(report_jsonl: Path, results_path: Path) -> list[str]:
     return list(seen)
 
 
+def _function_of(nodeid: str) -> str:
+    """Nodeid without its [...] parametrization suffix (nested brackets included)."""
+    head, sep, _ = nodeid.partition("[")
+    if sep and nodeid.endswith("]") and head:
+        return head
+    return nodeid
+
+
+def _badness(status: str) -> int:
+    """Severity rank: _BAD_UNIT_STATUSES order first, anything else (failed) last."""
+    try:
+        return _BAD_UNIT_STATUSES.index(status)
+    except ValueError:
+        return len(_BAD_UNIT_STATUSES)
+
+
+def failing_groups(
+    report_jsonl: Path, results_path: Path, limit: int | None = 20
+) -> list[tuple[str, int, str]]:
+    """Failing groups: (function nodeid without parameters, count, worst status).
+
+    Failed TestReport records count as "failed"; crashed, timed-out and
+    crash-limited units join the group of their target with their own status.
+    Streams report.jsonl keeping only a count and the worst status per
+    function. Crashed and timed-out groups sort first, then most failures,
+    then function name. `limit` caps the returned groups (None: all).
+    """
+    counts: dict[str, int] = {}
+    worst: dict[str, str] = {}
+
+    def note(nodeid: str, status: str) -> None:
+        func = _function_of(normalize_target(nodeid))
+        counts[func] = counts.get(func, 0) + 1
+        if func not in worst or _badness(status) < _badness(worst[func]):
+            worst[func] = status
+
+    for record in _iter_records(report_jsonl):
+        nodeid = record.get("nodeid")
+        if (
+            record.get("$report_type") == "TestReport"
+            and record.get("outcome") == "failed"
+            and isinstance(nodeid, str)
+        ):
+            note(nodeid, "failed")
+    doc = _read_json(results_path)
+    units = doc.get("units") if isinstance(doc, dict) else None
+    if isinstance(units, list):
+        for unit in units:
+            if not isinstance(unit, dict):
+                continue
+            status, target = unit.get("status"), unit.get("target")
+            if status in _BAD_UNIT_STATUSES and isinstance(target, str):
+                note(target, status)
+    groups = sorted(
+        ((func, counts[func], worst[func]) for func in counts),
+        key=lambda group: (_badness(group[2]), -group[1], group[0]),
+    )
+    return groups if limit is None else groups[:limit]
+
+
 def escape_annotation(text: str) -> str:
     """Escape workflow-command data (%, CR, LF)."""
     return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
@@ -467,7 +527,7 @@ class SummaryContext:
     slot: str
     marker: str
     tool_version: str
-    failing: list[str]
+    failing: list[tuple[str, int, str]]
     skip_rows: list[tuple[int, str, str]]
     warnings: list[str]
     doctor_failed: bool
@@ -541,9 +601,11 @@ def build_summary(ctx: SummaryContext) -> str:
     out += [f"| {escape_cell(key)} | {value} |" for key, value in ctx.extra_counts.items()]
     if ctx.failing:
         out += ["", "### Failing tests", ""]
-        out += [f"- {_code(n)}" for n in ctx.failing[:_FAILING_SUMMARY_CAP]]
+        for func, count, status in ctx.failing[:_FAILING_SUMMARY_CAP]:
+            out.append(f"- {_code(func)} ×{count} ({status})")
         if len(ctx.failing) > _FAILING_SUMMARY_CAP:
-            out.append(f"- …and {len(ctx.failing) - _FAILING_SUMMARY_CAP} more")
+            extra = len(ctx.failing) - _FAILING_SUMMARY_CAP
+            out.append(f"- … and {extra} more functions")
     if ctx.skip_rows:
         out += ["", "### Top skip reasons", "", "| count | category | reason |", "|---|---|---|"]
         out += [
@@ -666,6 +728,7 @@ def _summarize(env: Mapping[str, str]) -> int:
     failing = list(dict.fromkeys(
         normalize_target(n) for n in failing_nodeids(report_dir / "report.jsonl", results)
     ))
+    groups = failing_groups(report_dir / "report.jsonl", results, limit=None)
     skip_rows, warnings = read_quality(report_dir / "quality.json")
     baseline = env.get("P11CA_BASELINE", "")
     baseline_exit = env.get("P11CA_BASELINE_EXIT", "").strip()
@@ -696,7 +759,7 @@ def _summarize(env: Mapping[str, str]) -> int:
         slot=env.get("P11CA_SLOT", ""),
         marker=env.get("P11CA_MARKER", ""),
         tool_version=env.get("P11CA_TOOL_VERSION") or tool_version_of(results) or "",
-        failing=failing,
+        failing=groups,
         skip_rows=skip_rows,
         warnings=warnings,
         doctor_failed=env.get("P11CA_DOCTOR_OUTCOME") == "failure",

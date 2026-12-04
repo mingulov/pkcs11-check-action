@@ -23,7 +23,7 @@ def _ctx(**overrides) -> report.SummaryContext:
         slot="0",
         marker="smoke",
         tool_version="0.3.2",
-        failing=["t::a"],
+        failing=[("t::a", 1, "failed")],
         skip_rows=[],
         warnings=[],
         doctor_failed=False,
@@ -56,15 +56,16 @@ def test_summary_escapes_pipe_in_reason():
 
 
 def test_summary_strips_backticks_from_nodeids():
-    text = report.build_summary(_ctx(failing=["t::x[`y`]"]))
-    assert "`t::x[y]`" in text
+    text = report.build_summary(_ctx(failing=[("t::x[`y`]", 2, "failed")]))
+    assert "`t::x[y]` ×2 (failed)" in text
 
 
 def test_summary_caps_failing_list():
-    text = report.build_summary(_ctx(failing=[f"t::{i}" for i in range(25)]))
-    assert "`t::19`" in text
-    assert "`t::20`" not in text
-    assert "5 more" in text
+    groups = [(f"t::f{i}", 1, "failed") for i in range(25)]
+    text = report.build_summary(_ctx(failing=groups))
+    assert "`t::f19` ×1 (failed)" in text
+    assert "`t::f20`" not in text
+    assert "… and 5 more functions" in text
 
 
 def test_summary_doctor_tail_only_on_failure():
@@ -176,7 +177,7 @@ def test_main_summarize_non_ascii_cp1252(tmp_path, write_run):
     write_run(
         tmp_path,
         summary={"failed": 1, "total": 1},
-        records=[make_test_report("t::x[π]", "failed")],
+        records=[make_test_report("t::x_π[1]", "failed")],
     )
     out, summary = tmp_path / "out.txt", tmp_path / "summary.md"
     env = dict(os.environ)
@@ -376,8 +377,8 @@ def test_failing_tests_shown_testcases_relative(monkeypatch, tmp_path, write_run
     report.main(["summarize"])
     text = summary.read_text(encoding="utf-8")
     out = capsys.readouterr().out
-    assert "`acvp/test_acvp_eddsa.py::TestEdDsaKeyVer::test_keyver`" in text
-    assert "`test_hang.py [timeout]`" in text
+    assert "`acvp/test_acvp_eddsa.py::TestEdDsaKeyVer::test_keyver` ×1 (failed)" in text
+    assert "`test_hang.py` ×1 (timeout)" in text
     assert "site-packages" not in text
     assert "acvp/test_acvp_eddsa.py::TestEdDsaKeyVer::test_keyver" in out
 
@@ -657,6 +658,82 @@ def test_summary_tail_is_fenced_and_bounded(tmp_path):
     assert "```" in lines[opener + 1 : closer]
     nastier = report.build_summary(_ctx(failed_phase="test", failed_tail="````evil"))
     assert "`````text" in nastier.splitlines()
+
+
+# --- Task 3: failing tests grouped by function (R1.3) ---
+
+
+def test_failing_groups_strip_parameters(tmp_path, write_run):
+    write_run(
+        tmp_path,
+        summary={"failed": 4, "total": 4},
+        records=[
+            make_test_report("t.py::test_a[1]", "failed"),
+            make_test_report("t.py::test_a[2]", "failed"),
+            make_test_report("t.py::test_nested[x[0]]", "failed"),
+            make_test_report("plain.py::test_plain", "failed"),
+        ],
+    )
+    got = report.failing_groups(tmp_path / "report.jsonl", tmp_path / "results.json")
+    assert ("t.py::test_a", 2, "failed") in got
+    assert got == [
+        ("t.py::test_a", 2, "failed"),
+        ("plain.py::test_plain", 1, "failed"),
+        ("t.py::test_nested", 1, "failed"),
+    ]
+
+
+def test_failing_groups_crashes_first(tmp_path, write_run):
+    write_run(
+        tmp_path,
+        summary={"failed": 4, "total": 5},
+        units=[
+            {"target": "hang.py", "status": "crashed"},
+            {"target": "t.py::test_b", "status": "timeout"},
+        ],
+        records=[
+            make_test_report("t.py::test_a[1]", "failed"),
+            make_test_report("t.py::test_a[2]", "failed"),
+            make_test_report("t.py::test_a[3]", "failed"),
+            make_test_report("t.py::test_b", "failed"),
+        ],
+    )
+    got = report.failing_groups(tmp_path / "report.jsonl", tmp_path / "results.json")
+    assert got == [
+        ("hang.py", 1, "crashed"),
+        ("t.py::test_b", 2, "timeout"),
+        ("t.py::test_a", 3, "failed"),
+    ]
+
+
+def test_failing_groups_bounded(tmp_path, write_run):
+    write_run(
+        tmp_path,
+        summary={"failed": 10000, "total": 10000},
+        records=[
+            make_test_report(f"t.py::test_f{i}[{j}]", "failed")
+            for i in range(1000)
+            for j in range(10)
+        ],
+    )
+    got = report.failing_groups(tmp_path / "report.jsonl", tmp_path / "results.json")
+    assert len(got) == 20
+    assert all(count == 10 for _, count, _ in got)
+    full = report.failing_groups(tmp_path / "report.jsonl", tmp_path / "results.json", limit=None)
+    assert len(full) == 1000
+    text = report.build_summary(_ctx(failing=full))
+    group_lines = [line for line in text.splitlines() if line.startswith("- `t.py::")]
+    assert len(group_lines) == 20
+    assert "… and 980 more functions" in text
+    # Review focus: 10,000 failures in one function stay one bounded group.
+    write_run(
+        tmp_path,
+        summary={"failed": 10000, "total": 10000},
+        records=[make_test_report(f"t.py::test_big[{j}]", "failed") for j in range(10000)],
+    )
+    assert report.failing_groups(tmp_path / "report.jsonl", tmp_path / "results.json") == [
+        ("t.py::test_big", 10000, "failed")
+    ]
 
 
 @pytest.mark.parametrize("content", [None, ""])
