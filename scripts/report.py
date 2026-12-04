@@ -146,16 +146,23 @@ def failing_groups(
 
     Failed TestReport records count as "failed"; crashed, timed-out and
     crash-limited units join the group of their target with their own status.
-    Streams report.jsonl keeping only a count and the worst status per
-    function. Crashed and timed-out groups sort first, then most failures,
-    then function name. `limit` caps the returned groups (None: all).
+    Each distinct test counts once per group: a repeat record (another failed
+    phase of the same nodeid) or a unit for an already-counted test only
+    raises the group's worst status. Streams report.jsonl keeping a count and
+    the worst status per function plus one seen entry per failing test.
+    Crashed and timed-out groups sort first, then most failures, then function
+    name. `limit` caps the returned groups (None: all).
     """
     counts: dict[str, int] = {}
     worst: dict[str, str] = {}
+    seen: set[str] = set()
 
     def note(nodeid: str, status: str) -> None:
-        func = _function_of(normalize_target(nodeid))
-        counts[func] = counts.get(func, 0) + 1
+        norm = normalize_target(nodeid)
+        func = _function_of(norm)
+        if norm not in seen:
+            seen.add(norm)
+            counts[func] = counts.get(func, 0) + 1
         if func not in worst or _badness(status) < _badness(worst[func]):
             worst[func] = status
 

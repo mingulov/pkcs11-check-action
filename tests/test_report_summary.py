@@ -701,8 +701,38 @@ def test_failing_groups_crashes_first(tmp_path, write_run):
     got = report.failing_groups(tmp_path / "report.jsonl", tmp_path / "results.json")
     assert got == [
         ("hang.py", 1, "crashed"),
-        ("t.py::test_b", 2, "timeout"),
+        ("t.py::test_b", 1, "timeout"),
         ("t.py::test_a", 3, "failed"),
+    ]
+
+
+def test_failing_groups_phases_of_one_test_count_once(tmp_path, write_run):
+    # A test whose call fails and whose teardown also errors writes two failed
+    # records; it is one failing test, not two.
+    write_run(
+        tmp_path,
+        summary={"failed": 1, "total": 1},
+        records=[
+            make_test_report("t.py::test_flaky_close", "failed", when="call"),
+            make_test_report("t.py::test_flaky_close", "failed", when="teardown"),
+        ],
+    )
+    assert report.failing_groups(tmp_path / "report.jsonl", tmp_path / "results.json") == [
+        ("t.py::test_flaky_close", 1, "failed")
+    ]
+
+
+def test_failing_groups_record_and_unit_same_test_counts_once(tmp_path, write_run):
+    # A test present in both sources (failed record + timeout unit) counts once;
+    # the unit status only raises the group's worst status.
+    write_run(
+        tmp_path,
+        summary={"failed": 1, "timeout": 1, "total": 1},
+        units=[{"target": "t.py::test_b", "status": "timeout"}],
+        records=[make_test_report("t.py::test_b", "failed")],
+    )
+    assert report.failing_groups(tmp_path / "report.jsonl", tmp_path / "results.json") == [
+        ("t.py::test_b", 1, "timeout")
     ]
 
 
