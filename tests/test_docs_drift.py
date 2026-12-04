@@ -230,6 +230,18 @@ def test_unknown_local_uses_fails_loud():
         _check_calls(doc, "- uses: ./bogus-action\n", "synthetic")
 
 
+def test_readme_where_it_runs_covers_runners():
+    # R2.2: hosted Linux/macOS/Windows, ARM64, containers, self-hosted; GHES
+    # unsupported with the reason.
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    start = readme.index("## Where it runs")
+    section = readme[start:readme.index("## ", start + 1)]
+    for needle in ("Linux", "macOS", "Windows", "ARM64", "container", "Self-hosted"):
+        assert needle in section, needle
+    assert "GitHub Enterprise Server" in section
+    assert "untested" in section  # the reason GHES is unsupported
+
+
 def test_table_parser_handles_escaped_pipes():
     assert _split_table_row("| `a` | x\\|y | z |") == ["`a`", "x|y", "z"]
     assert _split_table_row("| `a|b` | c |") == ["`a", "b`", "c"]

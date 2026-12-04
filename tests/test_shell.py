@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -9,6 +10,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 
 import pytest
@@ -776,3 +778,202 @@ def test_shell_tests_honor_test_bash(tmp_path, monkeypatch):
     assert proc.returncode == 0, proc.stderr
     assert log.exists(), "scripts were not run through P11CA_TEST_BASH"
     assert log.read_text(encoding="utf-8").splitlines() == [f"{SCRIPTS}/pristine.sh true"]
+
+
+# --- python.sh: interpreter selection ---
+
+def fake_interpreter(path: Path, version: str) -> str:
+    """An executable that reports `Python <version>` for --version."""
+    path.write_text(f'#!/bin/sh\necho "Python {version}"\n', encoding="utf-8")
+    path.chmod(0o755)
+    return str(path)
+
+
+def pick(tmp_path: Path, **env: str):
+    out = tmp_path / "pick-out.txt"
+    out.write_text("", encoding="utf-8")
+    values = {
+        "GITHUB_OUTPUT": str(out),
+        "RUNNER_TEMP": str(tmp_path / "rt"),
+        "RUNNER_OS": "Linux",
+        "RUNNER_ARCH": "X64",
+    } | env
+    proc = sh("python.sh", env=values)
+    outputs = dict(
+        line.split("=", 1) for line in out.read_text(encoding="utf-8").splitlines() if line
+    )
+    return proc, outputs
+
+
+def clean_host(tmp_path: Path) -> dict[str, str]:
+    """Container probes pointed at known-absent paths (hermetic off-container)."""
+    return {
+        "P11CA_DOCKERENV": str(tmp_path / "no-dockerenv"),
+        "P11CA_CGROUP": str(tmp_path / "no-cgroup"),
+    }
+
+
+def old_system_bin(tmp_path: Path) -> Path:
+    """A bin dir whose python3 and python are both too old (3.9)."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir(exist_ok=True)
+    fake_interpreter(bindir / "python3", "3.9.18")
+    fake_interpreter(bindir / "python", "3.9.18")
+    return bindir
+
+
+FAKE_UV = """#!/bin/sh
+# A stand-in for the uv binary: installs nothing, finds a canned interpreter.
+[ -n "${FAKE_UV_MARKER-}" ] && touch "$FAKE_UV_MARKER"
+if [ "$1 $2" = "python install" ]; then echo "installed $3"; exit 0; fi
+if [ "$1 $2" = "python find" ]; then echo "$FAKE_UV_PYTHON"; exit 0; fi
+echo "unexpected uv argv: $*"; exit 9
+"""
+
+
+def fake_uv_tarball(path: Path, bindir: Path) -> str:
+    """A .tar.gz mirroring the real layout (one top-level dir holding uv)."""
+    uv = bindir / "uv"
+    uv.write_text(FAKE_UV, encoding="utf-8")
+    uv.chmod(0o755)
+    with tarfile.open(path, "w:gz") as tar:
+        tar.add(uv, arcname="fake-uv-dist/uv")
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_python_input_wins(tmp_path):
+    # The explicit input beats even a hosted runner that could use setup-python.
+    explicit = fake_interpreter(tmp_path / "mypy", "3.13.5")
+    proc, outputs = pick(
+        tmp_path, P11CA_PYTHON=explicit, RUNNER_ENVIRONMENT="github-hosted",
+        **clean_host(tmp_path),
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert outputs == {"python": explicit, "source": "input"}
+
+
+def test_python_input_too_old_exits_2(tmp_path):
+    old = fake_interpreter(tmp_path / "oldpy", "3.9.18")
+    proc, _ = pick(tmp_path, P11CA_PYTHON=old, RUNNER_ENVIRONMENT="self-hosted")
+    assert proc.returncode == 2
+    assert "::error::" in proc.stdout
+    assert old in proc.stdout  # names the offending path
+    missing = tmp_path / "no-such-python"
+    proc, _ = pick(tmp_path, P11CA_PYTHON=str(missing), RUNNER_ENVIRONMENT="self-hosted")
+    assert proc.returncode == 2
+    assert "::error::" in proc.stdout
+
+
+def test_hosted_uses_setup_python(tmp_path):
+    proc, outputs = pick(
+        tmp_path, RUNNER_ENVIRONMENT="github-hosted", **clean_host(tmp_path))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert outputs["source"] == "setup-python"
+    # Empty on purpose: the install step's `outputs.python || steps.py...`
+    # falls through to setup-python's own path.
+    assert outputs["python"] == ""
+
+
+@pytest.mark.parametrize("signal", ["dockerenv", "cgroup"])
+def test_container_uses_system_python_312(tmp_path, signal):
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    system = fake_interpreter(bindir / "python3", "3.12.0")
+    env = {"RUNNER_ENVIRONMENT": "github-hosted",
+           "PATH": f"{bindir}:{os.environ['PATH']}"}
+    if signal == "dockerenv":
+        marker = tmp_path / "dockerenv"
+        marker.write_text("", encoding="utf-8")
+        env["P11CA_DOCKERENV"] = str(marker)
+        env["P11CA_CGROUP"] = str(tmp_path / "no-cgroup")
+    else:
+        cgroup = tmp_path / "cgroup"
+        cgroup.write_text("12:memory:/docker/abc123\n", encoding="utf-8")
+        env["P11CA_DOCKERENV"] = str(tmp_path / "no-dockerenv")
+        env["P11CA_CGROUP"] = str(cgroup)
+    proc, outputs = pick(tmp_path, **env)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert outputs == {"python": system, "source": "system"}
+
+
+def test_system_39_falls_to_uv(tmp_path):
+    bindir = old_system_bin(tmp_path)
+    managed = fake_interpreter(tmp_path / "uv-python", "3.13.1")
+    digest = fake_uv_tarball(tmp_path / "uv.tar.gz", bindir)
+    marker = tmp_path / "uv-ran"
+    proc, outputs = pick(
+        tmp_path, RUNNER_ENVIRONMENT="self-hosted",
+        PATH=f"{bindir}:{os.environ['PATH']}",
+        P11CA_UV_URL=f"file://{tmp_path / 'uv.tar.gz'}",
+        P11CA_UV_SHA=digest,
+        FAKE_UV_PYTHON=managed,
+        FAKE_UV_MARKER=str(marker),
+        **clean_host(tmp_path),
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert outputs == {"python": managed, "source": "uv"}
+    assert (tmp_path / "rt" / "p11ca-uv").is_dir()
+    assert marker.exists(), "the downloaded uv was never executed"
+
+
+def test_uv_sha_mismatch_exits_2(tmp_path):
+    bindir = old_system_bin(tmp_path)
+    digest = fake_uv_tarball(tmp_path / "uv.tar.gz", bindir)
+    assert digest != "0" * 64
+    marker = tmp_path / "uv-ran"
+    proc, _ = pick(
+        tmp_path, RUNNER_ENVIRONMENT="self-hosted",
+        PATH=f"{bindir}:{os.environ['PATH']}",
+        P11CA_UV_URL=f"file://{tmp_path / 'uv.tar.gz'}",
+        P11CA_UV_SHA="0" * 64,
+        FAKE_UV_PYTHON="/nonexistent",
+        FAKE_UV_MARKER=str(marker),
+        **clean_host(tmp_path),
+    )
+    assert proc.returncode == 2
+    assert "::error::" in proc.stdout
+    assert "SHA-256" in proc.stdout
+    # Verified before anything runs: the archive is dropped, nothing extracted.
+    assert not marker.exists(), "uv ran despite the SHA mismatch"
+    uvdir = tmp_path / "rt" / "p11ca-uv"
+    assert [p.name for p in uvdir.iterdir()] == []
+
+
+def test_no_ldd_means_not_musl(tmp_path):
+    # Minimal images and macOS have no ldd: that reads as "not musl" and the
+    # uv fallback proceeds, instead of crashing the probe.
+    bindir = old_system_bin(tmp_path)
+    for tool in ("bash", "curl", "sha256sum", "cut", "tar", "gzip", "mkdir", "rm",
+                 "chmod", "touch"):
+        src = shutil.which(tool)
+        assert src, f"{tool} missing on the test host"
+        (bindir / tool).symlink_to(src)
+    assert shutil.which("ldd", path=str(bindir)) is None
+    managed = fake_interpreter(tmp_path / "uv-python", "3.13.1")
+    digest = fake_uv_tarball(tmp_path / "uv.tar.gz", bindir)
+    proc, outputs = pick(
+        tmp_path, RUNNER_ENVIRONMENT="self-hosted",
+        PATH=str(bindir),
+        P11CA_UV_URL=f"file://{tmp_path / 'uv.tar.gz'}",
+        P11CA_UV_SHA=digest,
+        FAKE_UV_PYTHON=managed,
+        **clean_host(tmp_path),
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert outputs == {"python": managed, "source": "uv"}
+
+
+def test_musl_unsupported(tmp_path):
+    bindir = old_system_bin(tmp_path)
+    ldd = bindir / "ldd"
+    ldd.write_text('#!/bin/sh\necho "musl libc (x86_64)"\n', encoding="utf-8")
+    ldd.chmod(0o755)
+    proc, _ = pick(
+        tmp_path, RUNNER_ENVIRONMENT="self-hosted",
+        PATH=f"{bindir}:{os.environ['PATH']}",
+        **clean_host(tmp_path),
+    )
+    assert proc.returncode == 2
+    assert "::error::unsupported: musl libc (Alpine); use a glibc-based image" in proc.stdout
+    # The musl refusal fires before any uv download is attempted.
+    assert not (tmp_path / "rt" / "p11ca-uv").exists()
