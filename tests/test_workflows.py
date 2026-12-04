@@ -573,6 +573,13 @@ def test_readme_has_no_hardware_marker_advice():
     assert "--p11-destructive" not in readme
 
 
+def test_readme_has_no_list_tests_dash_m():
+    # list-tests -m is --module (a path), not a marker selector; the marker
+    # listing command does not exist in tool 0.3.2, so docs must not cite it.
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "list-tests -m" not in readme
+
+
 def test_self_hosted_example_bounds_time_and_concurrency():
     text = (EXAMPLES / "self-hosted-hsm.yml").read_text(encoding="utf-8")
     assert "so-pin" not in text

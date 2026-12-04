@@ -349,8 +349,8 @@ The action tests a PKCS#11 module on the runner; the module may talk to a server
   - Reach it from a self-hosted runner if it is not on the internet.
   - Keep credentials in secrets and write them to a client config file at run time.
   - Serialize runs against one server with a workflow `concurrency` group.
-  - Start with `marker: smoke` and review the test list first with
-    `pkcs11-check list-tests -m <marker>`. Destructive tests (for example token
+  - Start with `marker: smoke` and review the test list first (see
+    [Profiles](#profiles) for what each marker runs). Destructive tests (for example token
     re-initialization) need `--destructive` in `args`. Never add it for a shared token.
     Some tests log in with a wrong PIN on purpose: on a token with a low retry limit, use
     a dedicated test token.
