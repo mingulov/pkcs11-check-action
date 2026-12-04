@@ -18,13 +18,20 @@ check_bool() {
   esac
 }
 
+check_fail_on_findings() {
+  case "$1" in
+    true | false | auto) ;;
+    *) fail "fail-on-findings must be true, false or auto, got '$1'" ;;
+  esac
+}
+
 single_line() {
   case "$2" in
     *$'\n'* | *$'\r'*) fail "$1 must be a single line" ;;
   esac
 }
 
-check_bool fail-on-findings "${P11CA_FAIL_ON_FINDINGS-}"
+check_fail_on_findings "${P11CA_FAIL_ON_FINDINGS-}"
 check_bool upload-artifacts "${P11CA_UPLOAD-}"
 single_line artifact-name "${P11CA_ARTIFACT_NAME-}"
 single_line baseline "${P11CA_BASELINE-}"

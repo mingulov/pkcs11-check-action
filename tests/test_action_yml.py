@@ -21,7 +21,7 @@ INPUTS = [
 ]
 DEFAULTS = {
     "pin": "1234", "so-pin": "", "slot": "0", "marker": "smoke", "match": "", "fetch-data": "",
-    "args": "", "baseline": "", "fail-on-findings": "true", "upload-artifacts": "true",
+    "args": "", "baseline": "", "fail-on-findings": "auto", "upload-artifacts": "true",
     "artifact-name": "", "pkcs11-check-version": "latest",
 }
 OUTPUTS = {
@@ -36,6 +36,10 @@ def test_inputs_exactly_thirteen_with_defaults():
     assert ACTION["inputs"]["module"]["required"] is True
     for name, default in DEFAULTS.items():
         assert ACTION["inputs"][name]["default"] == default, name
+
+
+def test_fail_on_findings_default_is_auto():
+    assert ACTION["inputs"]["fail-on-findings"]["default"] == "auto"
 
 
 def test_outputs():
