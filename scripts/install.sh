@@ -39,7 +39,9 @@ main() {
     "" | latest)
       spec=pkcs11-check
       # The install-plan step resolved `latest` through a pip dry-run; empty
-      # when pip was too old to resolve, and then nothing is reused.
+      # when pip was too old to resolve, and then the gate below reuses any
+      # installed version at or above MIN_TOOL_VERSION (a pin always carries
+      # its pin, so empty expected happens only for latest-under-fallback).
       expected=${P11CA_EXPECTED_VERSION-}
       ;;
     *[!0-9A-Za-z.+!_-]*)
@@ -74,10 +76,15 @@ main() {
     tool="$venv/bin/pkcs11-check"
   fi
 
-  # Reuse: the gate is exactly executable bit + `python -V` + exact version
-  # (toolcache.py check). Any failure rebuilds, and nothing from the old venv
-  # is used: the fresh install below wipes it first.
-  if [ -n "$expected" ] && "$python" "${0%/*}/toolcache.py" check "$venv" "$expected"; then
+  # Reuse: the gate (toolcache.py check) is executable bit + `python -V` +
+  # version match — exact for a resolved expectation; when expected is empty
+  # (latest-under-fallback only: a pin always carries its pin), any installed
+  # version at or above MIN_TOOL_VERSION — plus the tool entry point itself
+  # (`$tool --version`), which fails when a relocated venv's absolute shebang
+  # points at a dead prefix. Any failure rebuilds, and nothing from the old
+  # venv is used: the fresh install below wipes it first.
+  if "$python" "${0%/*}/toolcache.py" check "$venv" "$expected" "$MIN_TOOL_VERSION" \
+      && "$tool" --version >/dev/null 2>&1; then
     tool_version=$("$venv_python" -c \
       'from importlib.metadata import version; print(version("pkcs11-check"))')
     echo "install: reused $tool_version"

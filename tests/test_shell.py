@@ -479,6 +479,69 @@ def test_install_rebuilds_broken_venv(tmp_path, breakage):
     assert log.count("pip-env:") == 2
 
 
+@pytest.mark.parametrize("breakage", ["bad-shebang", "tool-exits-nonzero"])
+def test_install_rebuilds_relocated_venv(tmp_path, breakage):
+    """A venv whose interpreter is fine but whose entry point is broken (a
+    cache restored where RUNNER_TEMP differs: absolute shebang points at a
+    dead prefix) must rebuild, not reuse."""
+    proc, _, _ = fake_install(tmp_path, "0.3.2", spec="0.3.2")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    tool = tmp_path / "rt" / "p11ca-venv" / "testkey123" / "bin" / "pkcs11-check"
+    if breakage == "bad-shebang":
+        tool.write_text(
+            "#!/nonexistent-relocated-prefix-xyz/bin/python\nprint('never')\n",
+            encoding="utf-8")
+    else:
+        tool.write_text("#!/bin/sh\necho 'tool is broken' >&2\nexit 3\n",
+                        encoding="utf-8")
+    tool.chmod(0o755)
+    proc, outputs, log = fake_install(tmp_path, "0.3.2", spec="0.3.2")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "install: installed 0.3.2" in proc.stdout.splitlines()
+    assert "reused=false" in outputs
+    assert "tool-version=0.3.2" in outputs
+    assert log.count("pip-env:") == 2
+
+
+def test_install_reuses_latest_fallback_above_min(tmp_path):
+    """Latest-under-fallback (empty expectation): a restored venv at or above
+    the floor reuses instead of throwing the daily cache away."""
+    proc, _, _ = fake_install(
+        tmp_path, "0.3.2", spec="latest", P11CA_EXPECTED_VERSION="")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "install: installed 0.3.2" in proc.stdout.splitlines()
+    proc, outputs, log = fake_install(
+        tmp_path, "0.3.2", spec="latest", P11CA_EXPECTED_VERSION="")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "install: reused 0.3.2" in proc.stdout.splitlines()
+    assert "reused=true" in outputs
+    assert log.count("pip-env:") == 1
+
+
+def test_install_rebuilds_latest_fallback_below_min(tmp_path):
+    """Latest-under-fallback (empty expectation): a restored venv below the
+    floor rebuilds; the fresh install then reports its own version."""
+    proc, _, _ = fake_install(
+        tmp_path, "0.3.2", spec="latest", P11CA_EXPECTED_VERSION="")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    interp = tmp_path / "rt" / "p11ca-venv" / "testkey123" / "bin" / "python"
+    interp.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = "-V" ]; then echo "Python 3.13.1"; exit 0; fi\n'
+        'if [ "$1" = "-c" ]; then echo "0.1.0"; exit 0; fi\n'
+        "exit 9\n",
+        encoding="utf-8",
+    )
+    interp.chmod(0o755)
+    proc, outputs, log = fake_install(
+        tmp_path, "0.3.2", spec="latest", P11CA_EXPECTED_VERSION="")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "install: installed 0.3.2" in proc.stdout.splitlines()
+    assert "reused=false" in outputs
+    assert "tool-version=0.3.2" in outputs
+    assert log.count("pip-env:") == 2
+
+
 def test_prepare_rejects_newline_values(tmp_path):
     proc, _ = prep(tmp_path, P11CA_ARTIFACT_NAME="a\nresult=pass")
     assert proc.returncode == 2
