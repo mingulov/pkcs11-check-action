@@ -435,3 +435,17 @@ def test_action_setup_python_conditional():
     assert by_id["install"]["env"]["P11CA_PY"] == (
         "${{ steps.pick-python.outputs.python || steps.py.outputs.python-path }}"
     )
+
+
+def test_all_p11ca_py_envs_resolve_the_picked_interpreter():
+    # When setup-python is skipped (containers, self-hosted, uv fallback),
+    # steps.py.outputs.python-path is empty, so every P11CA_PY must prefer the
+    # picker's output and only fall through to setup-python's path.
+    by_id = {s.get("id"): s for s in STEPS}
+    users = {i: s["env"]["P11CA_PY"] for i, s in by_id.items() if "P11CA_PY" in s.get("env", {})}
+    assert {"install", "ref", "baseline", "report", "policy"} <= set(users)
+    for step_id, value in users.items():
+        assert "steps.pick-python.outputs.python" in value, step_id
+        assert value == (
+            "${{ steps.pick-python.outputs.python || steps.py.outputs.python-path }}"
+        ), step_id
