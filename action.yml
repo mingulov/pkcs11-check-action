@@ -267,7 +267,7 @@ runs:
       if: steps.prepare.outputs.baseline-spec != '' && (steps.test.outputs.exit-code == '0' || steps.test.outputs.exit-code == '1')
       shell: bash
       env:
-        P11CA_PY: ${{ steps.py.outputs.python-path }}
+        P11CA_PY: ${{ steps.pick-python.outputs.python || steps.py.outputs.python-path }}
         P11CA_BASELINE_SPEC: ${{ steps.prepare.outputs.baseline-spec }}
         P11CA_IDENTITY: ${{ steps.prepare.outputs.identity }}
         P11CA_ARTIFACT_EXACT: ${{ inputs.artifact-name }}
@@ -292,7 +292,7 @@ runs:
       if: (steps.prepare.outputs.baseline != '' || (steps.ref.outputs.found == 'true' && (steps.ref.outputs.source == 'asset' || steps.refdl.outcome == 'success'))) && (steps.test.outputs.exit-code == '0' || steps.test.outputs.exit-code == '1')
       shell: bash
       env:
-        P11CA_PY: ${{ steps.py.outputs.python-path }}
+        P11CA_PY: ${{ steps.pick-python.outputs.python || steps.py.outputs.python-path }}
         P11CA_BIN: ${{ steps.install.outputs.bin }}
         P11CA_BASELINE: ${{ steps.prepare.outputs.baseline || steps.ref.outputs.path }}
         P11CA_REPORT_DIR: ${{ steps.prepare.outputs.report-dir }}
@@ -305,7 +305,7 @@ runs:
       if: always()
       shell: bash
       env:
-        P11CA_PY: ${{ steps.py.outputs.python-path }}
+        P11CA_PY: ${{ steps.pick-python.outputs.python || steps.py.outputs.python-path }}
         P11CA_REPORT_DIR: ${{ steps.prepare.outputs.report-dir }}
         P11CA_WORK_DIR: ${{ steps.prepare.outputs.work-dir }}
         P11CA_OUTCOME_INSTALL: ${{ steps.install.outcome }}
@@ -351,7 +351,7 @@ runs:
       if: always()
       shell: bash
       env:
-        P11CA_PY: ${{ steps.py.outputs.python-path }}
+        P11CA_PY: ${{ steps.pick-python.outputs.python || steps.py.outputs.python-path }}
         P11CA_EXIT_CODE: ${{ steps.test.outputs.exit-code }}
         P11CA_FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
         P11CA_TOOL_VERSION: ${{ steps.install.outputs.tool-version }}
