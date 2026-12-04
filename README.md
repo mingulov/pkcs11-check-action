@@ -364,8 +364,9 @@ The action tests a PKCS#11 module on the runner; the module may talk to a server
 **Time limits:** a composite action cannot time out its own steps, so bound the run from the
 workflow: set `timeout-minutes` on the job, pass a per-test timeout with `--timeout` in
 `args` (seconds, 180 by default), and serialize runs against one server with a `concurrency`
-group whose `cancel-in-progress` is `false`, so queued runs wait their turn. Both HSM
-examples show the three together.
+group whose `cancel-in-progress` is `false`, so a running test is never cancelled; at most
+one run waits, and a newer run replaces the waiting one. Both HSM examples show the three
+together.
 
 ## Security
 

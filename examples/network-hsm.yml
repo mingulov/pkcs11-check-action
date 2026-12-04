@@ -17,7 +17,8 @@ permissions:
 jobs:
   nethsm:
     runs-on: ubuntu-24.04
-    # One run at a time against the shared HSM: queued runs wait their turn.
+    # One run at a time against the shared HSM: at most one run waits, and a newer run
+    # replaces the waiting one.
     concurrency:
       group: nethsm-${{ github.repository }}
       cancel-in-progress: false
