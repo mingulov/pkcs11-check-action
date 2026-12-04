@@ -17,7 +17,7 @@ releases, the tool version floor and cap, the wrong docs, and the project files.
 **Tech Stack:** a composite GitHub Action; Bash 3.2; stdlib-only Python 3.12+; pytest; ruff;
 shellcheck; actionlint.
 
-**Spec:** `docs/superpowers/specs/2026-12-04-roadmap-release-and-after.md`, section 2
+**Spec:** `docs/superpowers/specs/2026-12-04-requirements-all-phases.md` (R0.1-R0.11) and `docs/superpowers/specs/2026-12-04-roadmap-release-and-after.md`, section 2
 (decisions D1-D7, taken as recommended) and section 3, Phase 0. Finding IDs (ADO, SEC, MNT,
 UPS, OPS) refer to the git-ignored reports in `.superpowers/reviews/2026-12-04/`. If those are
 gone, the roadmap's one-line summaries are enough.

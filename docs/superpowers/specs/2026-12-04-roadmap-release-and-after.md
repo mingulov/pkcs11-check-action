@@ -15,6 +15,15 @@ view:
 Their full reports (about 180 KB) are kept outside git, in `.superpowers/reviews/2026-12-04/`.
 Finding IDs below (ADO, SEC, MNT, ECO, UPS, OPS) point into those reports.
 
+**Requirements:** `2026-12-04-requirements-all-phases.md`. **Plans**
+(`docs/superpowers/plans/`):
+- `2026-12-04-phase0-release-readiness.md`
+- `2026-12-04-phase1-failures-explain-themselves.md`
+- `2026-12-04-phase2-runs-where-providers-live.md`
+- `2026-12-04-phase3-scale-and-supply-chain.md`
+- `2026-12-04-track-u-upstream-contract.md`
+- `2026-12-04-track-m-maintenance.md`
+
 ## 1. Where the project stands
 
 **What works.**
