@@ -54,10 +54,13 @@ def urllib_fetch(url: str, headers: dict[str, str]) -> tuple[int, Mapping[str, s
 
 
 class ApiError(Exception):
-    def __init__(self, status: int, message: str):
+    def __init__(
+        self, status: int, message: str, headers: Mapping[str, str] | None = None
+    ):
         super().__init__(f"HTTP {status}: {message}")
         self.status = status
         self.message = message
+        self.headers = dict(headers or {})
 
 
 class GitHubApi:
@@ -78,14 +81,14 @@ class GitHubApi:
 
     def get_json(self, path: str, params: Mapping[str, str] | None = None) -> Any:
         url = self.base_url + path + ("?" + urlencode(params) if params else "")
-        status, _, body = self.fetch(url, self.headers())
+        status, headers, body = self.fetch(url, self.headers())
         try:
             doc = json.loads(body.decode("utf-8")) if body else None
         except (UnicodeDecodeError, json.JSONDecodeError):
             doc = None
         if status != 200:
             message = doc.get("message", "") if isinstance(doc, dict) else ""
-            raise ApiError(status, message)
+            raise ApiError(status, message, headers)
         return doc
 
 
@@ -177,11 +180,48 @@ def _newest_match(api: GitHubApi, repo: str, run_id: int, match: Matcher) -> str
     return str(max(hits, key=lambda a: str(a.get("created_at", "")))["name"])
 
 
+def identity_changed(api: GitHubApi, repo: str, run_id: int, identity: str) -> bool:
+    """True when the run holds this check under another config (R1.5).
+
+    A default identity is `<job>-<os>-<arch>-<cfg8>`; the run's artifacts with the same
+    `pkcs11-check-<job>-<os>-<arch>-` prefix but another cfg8 are this check's reports
+    from before its inputs changed. An explicit artifact-name has no such scheme, so it
+    never counts as changed, and explicitly named artifacts never match the prefix.
+    """
+    segments = identity.split("-")
+    if len(segments) < 4 or re.fullmatch(r"[0-9a-f]{8}", segments[-1]) is None:
+        return False
+    prefix = f"pkcs11-check-{identity[: -len(segments[-1]) - 1]}-"
+    listing = api.get_json(f"/repos/{repo}/actions/runs/{run_id}/artifacts", {"per_page": "100"})
+    return any(
+        str(item.get("name", "")).startswith(prefix)
+        and not str(item.get("name", ""))[len(prefix) :].startswith(segments[-1])
+        for item in listing.get("artifacts", [])
+    )
+
+
 def _describe(label: str, run: Mapping[str, Any]) -> str:
     when = str(run.get("created_at", ""))[:10]
     return (
         f"{label} run #{run.get('run_number')} ({when}, {run.get('event')}): {run.get('html_url')}"
     )
+
+
+def trusted_runs(
+    api: GitHubApi, repo: str, workflow: str, branch: str, current_run_id: int
+) -> list:
+    """Completed runs of this workflow on `branch` that may serve as a reference."""
+    listing = api.get_json(
+        f"/repos/{repo}/actions/workflows/{workflow}/runs",
+        {"branch": branch, "status": "completed", "per_page": "30"},
+    )
+    return [
+        r
+        for r in listing.get("workflow_runs", [])
+        if r.get("event") in TRUSTED_EVENTS
+        and r.get("id") != current_run_id
+        and (r.get("head_repository") or {}).get("full_name", repo) == repo
+    ]
 
 
 def find_branch_reference(
@@ -193,17 +233,7 @@ def find_branch_reference(
     current_run_id: int,
     max_runs: int = MAX_RUNS,
 ) -> Reference | None:
-    listing = api.get_json(
-        f"/repos/{repo}/actions/workflows/{workflow}/runs",
-        {"branch": branch, "status": "completed", "per_page": "30"},
-    )
-    trusted = [
-        r
-        for r in listing.get("workflow_runs", [])
-        if r.get("event") in TRUSTED_EVENTS
-        and r.get("id") != current_run_id
-        and (r.get("head_repository") or {}).get("full_name", repo) == repo
-    ]
+    trusted = trusted_runs(api, repo, workflow, branch, current_run_id)
     for run in trusted[:max_runs]:
         name = _newest_match(api, repo, int(run["id"]), match)
         if name:
@@ -315,7 +345,7 @@ def download_asset(api: GitHubApi, url: str, dest: Path) -> None:
             location, {"Accept": "application/octet-stream", "User-Agent": "pkcs11-check-action"}
         )
     if status != 200:
-        raise ApiError(status, "release asset download failed")
+        raise ApiError(status, "release asset download failed", headers)
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_bytes(body)
 
@@ -353,11 +383,39 @@ def safe_extract(zip_path: Path, dest: Path) -> None:
                 shutil.copyfileobj(src, dst)
 
 
+def classify(exc_or_reason: Exception | str) -> str:
+    """A lookup failure -> reference status (R1.4): none-no-permission, none-rate-limited
+    or none-error.
+
+    A 403 means the token lacks `actions: read`, unless the API says the rate limit is
+    spent (X-RateLimit-Remaining: 0, matched case-insensitively) or the message names
+    the rate limit. Accepts the exception or the human-readable reason from _reason().
+    """
+    if isinstance(exc_or_reason, str):
+        text = exc_or_reason.lower()
+        if "rate limit" in text:
+            return "none-rate-limited"
+        if "token lacks" in text:
+            return "none-no-permission"
+        return "none-error"
+    if isinstance(exc_or_reason, ApiError):
+        remaining = _header(exc_or_reason.headers, "X-RateLimit-Remaining")
+        if exc_or_reason.status == 429 or (
+            exc_or_reason.status == 403
+            and (remaining == "0" or "rate limit" in exc_or_reason.message.lower())
+        ):
+            return "none-rate-limited"
+        if exc_or_reason.status in (401, 403):
+            return "none-no-permission"
+    return "none-error"
+
+
 def _reason(exc: Exception) -> str:
     if isinstance(exc, ApiError):
-        if exc.status == 403 and "rate limit" in exc.message.lower():
+        verdict = classify(exc)
+        if verdict == "none-rate-limited":
             return "GitHub API rate limit reached"
-        if exc.status in (401, 403):
+        if verdict == "none-no-permission":
             return (
                 f"token lacks actions: read (HTTP {exc.status}); grant `permissions: actions: read`"
             )
@@ -391,6 +449,7 @@ def resolve(env: Mapping[str, str], fetch: Fetch) -> int:
     path = os.path.join(env["P11CA_WORK_DIR"], "reference")
     where = ""
     reason = ""
+    status = ""
     ref: Reference | None = None
     try:
         if kind == "branch":
@@ -404,14 +463,19 @@ def resolve(env: Mapping[str, str], fetch: Fetch) -> int:
                 env.get("GITHUB_EVENT_NAME", ""), env.get("GITHUB_BASE_REF", ""), argument, default
             )
             where = f"branch {branch}"
-            ref = find_branch_reference(
-                api,
-                repo,
-                workflow_file(env.get("GITHUB_WORKFLOW_REF", "")),
-                branch,
-                _matcher(env),
-                int(env.get("GITHUB_RUN_ID") or 0),
-            )
+            workflow = workflow_file(env.get("GITHUB_WORKFLOW_REF", ""))
+            current = int(env.get("GITHUB_RUN_ID") or 0)
+            ref = find_branch_reference(api, repo, workflow, branch, _matcher(env), current)
+            if ref is None:
+                # No report with this identity: first run, or the check's config changed
+                # since (same job/OS/arch, another cfg8). Explicit artifact-names have no
+                # identity scheme, so a miss with one is always a first run.
+                status = "none-first-run"
+                if _matcher(env).prefix:
+                    for run in trusted_runs(api, repo, workflow, branch, current)[:MAX_RUNS]:
+                        if identity_changed(api, repo, int(run["id"]), env["P11CA_IDENTITY"]):
+                            status = "none-identity-changed"
+                            break
             reason = f"none in the last {MAX_RUNS} trusted runs on {where}"
         elif kind == "release":
             current_tag = (
@@ -427,7 +491,9 @@ def resolve(env: Mapping[str, str], fetch: Fetch) -> int:
                 asset_name(env["P11CA_IDENTITY"]),
             )
             reason = f"no release or tag matching {argument!r} holds this check's report"
-            if ref is not None and ref.source == "asset":
+            if ref is None:
+                status = "none-first-run"
+            elif ref.source == "asset":
                 archive = Path(env["P11CA_WORK_DIR"]) / "reference.zip"
                 try:
                     download_asset(api, ref.asset_url, archive)
@@ -435,15 +501,19 @@ def resolve(env: Mapping[str, str], fetch: Fetch) -> int:
                 except Exception as exc:  # any broken asset: no reference, never a failure
                     reason = f"{ref.artifact_name} on release {ref.tag} unusable: {exc!r}"
                     ref = None
+                    status = "none-error"
         else:
             print(f"::error::reference.py: unsupported baseline kind {kind!r}")
             return 2
     except IdentityCollision as exc:
         reason = str(exc)
+        status = "none-error"
     except (ApiError, OSError, ValueError, KeyError, TypeError) as exc:
         reason = _reason(exc)
+        status = classify(exc)
     except Exception as exc:  # a lookup must never fail the caller's job
         reason = f"unexpected error during the lookup: {exc!r}"
+        status = "none-error"
     if ref is None:
         message = _escape(f"no reference report found ({reason})")
         print(f"::warning title=pkcs11-check reference::{message}")
@@ -456,6 +526,7 @@ def resolve(env: Mapping[str, str], fetch: Fetch) -> int:
                 "artifact-name": "",
                 "path": path,
                 "description": f"no reference ({reason})",
+                "status": status or "none-error",
             },
         )
         return 0
@@ -469,6 +540,9 @@ def resolve(env: Mapping[str, str], fetch: Fetch) -> int:
             "artifact-name": ref.artifact_name,
             "path": path,
             "description": ref.description,
+            # Found: the report step decides the final value (compared/unusable/mismatch),
+            # once the reference is downloaded and paired with this run.
+            "status": "",
         },
     )
     return 0

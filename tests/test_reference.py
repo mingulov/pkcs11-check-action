@@ -18,15 +18,17 @@ PREFIX = f"pkcs11-check-{IDENT}--"
 class FakeFetch:
     """Serves canned GitHub API responses by URL path; records every request."""
 
-    def __init__(self, routes: dict[str, tuple[int, object]]):
+    def __init__(self, routes: dict[str, tuple]):
         self.routes = routes
         self.calls: list[tuple[str, dict[str, str], dict[str, list[str]]]] = []
 
     def __call__(self, url: str, headers: dict[str, str]):
         parts = urlsplit(url)
         self.calls.append((parts.path, headers, parse_qs(parts.query)))
-        status, body = self.routes.get(parts.path, (404, {"message": "Not Found"}))
-        return status, {}, json.dumps(body).encode()
+        route = self.routes.get(parts.path, (404, {"message": "Not Found"}))
+        status, body = route[0], route[1]
+        resp_headers = route[2] if len(route) > 2 else {}
+        return status, resp_headers, json.dumps(body).encode()
 
 
 def run(run_id: int, event: str = "push", number: int = 1, head_repo: str = REPO) -> dict:
@@ -253,6 +255,7 @@ def test_resolve_network_error_warns_and_exits_0(tmp_path, capsys):
 
     assert reference.main(["resolve"], env=env, fetch=broken) == 0
     assert outputs_of(env)["found"] == "false"
+    assert outputs_of(env)["status"] == "none-error"
     assert "no reference report found" in capsys.readouterr().out
 
 
@@ -494,6 +497,7 @@ def test_resolve_corrupt_release_asset_warns_and_exits_0(tmp_path, capsys):
     env = resolve_env(tmp_path, P11CA_BASELINE_SPEC="release")
     assert reference.main(["resolve"], env=env, fetch=fetch) == 0
     assert outputs_of(env)["found"] == "false"
+    assert outputs_of(env)["status"] == "none-error"
     assert "no reference report found" in capsys.readouterr().out
 
 
@@ -514,6 +518,7 @@ def test_identity_collision_is_no_reference(tmp_path, capsys):
     )
     assert reference.main(["resolve"], env=env, fetch=fake) == 0
     assert outputs_of(env)["found"] == "false"
+    assert outputs_of(env)["status"] == "none-error"
     out = capsys.readouterr().out
     assert "not unique" in out and "artifact-name" in out
     assert next(q for p, _, q in fake.calls if p == jobs_path(5))["filter"] == ["latest"]
@@ -529,3 +534,149 @@ def test_rerun_attempt_is_not_a_collision():
     )
     ref = reference.find_branch_reference(api, REPO, "ci.yml", "main", Matcher(prefix=PREFIX), 9)
     assert ref is not None and ref.artifact_name == PREFIX + "201"
+
+
+# --- reference status: why there is no usable reference (R1.4, R1.5) ------------------
+
+
+@pytest.mark.parametrize(
+    "runs", [{"workflow_runs": [run(6, number=6)]}, {"workflow_runs": []}],
+    ids=["trusted-run-without-artifacts", "no-trusted-runs"],
+)
+def test_status_first_run(tmp_path, runs):
+    env = resolve_env(tmp_path)
+    routes = {RUNS: (200, runs)}
+    if runs["workflow_runs"]:
+        routes[arts_path(6)] = (200, artifacts())
+    _, fake = api_for(routes)
+    assert reference.main(["resolve"], env=env, fetch=fake) == 0
+    out = outputs_of(env)
+    assert out["found"] == "false"
+    assert out["status"] == "none-first-run"
+
+
+def test_status_identity_changed(tmp_path):
+    env = resolve_env(tmp_path)
+    other_cfg = "pkcs11-check-build-linux-x64-ffffffff--6"
+    _, fake = api_for(
+        {
+            RUNS: (200, {"workflow_runs": [run(6, number=6)]}),
+            arts_path(6): (200, artifacts(other_cfg, "My-Explicit-Name")),
+        }
+    )
+    assert reference.main(["resolve"], env=env, fetch=fake) == 0
+    out = outputs_of(env)
+    assert out["found"] == "false"
+    assert out["status"] == "none-identity-changed"
+
+
+def test_status_no_permission_403(tmp_path):
+    env = resolve_env(tmp_path)
+    _, fake = api_for({RUNS: (403, {"message": "Resource not accessible by integration"})})
+    assert reference.main(["resolve"], env=env, fetch=fake) == 0
+    out = outputs_of(env)
+    assert out["found"] == "false"
+    assert out["status"] == "none-no-permission"
+
+
+@pytest.mark.parametrize("header", ["X-RateLimit-Remaining", "x-ratelimit-remaining"])
+def test_status_rate_limited_403_with_remaining_0(tmp_path, header):
+    env = resolve_env(tmp_path)
+    _, fake = api_for(
+        {RUNS: (403, {"message": "API rate limit exceeded"}, {header: "0"})}
+    )
+    assert reference.main(["resolve"], env=env, fetch=fake) == 0
+    out = outputs_of(env)
+    assert out["found"] == "false"
+    assert out["status"] == "none-rate-limited"
+
+
+def test_status_error_on_unexpected_exception(tmp_path):
+    env = resolve_env(tmp_path)
+
+    def broken(url, headers):
+        raise RuntimeError("IncompleteRead(0 bytes read)")
+
+    assert reference.main(["resolve"], env=env, fetch=broken) == 0
+    out = outputs_of(env)
+    assert out["found"] == "false"
+    assert out["status"] == "none-error"
+
+
+def test_status_first_run_with_exact_artifact_name(tmp_path):
+    # An explicit artifact-name has no <job>-<os>-<arch>-<cfg8> scheme, so a miss is
+    # first-run, never identity-changed, and the lookup probes no further.
+    env = resolve_env(tmp_path, P11CA_ARTIFACT_EXACT="My-Results", P11CA_IDENTITY="My-Results")
+    _, fake = api_for(
+        {
+            RUNS: (200, {"workflow_runs": [run(6, number=6)]}),
+            arts_path(6): (200, artifacts("My-Results-old", PREFIX + "6")),
+        }
+    )
+    assert reference.main(["resolve"], env=env, fetch=fake) == 0
+    assert outputs_of(env)["status"] == "none-first-run"
+    assert sum(1 for path, _, _ in fake.calls if path == arts_path(6)) == 1
+
+
+def test_status_first_run_release(tmp_path):
+    env = resolve_env(tmp_path, P11CA_BASELINE_SPEC="release")
+    _, fake = api_for({RELEASES: (200, []), f"/repos/{REPO}/tags": (200, [])})
+    assert reference.main(["resolve"], env=env, fetch=fake) == 0
+    assert outputs_of(env)["status"] == "none-first-run"
+
+
+def test_status_rate_limited_message_without_header(tmp_path):
+    env = resolve_env(tmp_path)
+    _, fake = api_for({RUNS: (403, {"message": "API rate limit exceeded for installation"})})
+    assert reference.main(["resolve"], env=env, fetch=fake) == 0
+    assert outputs_of(env)["status"] == "none-rate-limited"
+
+
+def test_resolve_found_writes_empty_status_for_report_to_decide(tmp_path):
+    env = resolve_env(tmp_path)
+    _, fake = api_for(
+        {
+            RUNS: (200, {"workflow_runs": [run(5, number=5)]}),
+            arts_path(5): (200, artifacts(PREFIX + "5")),
+        }
+    )
+    assert reference.main(["resolve"], env=env, fetch=fake) == 0
+    assert outputs_of(env)["status"] == ""
+
+
+def test_identity_changed_same_prefix_other_cfg8():
+    api, _ = api_for(
+        {arts_path(6): (200, artifacts("pkcs11-check-build-linux-x64-ffffffff--6"))}
+    )
+    assert reference.identity_changed(api, REPO, 6, IDENT) is True
+
+
+def test_identity_changed_same_identity_is_not_changed():
+    api, _ = api_for({arts_path(6): (200, artifacts(PREFIX + "6"))})
+    assert reference.identity_changed(api, REPO, 6, IDENT) is False
+
+
+def test_identity_changed_ignores_explicit_names():
+    api, _ = api_for({arts_path(6): (200, artifacts("My-Results", "other-explicit"))})
+    assert reference.identity_changed(api, REPO, 6, IDENT) is False
+
+
+@pytest.mark.parametrize("identity", ["My-Results", "a-0123abcd", "no-dashes", ""])
+def test_identity_changed_rejects_non_default_identities(identity):
+    api, fake = api_for({})
+    assert reference.identity_changed(api, REPO, 6, identity) is False
+    assert fake.calls == []
+
+
+def test_classify():
+    err = reference.ApiError
+    assert reference.classify(err(403, "Resource not accessible")) == "none-no-permission"
+    assert reference.classify(err(401, "Bad credentials")) == "none-no-permission"
+    assert reference.classify(err(403, "API rate limit exceeded")) == "none-rate-limited"
+    limited = err(403, "forbidden", {"X-RateLimit-Remaining": "0"})
+    assert reference.classify(limited) == "none-rate-limited"
+    assert reference.classify(err(429, "Too Many Requests")) == "none-rate-limited"
+    assert reference.classify(err(500, "boom")) == "none-error"
+    assert reference.classify(OSError("connection refused")) == "none-error"
+    assert reference.classify("token lacks actions: read (HTTP 403)") == "none-no-permission"
+    assert reference.classify("GitHub API rate limit reached") == "none-rate-limited"

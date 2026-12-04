@@ -781,3 +781,102 @@ def test_summary_missing_log_says_not_run(monkeypatch, tmp_path, capsys, content
     assert "**Failed in: install**" in text
     assert "did not run" in text
     assert "::error title=pkcs11-check install::" in capsys.readouterr().out
+
+
+# --- reference output: why there is (or is not) a usable reference (R1.4, R1.5) --------
+
+
+@pytest.mark.parametrize(
+    ("spec", "lookup", "mismatch", "baseline", "exit_code", "download", "want"),
+    [
+        ("", "", "", "", "", "", ""),
+        ("", "", "", "/b/results.json", "0", "", ""),
+        ("branch", "none-first-run", "", "", "", "", "none-first-run"),
+        ("branch", "none-identity-changed", "", "", "", "", "none-identity-changed"),
+        ("branch", "none-no-permission", "", "", "", "", "none-no-permission"),
+        ("branch", "none-rate-limited", "", "", "", "", "none-rate-limited"),
+        ("branch", "none-error", "", "", "", "", "none-error"),
+        ("branch", "", "different check", "/b", "1", "", "mismatch"),
+        ("branch", "", "", "/b/results.json", "0", "", "compared"),
+        ("branch", "", "", "/b/results.json", "1", "", "compared"),
+        ("branch", "", "", "", "", "failure", "unusable"),
+        ("branch", "", "", "/b/results.json", "2", "", "unusable"),
+        ("branch", "", "", "", "", "", "none-error"),
+    ],
+)
+def test_reference_status_table(spec, lookup, mismatch, baseline, exit_code, download, want):
+    assert report.reference_status(
+        spec=spec, lookup=lookup, mismatch=mismatch, baseline=baseline,
+        baseline_exit=exit_code, download=download,
+    ) == want
+
+
+def test_report_reference_compared_and_unusable(monkeypatch, tmp_path, write_run):
+    cases = [
+        ("compared", {"P11CA_BASELINE_EXIT": "0"}, "compared"),
+        ("unusable-download", {"P11CA_BASELINE": "", "P11CA_REFERENCE_DOWNLOAD": "failure"},
+         "unusable"),
+        ("unusable-invalid", {"P11CA_BASELINE_EXIT": "2"}, "unusable"),
+    ]
+    for name, extra, want in cases:
+        case = tmp_path / name
+        case.mkdir()
+        write_run(case, summary={"failed": 1, "total": 1})
+        env = {
+            "P11CA_EXIT_CODE": "1", "P11CA_BASELINE": str(case / "ref"),
+            "P11CA_BASELINE_EXIT": "0", "P11CA_BASELINE_SPEC": "branch",
+            "P11CA_REFERENCE_NOTE": "main run #6", "P11CA_REFERENCE_STATUS": "",
+        } | extra
+        out, _ = _env(monkeypatch, case, **env)
+        assert report.main(["summarize"]) == 0
+        assert _outputs(out)["reference"] == want, name
+
+
+def test_report_reference_passes_lookup_status_through(monkeypatch, tmp_path, write_run):
+    write_run(tmp_path, summary={"failed": 1, "total": 1})
+    out, _ = _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1", P11CA_BASELINE="",
+                  P11CA_BASELINE_SPEC="branch",
+                  P11CA_REFERENCE_NOTE="no reference (none found)",
+                  P11CA_REFERENCE_STATUS="none-first-run")
+    assert report.main(["summarize"]) == 0
+    assert _outputs(out)["reference"] == "none-first-run"
+
+
+def test_report_reference_mismatch(monkeypatch, tmp_path, write_run):
+    write_run(tmp_path, summary={"failed": 1, "total": 1})
+    (tmp_path / "identity.txt").write_text(
+        "identity=my-check\nconfig=11111111\n", encoding="utf-8")
+    base = tmp_path / "base"
+    base.mkdir()
+    (base / "identity.txt").write_text(
+        "identity=my-check\nconfig=22222222\n", encoding="utf-8")
+    out, _ = _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1",
+                  P11CA_BASELINE=str(base), P11CA_BASELINE_EXIT="1",
+                  P11CA_BASELINE_SPEC="branch", P11CA_REFERENCE_NOTE="main run #6",
+                  P11CA_REFERENCE_STATUS="")
+    assert report.main(["summarize"]) == 0
+    assert _outputs(out)["reference"] == "mismatch"
+
+
+def test_report_reference_empty_without_keyword_baseline(monkeypatch, tmp_path, write_run):
+    write_run(tmp_path, summary={"failed": 1, "total": 1})
+    out, _ = _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1",
+                  P11CA_BASELINE=str(tmp_path / "base.json"), P11CA_BASELINE_EXIT="0",
+                  P11CA_BASELINE_SPEC="")
+    assert report.main(["summarize"]) == 0
+    assert _outputs(out)["reference"] == ""
+
+
+def test_missing_actions_read_is_error_annotation_but_exit_0(
+    monkeypatch, tmp_path, write_run, capsys
+):
+    write_run(tmp_path, summary={"failed": 1, "total": 1})
+    out, _ = _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1", P11CA_BASELINE="",
+                  P11CA_BASELINE_SPEC="branch",
+                  P11CA_REFERENCE_NOTE="no reference (token lacks actions: read (HTTP 403))",
+                  P11CA_REFERENCE_STATUS="none-no-permission")
+    assert report.main(["summarize"]) == 0
+    assert _outputs(out)["reference"] == "none-no-permission"
+    err = capsys.readouterr().out
+    assert "::error title=pkcs11-check reference::" in err
+    assert "actions: read" in err
