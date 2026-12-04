@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import importlib.util
 import re
 import shutil
 import subprocess
 
 import pytest
 
+import vectors
 from conftest import ROOT
 
 yaml = pytest.importorskip("yaml")
@@ -146,10 +148,22 @@ def test_outputs():
     assert ACTION["outputs"]["vectors"]["value"] == want
 
 
+VECTOR_SOURCES = ["wycheproof", "cctv", "acvp", "x509-limbo"]
+
+needs_tool = pytest.mark.skipif(
+    importlib.util.find_spec("pkcs11_check") is None,
+    reason="pkcs11-check not installed",
+)
+
+
 def test_step_ids_in_order():
     ids = [step.get("id") for step in STEPS if step.get("id")]
     order = ["prepare", "pick-python", "py", "install-plan", "trestore", "install", "tsave",
-             "vplan", "vrestore", "vfetch", "vsave", "doctor", "test", "ref", "refdl",
+             "vplan",
+             "vrestore-wycheproof", "vrestore-cctv", "vrestore-acvp", "vrestore-x509-limbo",
+             "vfetch",
+             "vsave-wycheproof", "vsave-cctv", "vsave-acvp", "vsave-x509-limbo",
+             "doctor", "test", "ref", "refdl",
              "baseline", "report", "upload", "policy"]
     assert ids == [i for i in order if i in ids]
     assert {"prepare", "py", "install", "doctor", "test", "report", "upload", "policy"} <= set(ids)
@@ -188,20 +202,51 @@ def test_always_steps():
 
 def test_vector_cache_wiring():
     by_id = {s.get("id"): s for s in STEPS}
-    restore, fetch, save = by_id["vrestore"], by_id["vfetch"], by_id["vsave"]
-    assert restore["uses"].startswith("actions/cache/restore@")
-    assert save["uses"].startswith("actions/cache/save@")
-    for step in (restore, save):
-        assert step["with"]["path"] == "${{ steps.vplan.outputs.data-dir }}"
-        assert step["with"]["key"] == "${{ steps.vplan.outputs.key }}"
+    ids = [step.get("id") for step in STEPS]
     missing = ("==", [("ref", "steps.vplan.outputs.vectors"), ("lit", "missing")])
-    _assert_same_condition(restore["if"], missing)
-    _assert_same_condition(fetch["if"], missing)
-    _assert_same_condition(
-        save["if"], ("==", [("ref", "steps.vfetch.outputs.vectors"), ("lit", "fetched")])
-    )
-    # Concurrent legs race to save one key; losing that race must not fail the run.
-    assert save["continue-on-error"] is True
+    _assert_same_condition(by_id["vfetch"]["if"], missing)
+    for name in VECTOR_SOURCES:
+        restore, save = by_id[f"vrestore-{name}"], by_id[f"vsave-{name}"]
+        assert restore["uses"].startswith("actions/cache/restore@")
+        assert save["uses"].startswith("actions/cache/save@")
+        for step in (restore, save):
+            # Stable path: the restore target is the same data dir the run
+            # reads (doctor/test get it from the same output), so a cache hit
+            # lands exactly where the tool looks; per-source subdir keeps each
+            # source's entry valid independent of the others.
+            assert step["with"]["path"].splitlines() == [
+                "${{ steps.vplan.outputs.data-dir }}/" + name,
+                "${{ steps.vplan.outputs.data-dir }}/versions.json",
+            ]
+            assert step["with"]["key"] == (
+                "${{ fromJSON(steps.vplan.outputs.keys)['" + name + "'] }}"
+            )
+        requested = (
+            "==", [("ref", f"steps.vplan.outputs.requested-{name}"), ("lit", "true")],
+        )
+        _assert_same_condition(restore["if"], ("and", [missing, requested]))
+        _assert_same_condition(save["if"], ("and", [
+            ("==", [("ref", "steps.vfetch.outputs.vectors"), ("lit", "fetched")]),
+            requested,
+        ]))
+        # Concurrent legs race to save one key; losing that race must not
+        # fail the run.
+        assert save["continue-on-error"] is True
+        # Restores precede the fetch (which reports restored vs fetched from
+        # the post-restore tree); saves follow it.
+        assert ids.index(f"vrestore-{name}") < ids.index("vfetch") < ids.index(f"vsave-{name}")
+
+
+@needs_tool
+def test_vector_cache_pairs_match_manifest_sources():
+    # One restore+save pair per known source: when the tool's manifest grows,
+    # this fails visibly until action.yml gains the new source's steps.
+    names = vectors.known_sources(vectors.load_manifest(vectors.manifest_path()))
+    by_id = {step.get("id"): step for step in STEPS}
+    restores = sorted(i[len("vrestore-"):] for i in by_id if i.startswith("vrestore-"))
+    saves = sorted(i[len("vsave-"):] for i in by_id if i.startswith("vsave-"))
+    assert restores == sorted(names), "one restore step per manifest source"
+    assert saves == sorted(names), "one save step per manifest source"
 
 
 def test_doctor_and_test_see_the_vector_dir():

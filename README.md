@@ -384,10 +384,10 @@ checks whether the data directory already holds exactly the version the installe
 
 1. **present**: already current (a persistent `PKCS11_CHECK_DATA_DIR` on a self-hosted runner,
    or a second call in the same job). Nothing is downloaded.
-2. **restored**: an `actions/cache` entry keyed on OS, sources and the tool's vector pins.
+2. **restored**: one `actions/cache` entry per source, keyed on OS, source and the tool's pin for it.
 3. **fetched**: downloaded (with retries), then saved to the cache for later runs.
 
-A new pkcs11-check release that moves a pin changes the key, so stale vectors are never used.
+A new pkcs11-check release that moves a pin changes that source's key, so stale vectors are never used.
 No cache step is needed in your workflow. If a requested source is not visible to the run, the
 summary says so.
 
