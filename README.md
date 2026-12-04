@@ -361,6 +361,12 @@ The action tests a PKCS#11 module on the runner; the module may talk to a server
   - Runs create token objects; whether they are always cleaned up on shared tokens is tracked
     upstream ([pkcs11-check#141](https://github.com/mingulov/pkcs11-check/issues/141)).
 
+**Time limits:** a composite action cannot time out its own steps, so bound the run from the
+workflow: set `timeout-minutes` on the job, pass a per-test timeout with `--timeout` in
+`args` (seconds, 180 by default), and serialize runs against one server with a `concurrency`
+group whose `cancel-in-progress` is `false`, so queued runs wait their turn. Both HSM
+examples show the three together.
+
 ## Security
 
 - **PINs are environment, masked only from secrets.** The action passes `pin` and `so-pin`

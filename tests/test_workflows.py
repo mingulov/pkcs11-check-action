@@ -580,16 +580,45 @@ def test_readme_has_no_list_tests_dash_m():
     assert "list-tests -m" not in readme
 
 
-def test_self_hosted_example_bounds_time_and_concurrency():
-    text = (EXAMPLES / "self-hosted-hsm.yml").read_text(encoding="utf-8")
+@pytest.mark.parametrize(
+    "name,job_id,timeout,group",
+    [
+        ("self-hosted-hsm.yml", "hsm", 60, "hsm-${{ github.repository }}"),
+        ("network-hsm.yml", "nethsm", 30, "nethsm-${{ github.repository }}"),
+    ],
+)
+def test_hsm_examples_bound_time_and_concurrency(name, job_id, timeout, group):
+    # R2.5: a composite action cannot time out its own steps, so each HSM
+    # example bounds the job (timeout-minutes), serializes on the shared HSM
+    # (concurrency, queued not cancelled), and passes a per-test --timeout.
+    text = (EXAMPLES / name).read_text(encoding="utf-8")
     assert "so-pin" not in text
-    job = yaml.safe_load(text)["jobs"]["hsm"]
-    assert job["timeout-minutes"] == 60
-    assert job["concurrency"] == {
-        "group": "hsm-${{ github.repository }}",
-        "cancel-in-progress": False,
-    }
+    job = yaml.safe_load(text)["jobs"][job_id]
+    assert job["timeout-minutes"] == timeout
+    assert job["concurrency"] == {"group": group, "cancel-in-progress": False}
     assert job["environment"] == "hsm"
+    calls = [
+        step
+        for step in job["steps"]
+        if str(step.get("uses", "")).startswith("mingulov/pkcs11-check-action@")
+    ]
+    assert calls
+    assert any(
+        re.search(r"--timeout \d+", str(call.get("with", {}).get("args", "")))
+        for call in calls
+    )
+
+
+def test_readme_time_limits_note():
+    # R2.5: the note states all three bounds: the job timeout, the per-test
+    # timeout, and the per-HSM concurrency group.
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "**Time limits:**" in readme
+    note = readme.split("**Time limits:**", 1)[1].split("\n## ", 1)[0]
+    assert "composite action cannot time out" in note
+    assert "`timeout-minutes`" in note
+    assert "`--timeout`" in note and "per-test" in note
+    assert "`concurrency`" in note and "`cancel-in-progress`" in note
 
 
 def test_multi_os_example_pins_helper_by_sha():

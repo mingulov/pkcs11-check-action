@@ -2,7 +2,7 @@
 # GitHub service container, provisioned over its REST API; the client is Nitrokey's released
 # PKCS#11 module, downloaded and checked against its SHA-256.
 # For a real shared HSM: use a self-hosted runner that can reach it, keep passphrases in
-# secrets, pin the server certificate instead of danger_insecure_cert, add a workflow
+# secrets, pin the server certificate instead of danger_insecure_cert, keep a workflow
 # `concurrency` group per server, and see the README section "Remote and shared HSMs".
 name: pkcs11-check (network HSM)
 
@@ -17,7 +17,13 @@ permissions:
 jobs:
   nethsm:
     runs-on: ubuntu-24.04
+    # One run at a time against the shared HSM: queued runs wait their turn.
+    concurrency:
+      group: nethsm-${{ github.repository }}
+      cancel-in-progress: false
     timeout-minutes: 30
+    # Real servers keep credentials in the `hsm` environment's secrets.
+    environment: hsm
     services:
       nethsm:
         image: nitrokey/nethsm:testing-v5.1
@@ -89,4 +95,5 @@ jobs:
         with:
           module: ${{ runner.temp }}/nethsm-pkcs11.so
           pin: ${{ env.NETHSM_OPERATOR_PASS }} # the module logs in as the operator
+          args: --timeout 300 # per-test seconds; network round-trips are slower
           fail-on-findings: false # start report-only; gate once the findings are understood
