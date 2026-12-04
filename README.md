@@ -138,13 +138,16 @@ itself: the report of the **same check** from an earlier, trusted run.
 | `release:<glob>` | The same with your tag pattern, e.g. `release:engines-*` |
 
 - **Same check.** Every call has an `identity` output: job id, OS, architecture, a hash of the
-  module, slot, marker, match, args, fetch-data, whether an SO PIN is set, the matrix leg's
-  values and the call number. Default artifact names start with it
+  module (workspace and temp paths hashed relative to their roots, so another checkout of
+  the same module matches), slot, marker, match, args, fetch-data, whether an SO PIN is set,
+  the matrix leg's values and the call number. Default artifact names start with it
   (`pkcs11-check-<identity>--<run unique>`), so the reference is found by name. With an
-  explicit `artifact-name`, that name is the identity: keep it unique per matrix leg. Set
-  `artifact-name` yourself when checks differ only in ways the action cannot see: a reusable
-  workflow called several times, or calls that differ only in environment variables. If two
-  reports in the reference run share an identity, nothing is compared and a warning says so.
+  explicit `artifact-name`, that name is the identity: keep it unique per matrix leg — if the
+  named reference turns out to be from another leg or other inputs, nothing is compared and a
+  warning says so. Set `artifact-name` yourself when checks differ only in ways the action
+  cannot see: a reusable workflow called several times, or calls that differ only in
+  environment variables. If two reports in the reference run share an identity, nothing is
+  compared and a warning says so.
 - **Trusted runs only.** For `branch`, only `push`, `schedule` and `workflow_dispatch` runs of
   the same workflow file count, never pull requests or forks, and at most the last 10. For
   `release`, a report attached to the release (see [Release evidence](#release-evidence-attach))

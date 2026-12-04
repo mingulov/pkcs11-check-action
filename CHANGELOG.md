@@ -77,6 +77,10 @@ job; testing logic stays in the tool.
 - `fail-on-findings` gains `auto` (the new default): crashes, timeouts and lost evidence
   fail, while plain findings fail only as regressions against a baseline. `true` keeps
   failing on any finding.
+- Report identity is frozen: the module path is hashed relative to the workspace or temp
+  dir, explicit `artifact-name` values may only contain letters, digits, `.`, `_` and `-`,
+  and a reference report from another check (same name, different leg or inputs) is never
+  compared — findings then do not gate.
 
 ### Fixed
 
