@@ -45,6 +45,9 @@ jobs:
           pkcs11-check-version: "0.3.2"             # pinned: comparisons gate on one version
 ```
 
+Create a `TOKEN_PIN` repository secret holding `1234` (the setup step's user PIN) — without
+it the run is PIN-less and login-dependent tests skip.
+
 Why each line is there:
 
 - `permissions: contents: read` is enough because the job never writes to the repository.
