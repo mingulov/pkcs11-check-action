@@ -129,7 +129,7 @@ Known-answer suites additionally need their vectors via `fetch-data`.
 | `fail-on-findings` | `auto` | `auto` (default): crashes, timeouts and lost evidence fail; findings fail only as regressions against a baseline. `true`: any finding fails. `false`: findings never fail. Setup and usage errors always fail. |
 | `upload-artifacts` | `true` | `true` or `false`. |
 | `artifact-name` | `""` | Empty: a name unique per job, matrix leg and invocation. |
-| `pkcs11-check-version` | `latest` | A PyPI version such as `0.3.5` (the minimum supported), or `latest` for the newest `0.3.x`. Pin it for reproducible runs and when gating on a baseline. |
+| `pkcs11-check-version` | `latest` | A PyPI version such as `0.3.5` (the minimum supported), or `latest` for the newest `0.x` below `1.0`. Pin it for reproducible runs and when gating on a baseline. |
 | `python` | `""` | Path to a Python 3.12+ interpreter for the tool venv. Empty picks one automatically (see Where it runs). |
 | `cache` | `true` | Cache the tool venv across jobs. `false` still reuses it between calls in the same job. |
 
