@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import stat
 import subprocess
@@ -22,11 +23,11 @@ def key(**overrides) -> str:
     args = {
         "os": "Linux", "arch": "X64", "py_version": "3.13",
         "tool_spec": "pkcs11-check", "resolved_hash": "abc123",
-        "runner_temp": "/tmp/runner-temp",
+        "runner_temp": "/tmp/runner-temp", "base_prefix": "",
     } | overrides
     return toolcache.cache_key(
         args["os"], args["arch"], args["py_version"], args["tool_spec"],
-        args["resolved_hash"], args["runner_temp"],
+        args["resolved_hash"], args["runner_temp"], args["base_prefix"],
     )
 
 
@@ -44,7 +45,18 @@ def test_key_changes_with_tool_version():
 
 def test_key_changes_with_python_minor():
     assert key(py_version="3.12") != key(py_version="3.13")
-    assert key(py_version="3.13.1") == key(py_version="3.13.5")
+    # Patch sensitivity lives in the digest (test_key_changes_with_python_patch);
+    # the visible element stays major.minor.
+    assert "-py3.13-" in key(py_version="3.13.1")
+
+
+def test_key_changes_with_python_patch():
+    assert key(py_version="3.13.1") != key(py_version="3.13.2")
+
+
+def test_key_changes_with_base_prefix():
+    assert key(base_prefix="/opt/python/3.13.1") != key(
+        base_prefix="/opt/python/3.13.2")
 
 
 def test_key_changes_with_os_arch_and_resolved_hash():
@@ -54,12 +66,15 @@ def test_key_changes_with_os_arch_and_resolved_hash():
 
 
 def test_key_formula_is_pinned():
-    digest = hashlib.sha256(b"pkcs11-check==0.3.2deadbeef").hexdigest()[:16]
+    prefix = "/opt/hostedtoolcache/Python/3.13.2/x64"
+    digest = hashlib.sha256(
+        b"pkcs11-check==0.3.2deadbeef3.13.1" + prefix.encode()
+    ).hexdigest()[:16]
     temp = hashlib.sha256(b"/home/runner/work/_temp").hexdigest()[:8]
     assert key(
         os="Linux", arch="X64", py_version="3.13.1",
         tool_spec="pkcs11-check==0.3.2", resolved_hash="deadbeef",
-        runner_temp="/home/runner/work/_temp",
+        runner_temp="/home/runner/work/_temp", base_prefix=prefix,
     ) == f"p11ca-tool-linux-x64-py3.13-{digest}-{temp}"
 
 
@@ -252,13 +267,15 @@ def test_resolved_hash_fallback_is_spec_plus_date():
     assert version == ""
 
 
-def test_python_minor_from_interpreter():
-    assert toolcache.python_minor(sys.executable) == (
-        f"{sys.version_info[0]}.{sys.version_info[1]}"
-    )
+def test_python_version_from_interpreter():
+    assert toolcache.python_version(sys.executable) == sys.version
     with pytest.raises(RuntimeError):
-        toolcache.python_minor(
+        toolcache.python_version(
             "py", run=lambda *a, **k: subprocess.CompletedProcess(a, 1))
+    with pytest.raises(RuntimeError, match="cannot read"):
+        toolcache.python_version(
+            "py",
+            run=lambda *a, **k: subprocess.CompletedProcess(a, 0, stdout="garbage\n"))
 
 
 def test_check_cli(tmp_path, capsys):
@@ -283,7 +300,7 @@ def test_check_cli_floor_when_expected_empty(tmp_path):
 
 
 FAKE_PLAN_PY = """#!/bin/sh
-if [ "$1" = "-c" ]; then echo "3.13"; exit 0; fi
+if [ "$1" = "-c" ]; then echo "3.13.1 (fake)"; exit 0; fi
 if [ "$OLD_PIP" = 1 ]; then echo "no such option: --report" >&2; exit 2; fi
 prev=""
 for arg in "$@"; do
@@ -313,11 +330,12 @@ def test_plan_cli_end_to_end(tmp_path, monkeypatch):
         line.split("=", 1) for line in out.read_text(encoding="utf-8").splitlines())
     digest = hashlib.sha256(json.dumps(REPORT).encode()).hexdigest()
     temp = hashlib.sha256(b"/home/runner/work/_temp").hexdigest()[:8]
-    want_key = (
-        "p11ca-tool-linux-x64-py3.13-"
-        + hashlib.sha256(("pkcs11-check" + digest).encode()).hexdigest()[:16]
-        + f"-{temp}"
-    )
+    # plan runs in-process, so the key's base prefix is this interpreter's.
+    sha16 = hashlib.sha256(
+        ("pkcs11-check" + digest + "3.13.1 (fake)"
+         + os.path.realpath(sys.base_prefix)).encode()
+    ).hexdigest()[:16]
+    want_key = f"p11ca-tool-linux-x64-py3.13-{sha16}-{temp}"
     assert outputs == {"cache-key": want_key, "expected-version": "0.3.4"}
 
 

@@ -36,7 +36,12 @@ def tool_spec(version: str) -> str:
 
 
 def py_minor(version: str) -> str:
-    """'3.13.1' or 'Python 3.13.1' -> '3.13'; patch releases share a venv."""
+    """'3.13.1' or 'Python 3.13.1' -> '3.13': the visible key element only.
+
+    Patch releases do NOT share a cache key: the full version string feeds
+    the digest in cache_key(), so a patch bump moves the key even though the
+    visible py<maj.min> element stays the same.
+    """
     text = version.removeprefix("Python").strip()
     fields = text.split(".")
     if len(fields) >= 2 and MINOR_RE.fullmatch(f"{fields[0]}.{fields[1]}"):
@@ -56,16 +61,26 @@ def cache_key(
     tool_spec: str,
     resolved_hash: str,
     runner_temp: str = "",
+    base_prefix: str = "",
 ) -> str:
-    """p11ca-tool-<os>-<arch>-py<maj.min>-<sha256(spec + hash)[:16]>-<temp8>.
+    """p11ca-tool-<os>-<arch>-py<maj.min>-<sha16>-<temp8>.
 
-    The trailing element is sha256(RUNNER_TEMP)[:8]: venv entry points carry
-    absolute shebangs (an absolute path on Windows), so a cache restored
-    where RUNNER_TEMP differs holds a venv whose bin/pkcs11-check points at
-    a dead prefix. Keying the path hash keeps such a cache from restoring
-    onto the wrong directory; the hash is hex, so the key stays path-free.
+    The sha16 element is sha256(spec + hash + full version + base prefix)
+    [:16]: the full interpreter version string and the interpreter's real
+    (symlink-resolved) base prefix are hashed in so a patch bump or an
+    interpreter move changes the key — otherwise a restore would hit a stale
+    entry whose venv points at a dead interpreter, and the rebuild would try
+    to save under the same immutable key actions/cache already holds. The
+    visible py<maj.min> element stays major.minor only. The trailing element
+    is sha256(RUNNER_TEMP)[:8]: venv entry points carry absolute shebangs
+    (an absolute path on Windows), so a cache restored where RUNNER_TEMP
+    differs holds a venv whose bin/pkcs11-check points at a dead prefix.
+    Keying the path hash keeps such a cache from restoring onto the wrong
+    directory. Every hashed element lands as hex, so the key stays path-free.
     """
-    digest = hashlib.sha256((tool_spec + resolved_hash).encode("utf-8")).hexdigest()[:16]
+    digest = hashlib.sha256(
+        (tool_spec + resolved_hash + py_version + base_prefix).encode("utf-8")
+    ).hexdigest()[:16]
     temp = hashlib.sha256(runner_temp.encode("utf-8")).hexdigest()[:8]
     return (
         f"p11ca-tool-{_slug(os)}-{_slug(arch)}-py{py_minor(py_version)}"
@@ -216,23 +231,27 @@ def resolved_hash(
     return hashlib.sha256(report).hexdigest(), version or pinned
 
 
-def python_minor(
+def python_version(
     python: str, run: Callable[..., subprocess.CompletedProcess] = subprocess.run
 ) -> str:
-    """The interpreter's major.minor, e.g. '3.13'."""
+    """The interpreter's full version string (sys.version).
+
+    The whole string feeds the cache-key digest so a patch bump moves the
+    key; py_minor() derives the visible py<maj.min> element from it.
+    """
     try:
         proc = run(
-            [python, "-c",
-             "import sys; print(f'{sys.version_info[0]}.{sys.version_info[1]}')"],
+            [python, "-c", "import sys; print(sys.version)"],
             capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.SubprocessError) as exc:
         raise RuntimeError(f"cannot run {python}: {exc}") from exc
     if proc.returncode != 0:
         raise RuntimeError(f"cannot run {python}: {(proc.stderr or '').strip()}")
     try:
-        return py_minor(proc.stdout.strip())
+        py_minor(proc.stdout.strip())
     except ValueError as exc:
         raise RuntimeError(f"cannot read {python}'s version: {exc}") from exc
+    return proc.stdout.strip()
 
 
 def _write_outputs(env: Mapping[str, str], values: dict[str, str]) -> None:
@@ -256,14 +275,18 @@ def _plan(env: Mapping[str, str]) -> int:
         print(f"::error::{exc}", flush=True)
         return 2
     try:
-        minor = python_minor(python)
+        full_version = python_version(python)
     except RuntimeError as exc:
         print(f"::error::{exc}", flush=True)
         return 2
     digest, expected = resolved_hash(python, spec)
+    # plan runs ON the picked interpreter ("$P11CA_PY" ... toolcache.py plan),
+    # so in-process sys.base_prefix is that interpreter's base; realpath
+    # resolves symlinked installs (e.g. setup-python shims) to one spelling.
     key = cache_key(
         env.get("RUNNER_OS", "unknown"), env.get("RUNNER_ARCH", "unknown"),
-        minor, spec, digest, env.get("RUNNER_TEMP", ""))
+        full_version, spec, digest, env.get("RUNNER_TEMP", ""),
+        os.path.realpath(sys.base_prefix))
     _write_outputs(env, {"cache-key": key, "expected-version": expected})
     print(f"install-plan: key={key} expected-version={expected}", flush=True)
     return 0
