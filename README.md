@@ -419,6 +419,8 @@ fails verification is refetched, loudly — a `::warning::` names the source. Ca
 immutable once saved, so a failing entry cannot be replaced automatically: it refetches every run
 until the entry is deleted manually with the `gh cache delete <key>` command from the warning.
 This fail-safe loop is deliberate — a bad entry never silently poisons a run.
+A present source is verified before any fetch when the fetch runs (quiet refetch on
+failure); it is not re-checked when the whole plan is `present`.
 
 Threat model: verification stops accidental corruption, partial or mixed restores, pre-record
 entries, and naive tampering. It does not stop a record-aware cache poisoner: whoever can save

@@ -550,6 +550,31 @@ def _unverified_restored(
     ]
 
 
+def _unverified_present(
+    env: Mapping[str, str],
+    data_dir: Path,
+    sources: list[str],
+    stale: list[str],
+    manifest: Mapping[str, Mapping[str, object]],
+) -> list[str]:
+    """Fresh-by-pin present sources whose trees fail verification, in order.
+
+    Present means NOT restored this run: a persistent-dir tree that was
+    already there (possibly record-less after a crashed run, or locally
+    modified). Only consulted when a fetch already runs — the pure-present
+    fast path never verifies — and failures refetch quietly: a present tree
+    never came from the cache, so there is no entry to delete.
+    """
+    stale_set = set(stale)
+    return [
+        name
+        for name in sources
+        if name not in stale_set
+        and not _restored_this_run(env, name)
+        and not verify(data_dir, name, manifest)
+    ]
+
+
 def pristine_env(env: Mapping[str, str]) -> dict[str, str]:
     return {key: value for key, value in env.items() if key not in PRISTINE_DROP}
 
@@ -623,6 +648,12 @@ def _fetch(env: Mapping[str, str]) -> int:
     # re-check below is authoritative and warns), so the fast path still
     # returns early only when there is truly nothing to fetch.
     stale += _unverified_restored(env, data_dir, sources, stale, manifest)
+    if stale:
+        # A fetch will run, and the save step stores EVERY requested source:
+        # present sources must verify too, or a record-less or modified tree
+        # would be saved under the cache key. Quiet: present trees never came
+        # from the cache, so there is no entry to delete.
+        stale += _unverified_present(env, data_dir, sources, stale, manifest)
     if not stale:
         _write_outputs(env, {"vectors": "restored"})
         return 0
@@ -651,6 +682,10 @@ def _fetch(env: Mapping[str, str]) -> int:
                     flush=True,
                 )
                 stale.append(name)
+            if stale:
+                # A fetch runs: present sources verify quietly (same split as
+                # the pre-lock gate above — only restored failures warn).
+                stale += _unverified_present(env, data_dir, sources, stale, manifest)
             if not stale:
                 _write_outputs(env, {"vectors": "restored"})
                 return 0
@@ -658,11 +693,15 @@ def _fetch(env: Mapping[str, str]) -> int:
             for name in stale:
                 if name not in failed:
                     pin = str(manifest.get(name, {}).get("commit"))
-                    (data_dir / name / _PIN_FILENAME).write_text(pin, encoding="utf-8")
                     record = {"pin": pin, "tree": tree_hash(data_dir / name)}
+                    # Record BEFORE pin: a crash between the writes then leaves
+                    # no pin, which already counts as stale — never a pin
+                    # without a record. The record references the pin value,
+                    # known from the manifest before either write.
                     (data_dir / name / _TREE_FILENAME).write_text(
                         json.dumps(record, sort_keys=True), encoding="utf-8"
                     )
+                    (data_dir / name / _PIN_FILENAME).write_text(pin, encoding="utf-8")
             merge_restored_pins(data_dir, sources)
     except (TimeoutError, OSError) as exc:
         print(f"::error::fetch-data: {exc}", flush=True)

@@ -1194,6 +1194,51 @@ def test_record_less_restored_entry_warns_and_refetches(tmp_path, monkeypatch, c
 
 
 @needs_tool
+def test_present_pin_without_record_refetched_quietly_when_fetch_runs(
+    tmp_path, monkeypatch, capsys
+):
+    # Ruling T3-verify v2: a present source with a pin but no record (an
+    # earlier run died between the writes) is verified when a fetch runs for
+    # another source. It refetches QUIETLY — no warning, since it never came
+    # from the cache, so there is no entry to delete — and leaves a valid
+    # record behind, so the save step cannot persist the record-less tree.
+    manifest = vectors.load_manifest(vectors.manifest_path())
+    data = tmp_path / "data"
+    subdir = data / "cctv"
+    subdir.mkdir(parents=True)
+    (subdir / "cases.json").write_text('{"v": 1}', encoding="utf-8")
+    (subdir / ".p11ca-pin").write_text(manifest["cctv"]["commit"], encoding="utf-8")
+    assert not (subdir / ".p11ca-tree").exists()
+    # wycheproof is missing entirely, so the fetch runs. The fake tool
+    # materializes whichever source it is asked for and logs each call.
+    tool = tmp_path / "fake-tool"
+    tool.write_text(
+        "#!/usr/bin/env python3\n"
+        "import sys, pathlib\n"
+        "name, d = sys.argv[2], pathlib.Path(sys.argv[4])\n"
+        "(d / name).mkdir(parents=True, exist_ok=True)\n"
+        "(d / name / 'cases.json').write_text('{\"v\": 1}', encoding='utf-8')\n"
+        "open(d.parent / 'calls.log', 'a').write(name + '\\n')\n",
+        encoding="utf-8",
+    )
+    tool.chmod(tool.stat().st_mode | stat.S_IEXEC)
+    out = tmp_path / "out.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    monkeypatch.setenv("P11CA_BIN", str(tool))
+    monkeypatch.setenv("P11CA_SOURCES", "cctv wycheproof")
+    monkeypatch.setenv("P11CA_DATA_DIR", str(data))
+    assert vectors.main(["fetch"]) == 0
+    assert _outputs(out)["vectors"] == "fetched"
+    assert sorted((tmp_path / "calls.log").read_text(encoding="utf-8").splitlines()) == [
+        "cctv",
+        "wycheproof",
+    ]
+    assert vectors.verify(data, "cctv", manifest) is True
+    assert vectors.verify(data, "wycheproof", manifest) is True
+    assert "::warning::" not in capsys.readouterr().out
+
+
+@needs_tool
 @pytest.mark.parametrize("hit", ["false", "", None], ids=["false", "empty", "omitted"])
 def test_unrestored_source_skips_verification(tmp_path, monkeypatch, capsys, hit):
     # cache-hit false/empty/omitted skips verification: a tampered tree that
