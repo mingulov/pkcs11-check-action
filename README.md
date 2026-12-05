@@ -247,13 +247,14 @@ itself: the report of the **same check** from an earlier, trusted run.
   path: artifact pagination stops once 6 calls are spent (and after at most 5 artifact pages
   across the inspected runs). When something is found, exact names (which filter server-side
   with `?name=`; matches are still re-checked client-side) and matches on the first page
-  cost at most 4; a prefix match several pages deep costs the pages already spent to reach
-  it, plus one more when several matches need the jobs probe to tell re-run attempts apart.
+  cost at most 4, plus one more when several matches need the jobs probe to tell re-run
+  attempts apart; a prefix match several pages deep costs the pages already spent to
+  reach it.
   Resolving the default branch spends one call of the same budget when `baseline: branch`
   leaves the branch implicit outside a pull request (leaving fewer pages for artifact
   pagination). The identity-changed re-scan reuses the lookup's cached
-  responses and costs nothing new; release-asset downloads are bulk transfers and are not
-  counted. The lookup stops before its next call once the previous response's
+  responses and costs nothing new, except on runs the lookup never paged into (then it may
+  spend one call); release-asset downloads are bulk transfers and are not counted. The lookup stops before its next call once the previous response's
   `X-RateLimit-Remaining` drops below 100, reporting `none-rate-limited`.
 - **Permissions.** The job needs `permissions: actions: read` to list runs and download
   artifacts.
