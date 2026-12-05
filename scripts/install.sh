@@ -9,7 +9,8 @@
 # output is tee'd there and the exit status is preserved through PIPESTATUS.
 set -euo pipefail
 
-MIN_TOOL_VERSION=0.3.2
+MIN_TOOL_VERSION=0.3.5
+MAX_TOOL_VERSION_EXCL=0.4
 
 # version_lt A B: true when release A < release B, comparing leading numeric fields
 # ("0.3.3+main.abc" -> 0 3 3; missing fields count as 0). Bash 3.2 compatible.
@@ -37,15 +38,19 @@ main() {
 
   case "$version" in
     "" | latest)
-      spec=pkcs11-check
-      # The install-plan step resolved `latest` through a pip dry-run; empty
-      # when pip was too old to resolve, and then the gate below reuses any
-      # installed version at or above MIN_TOOL_VERSION (a pin always carries
-      # its pin, so empty expected happens only for latest-under-fallback).
+      # `latest` tracks the newest release from the floor below the next
+      # minor: a new tool minor may need an action change first, so users opt
+      # into it with an explicit pin instead of waking up to it. The
+      # install-plan step dry-runs this same spec (toolcache.py mirrors these
+      # bounds); the expectation is empty when pip was too old to resolve, and
+      # then the gate below reuses any installed version at or above
+      # MIN_TOOL_VERSION (a pin always carries its pin, so empty expected
+      # happens only for latest-under-fallback).
+      spec="pkcs11-check>=$MIN_TOOL_VERSION,<$MAX_TOOL_VERSION_EXCL"
       expected=${P11CA_EXPECTED_VERSION-}
       ;;
     *[!0-9A-Za-z.+!_-]*)
-      echo "::error::pkcs11-check-version must be 'latest' or a version such as 0.3.2, got '$version'"
+      echo "::error::pkcs11-check-version must be 'latest' or a version such as 0.3.5, got '$version'"
       exit 2
       ;;
     *)

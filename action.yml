@@ -117,7 +117,7 @@ outputs:
     description: "none (not requested), present (already current), restored (from cache), or fetched (downloaded)"
     value: ${{ steps.vfetch.outputs.vectors || steps.vplan.outputs.vectors || 'none' }}
   tool-version:
-    description: Installed pkcs11-check version, e.g. 0.3.2
+    description: Installed pkcs11-check version, e.g. 0.3.5
     value: ${{ steps.install.outputs.tool-version }}
   tool-reused:
     description: "true when this call reused the tool venv from an earlier call or the cache instead of installing it"

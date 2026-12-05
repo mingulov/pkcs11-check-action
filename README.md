@@ -44,7 +44,7 @@ jobs:
           module: /usr/lib/softhsm/libsofthsm2.so   # your .so / .dylib / .dll
           pin: ${{ secrets.TOKEN_PIN }}             # an unset secret is a PIN-less run
           baseline: branch                          # fail only on regressions
-          pkcs11-check-version: "0.3.2"             # pinned: comparisons gate on one version
+          pkcs11-check-version: "0.3.5"             # pinned: comparisons gate on one version
 ```
 
 Create a `TOKEN_PIN` repository secret holding `1234` (the setup step's user PIN) — without
@@ -59,7 +59,7 @@ Why each line is there:
 - `permissions: actions: read` lets `baseline: branch` download the target branch's report.
 - `baseline: branch` compares with the target branch, so the step fails only on regressions
   instead of on every finding.
-- `pkcs11-check-version: "0.3.2"` pins the tool, because a baseline from another tool
+- `pkcs11-check-version: "0.3.5"` pins the tool, because a baseline from another tool
   version is reported but never gates.
 - `pin: ${{ secrets.TOKEN_PIN }}` carries no fallback: an unset secret (or a fork pull
   request, which gets no secrets) is a PIN-less run, not a wrong-PIN login.
@@ -129,7 +129,7 @@ Known-answer suites additionally need their vectors via `fetch-data`.
 | `fail-on-findings` | `auto` | `auto` (default): crashes, timeouts and lost evidence fail; findings fail only as regressions against a baseline. `true`: any finding fails. `false`: findings never fail. Setup and usage errors always fail. |
 | `upload-artifacts` | `true` | `true` or `false`. |
 | `artifact-name` | `""` | Empty: a name unique per job, matrix leg and invocation. |
-| `pkcs11-check-version` | `latest` | A PyPI version such as `0.3.2` (the minimum supported). Pin it for reproducible runs and when gating on a baseline. |
+| `pkcs11-check-version` | `latest` | A PyPI version such as `0.3.5` (the minimum supported), or `latest` for the newest `0.3.x`. Pin it for reproducible runs and when gating on a baseline. |
 | `python` | `""` | Path to a Python 3.12+ interpreter for the tool venv. Empty picks one automatically (see Where it runs). |
 | `cache` | `true` | Cache the tool venv across jobs. `false` still reuses it between calls in the same job. |
 
@@ -578,7 +578,11 @@ The public interface is the inputs, the outputs, the artifact names and the
 identity format. Removing or renaming any of them needs a major version;
 deprecations warn for at least one minor release. `v1` moves to each `v1.x.y`.
 
-- **Minimum pkcs11-check: 0.3.2.** An older version fails the install step with a clear error.
+- **Minimum pkcs11-check: 0.3.5.** An older version fails the install step with a clear error.
+- **`latest` means the newest 0.3.x, never 0.4.** It installs `pkcs11-check>=0.3.5,<0.4`:
+  a new tool minor can need an action change first, so it stays an explicit opt-in (pin
+  `pkcs11-check-version: "0.4.x"`) instead of a surprise. An explicit pin above the cap is
+  always allowed.
 - **Early warning.** A weekly [canary](.github/workflows/tool-canary.yml) runs this action
   against pkcs11-check `main`, so a tool change that needs an action change is caught before
   the tool is released.
