@@ -8,11 +8,13 @@ cache keys and the freshness check read the installed tool's own pin manifest
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import re
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import threading
@@ -414,6 +416,117 @@ def stale_sources(
     return stale
 
 
+# Name of the tree record _fetch writes into every downloaded source dir,
+# next to the pin record: {"pin": <manifest pin>, "tree": <tree_hash hex>}.
+# It travels with the cache entry (the whole subdir is cached), so a restored
+# entry carries proof of what the tree looked like when the tool wrote it.
+_TREE_FILENAME = ".p11ca-tree"
+
+
+def _hash_file(path: Path) -> tuple[bytes, int]:
+    """(SHA-256 digest, size) of one file, streamed so large trees stay cheap."""
+    digest = hashlib.sha256()
+    size = 0
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(chunk)
+            size += len(chunk)
+    return digest.digest(), size
+
+
+def tree_hash(root: Path) -> str:
+    """Canonical digest of a source tree: sorted paths, sizes, content hashes.
+
+    Each regular file contributes its posix relative path (length-prefixed, so
+    no two listings frame alike), its size, and the SHA-256 of its contents;
+    the entries are sorted and hashed together. Symlinks are hashed by their
+    target path, never followed (vectors are regular files in practice, and
+    following could escape the subdir and break determinism). Our own
+    sidecars (.p11ca-pin, .p11ca-tree) are excluded — they are ours, not the
+    tool's — as is anything neither a regular file nor a symlink.
+    """
+    entries: list[tuple[bytes, int, bytes]] = []
+    for dirpath, _dirnames, filenames in os.walk(root):
+        for filename in filenames:
+            path = Path(dirpath) / filename
+            rel = path.relative_to(root).as_posix()
+            if "/" not in rel and filename in (_PIN_FILENAME, _TREE_FILENAME):
+                continue
+            rel_bytes = rel.encode("utf-8", "surrogateescape")
+            if path.is_symlink():
+                target = os.readlink(path).encode("utf-8", "surrogateescape")
+                marker = b"link\x00" + target
+                entries.append((rel_bytes, len(marker), hashlib.sha256(marker).digest()))
+                continue
+            if not path.is_file():
+                continue
+            digest, size = _hash_file(path)
+            entries.append((rel_bytes, size, digest))
+    state = hashlib.sha256()
+    for rel_bytes, size, digest in sorted(entries):
+        state.update(struct.pack(">Q", len(rel_bytes)))
+        state.update(rel_bytes)
+        state.update(struct.pack(">Q", size))
+        state.update(digest)
+    return state.hexdigest()
+
+
+def verify(
+    data_dir: Path, source: str, manifest: Mapping[str, Mapping[str, object]]
+) -> bool:
+    """True when the restored source still matches its fetch-time record.
+
+    The record exists and parses, its pin equals the manifest pin, and the
+    canonical tree hash matches. A missing or corrupt record fails closed
+    (False: refetch once, self-healing) — never a crash, never grandfathered.
+    """
+    pinned = manifest.get(source, {}).get("commit")
+    if not pinned:
+        return False
+    try:
+        record = json.loads(
+            (data_dir / source / _TREE_FILENAME).read_text(encoding="utf-8")
+        )
+    except (OSError, ValueError):
+        return False
+    if not isinstance(record, dict):
+        return False
+    if record.get("pin") != pinned:
+        return False
+    tree = record.get("tree")
+    if not isinstance(tree, str) or not tree:
+        return False
+    try:
+        current = tree_hash(data_dir / source)
+    except OSError:
+        return False
+    return tree == current
+
+
+def _restored_this_run(env: Mapping[str, str], source: str) -> bool:
+    """Whether this source's cache entry was restored earlier in this run."""
+    key = "P11CA_RESTORED_" + source.upper().replace("-", "_")
+    return env.get(key, "") == "true"
+
+
+def _unverified_restored(
+    env: Mapping[str, str],
+    data_dir: Path,
+    sources: list[str],
+    stale: list[str],
+    manifest: Mapping[str, Mapping[str, object]],
+) -> list[str]:
+    """Fresh-by-pin restored sources whose trees fail verification, in order."""
+    stale_set = set(stale)
+    return [
+        name
+        for name in sources
+        if name not in stale_set
+        and _restored_this_run(env, name)
+        and not verify(data_dir, name, manifest)
+    ]
+
+
 def pristine_env(env: Mapping[str, str]) -> dict[str, str]:
     return {key: value for key, value in env.items() if key not in PRISTINE_DROP}
 
@@ -483,6 +596,10 @@ def _fetch(env: Mapping[str, str]) -> int:
     data_dir = Path(env.get("P11CA_DATA_DIR", ""))
     merge_restored_pins(data_dir, sources)
     stale = stale_sources(data_dir, sources, manifest)
+    # Restored entries must also verify: a quiet gate here (the under-lock
+    # re-check below is authoritative and warns), so the fast path still
+    # returns early only when there is truly nothing to fetch.
+    stale += _unverified_restored(env, data_dir, sources, stale, manifest)
     if not stale:
         _write_outputs(env, {"vectors": "restored"})
         return 0
@@ -494,14 +611,24 @@ def _fetch(env: Mapping[str, str]) -> int:
             # reports restored (nothing new to save) rather than fetched.
             merge_restored_pins(data_dir, sources)
             stale = stale_sources(data_dir, sources, manifest)
+            for name in _unverified_restored(env, data_dir, sources, stale, manifest):
+                print(
+                    f"::warning::vectors: {name} failed verification after "
+                    "restore; refetching",
+                    flush=True,
+                )
+                stale.append(name)
             if not stale:
                 _write_outputs(env, {"vectors": "restored"})
                 return 0
             failed = fetch_sources(env.get("P11CA_BIN", "pkcs11-check"), stale, data_dir)
             for name in stale:
                 if name not in failed:
-                    (data_dir / name / _PIN_FILENAME).write_text(
-                        str(manifest.get(name, {}).get("commit")), encoding="utf-8"
+                    pin = str(manifest.get(name, {}).get("commit"))
+                    (data_dir / name / _PIN_FILENAME).write_text(pin, encoding="utf-8")
+                    record = {"pin": pin, "tree": tree_hash(data_dir / name)}
+                    (data_dir / name / _TREE_FILENAME).write_text(
+                        json.dumps(record, sort_keys=True), encoding="utf-8"
                     )
             merge_restored_pins(data_dir, sources)
     except (TimeoutError, OSError) as exc:

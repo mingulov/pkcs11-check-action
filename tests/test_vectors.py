@@ -877,3 +877,97 @@ def test_main_plan_unknown_source_non_ascii_cp1252(tmp_path):
                           capture_output=True, check=False)
     assert proc.returncode == 2, proc.stderr.decode("utf-8", "replace")
     assert "::error::fetch-data" in proc.stdout.decode("utf-8")
+
+
+def test_verify_uses_manifest_hashes(tmp_path):
+    """verify() honors the manifest pin AND the fetch-time tree record.
+
+    The name is plan-literal; the design follows Ruling T3-verify
+    (2026-12-05-phase3-scale-and-supply-chain/progress.md): the manifest's
+    archive_sha256 covers the upstream zip, so it cannot verify extracted
+    files without re-downloading and reconstituting the archive — and the
+    manifest carries no per-file hashes. verify() therefore checks the
+    manifest pin plus a canonical tree hash recorded at fetch time: pin
+    mismatch, tree mismatch, and missing/corrupt records all fail closed
+    (refetch once, self-healing), never crash, never grandfather.
+    """
+    manifest = {"cctv": {"commit": "abc"}}
+    data = tmp_path / "data"
+    subdir = data / "cctv"
+    nested = subdir / "nested"
+    nested.mkdir(parents=True)
+    (subdir / "cases.json").write_text('{"v": 1}', encoding="utf-8")
+    (nested / "more.json").write_text("[1, 2]", encoding="utf-8")
+
+    def write_record(pin, tree):
+        (subdir / ".p11ca-tree").write_text(
+            json.dumps({"pin": pin, "tree": tree}, sort_keys=True), encoding="utf-8"
+        )
+
+    # Missing record -> False (old record-less entries refetch once, then heal).
+    assert vectors.verify(data, "cctv", manifest) is False
+    # Both match -> True.
+    write_record("abc", vectors.tree_hash(subdir))
+    assert vectors.verify(data, "cctv", manifest) is True
+    # Pin moved -> False (re-download under the new pin).
+    write_record("moved", vectors.tree_hash(subdir))
+    assert vectors.verify(data, "cctv", manifest) is False
+    # Tree tampered after the record was written -> False.
+    write_record("abc", vectors.tree_hash(subdir))
+    (subdir / "cases.json").write_text('{"v": "tampered"}', encoding="utf-8")
+    assert vectors.verify(data, "cctv", manifest) is False
+    # Corrupt record -> False (fail-safe toward refetch, never a crash).
+    (subdir / ".p11ca-tree").write_text("{not json", encoding="utf-8")
+    assert vectors.verify(data, "cctv", manifest) is False
+    # Well-formed JSON of the wrong shape -> False.
+    (subdir / ".p11ca-tree").write_text("[]", encoding="utf-8")
+    assert vectors.verify(data, "cctv", manifest) is False
+
+
+@needs_tool
+def test_tampered_source_refetched_others_kept(tmp_path, monkeypatch, capsys):
+    # Review Focus 4: two sources restored this run, one file tampered in one
+    # -> that source is refetched (the tool runs for it), the other is kept
+    # (no tool run touches it).
+    manifest = vectors.load_manifest(vectors.manifest_path())
+    data = tmp_path / "data"
+    for name in ("cctv", "wycheproof"):
+        subdir = data / name
+        subdir.mkdir(parents=True)
+        (subdir / "cases.json").write_text('{"v": 1}', encoding="utf-8")
+        (subdir / ".p11ca-pin").write_text(manifest[name]["commit"], encoding="utf-8")
+        (subdir / ".p11ca-tree").write_text(
+            json.dumps(
+                {"pin": manifest[name]["commit"], "tree": vectors.tree_hash(subdir)},
+                sort_keys=True,
+            ),
+            encoding="utf-8",
+        )
+    kept_record = (data / "wycheproof" / ".p11ca-tree").read_text(encoding="utf-8")
+    (data / "cctv" / "cases.json").write_text('{"v": "tampered"}', encoding="utf-8")
+    tool = tmp_path / "fake-tool"
+    tool.write_text(
+        "#!/usr/bin/env python3\n"
+        "import sys, pathlib\n"
+        "name, d = sys.argv[2], pathlib.Path(sys.argv[4])\n"
+        "(d / name / 'cases.json').write_text('{\"v\": 1}', encoding='utf-8')\n"
+        "open(d.parent / 'calls.log', 'a').write(name + '\\n')\n",
+        encoding="utf-8",
+    )
+    tool.chmod(tool.stat().st_mode | stat.S_IEXEC)
+    out = tmp_path / "out.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    monkeypatch.setenv("P11CA_BIN", str(tool))
+    monkeypatch.setenv("P11CA_SOURCES", "cctv wycheproof")
+    monkeypatch.setenv("P11CA_DATA_DIR", str(data))
+    monkeypatch.setenv("P11CA_RESTORED_CCTV", "true")
+    monkeypatch.setenv("P11CA_RESTORED_WYCHEPROOF", "true")
+    assert vectors.main(["fetch"]) == 0
+    assert _outputs(out)["vectors"] == "fetched"
+    assert (tmp_path / "calls.log").read_text(encoding="utf-8") == "cctv\n"
+    assert (data / "wycheproof" / "cases.json").read_text(encoding="utf-8") == '{"v": 1}'
+    assert (data / "wycheproof" / ".p11ca-tree").read_text(encoding="utf-8") == kept_record
+    assert vectors.verify(data, "cctv", manifest) is True
+    announced = capsys.readouterr().out
+    assert "::warning::" in announced and "cctv" in announced
+    assert "wycheproof" not in announced
