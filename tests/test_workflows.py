@@ -195,13 +195,18 @@ def test_scheduled_reference_must_compare():
 
 
 def test_reference_output_compared_on_schedule_and_dispatch():
-    # On schedule and workflow_dispatch the own-branch call must resolve its reference to
-    # a comparison, not merely to a non-gating result.
+    # On schedule and on main-branch workflow_dispatch the own-branch call must resolve
+    # its reference to a comparison, not merely to a non-gating result. A first dispatch
+    # on a branch cannot have priors (push never triggers there; PR runs are untrusted),
+    # so none-first-run is correct off-main and the assert skips there. Schedule always
+    # runs on the default branch, so it asserts unconditionally.
     job = _load("ci.yml")["jobs"]["reference"]
     step = next(s for s in job["steps"] if "OWN_REF" in (s.get("env") or {}))
     assert step["env"]["OWN_REF"] == "${{ steps.own.outputs.reference }}"
     assert "schedule" in step["run"] and "workflow_dispatch" in step["run"]
     assert "OWN_REF" in step["run"] and "compared" in step["run"]
+    assert step["env"]["OWN_REF_NAME"] == "${{ github.ref_name }}"
+    assert re.search(r'\[ "\$OWN_REF_NAME" != main \]', step["run"])
 
 
 def test_reference_find_step_retries():
@@ -827,9 +832,30 @@ def test_ci_has_container_legs():
     bare = doc["jobs"]["no-toolcache"]
     assert bare["runs-on"] == "ubuntu-24.04"
     assert bare["if"] == gated
-    assert bare["env"]["RUNNER_TOOL_CACHE"] == "/tmp/p11ca-empty-toolcache"
+    # Step-scoped override: a job-level RUNNER_TOOL_CACHE leaked into runner
+    # machinery, which populated the fake dir before the action ran. Checkout,
+    # venv setup, and token init see the real cache; exactly the precondition,
+    # action, and assert steps carry the fake value, and the caller-step env
+    # propagates it into the composite internals.
+    job_env = bare.get("env") or {}
+    assert "RUNNER_TOOL_CACHE" not in job_env
+    assert "RUNNER_TEMP" not in job_env
+    scoped = {
+        "Create the empty tool cache (precondition)",
+        "Run this action with an explicit python",
+        "Assert result and the explicit python",
+    }
+    assert scoped <= {s.get("name") for s in bare["steps"]}
+    for step in bare["steps"]:
+        if step.get("name") in scoped:
+            assert (step.get("env") or {}).get("RUNNER_TOOL_CACHE") == (
+                "/tmp/p11ca-empty-toolcache"
+            ), step.get("name")
+        else:
+            assert "RUNNER_TOOL_CACHE" not in (step.get("env") or {}), step.get("name")
     calls = [s for s in bare["steps"] if s.get("uses") == "./"]
     assert len(calls) == 1
+    assert calls[0].get("name") == "Run this action with an explicit python"
     assert calls[0]["with"]["python"] == "/usr/bin/python3"
     # The empty dir is real: created before the action runs, asserted to exist
     # and be empty as a precondition, and asserted still empty after the run.

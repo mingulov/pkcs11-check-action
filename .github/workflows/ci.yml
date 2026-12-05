@@ -575,6 +575,7 @@ jobs:
           OWN_REG: ${{ steps.own.outputs.regressions }}
           OWN_REF: ${{ steps.own.outputs.reference }}
           OWN_EVENT: ${{ github.event_name }}
+          OWN_REF_NAME: ${{ github.ref_name }}
           PRODUCED: ${{ steps.producer.outputs.artifact-name }}
           IDENTITY: ${{ steps.producer.outputs.identity }}
           FOUND: ${{ steps.find.outputs.artifact-name }}
@@ -601,10 +602,15 @@ jobs:
             exit 1
           fi
           # On schedule and workflow_dispatch the own-branch reference must resolve to a
-          # comparison, not merely to a non-gating result.
+          # comparison, not merely to a non-gating result — except a first dispatch on a
+          # branch, which cannot have priors (push never triggers there; PR runs are
+          # untrusted), so none-first-run is correct off-main. Schedule always runs on
+          # the default branch, so it asserts unconditionally.
           case "$OWN_EVENT" in
             schedule | workflow_dispatch)
-              if [ "$OWN_REF" != compared ]; then
+              if [ "$OWN_EVENT" = workflow_dispatch ] && [ "$OWN_REF_NAME" != main ]; then
+                echo "off-main dispatch ($OWN_REF_NAME): no priors can exist, skipping must-compare check"
+              elif [ "$OWN_REF" != compared ]; then
                 echo "::error::on $OWN_EVENT the own-branch reference must compare (reference='$OWN_REF')"
                 exit 1
               fi
@@ -944,13 +950,13 @@ jobs:
     name: Bare runner without a tool cache
     runs-on: ubuntu-24.04
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    env:
-      RUNNER_TOOL_CACHE: /tmp/p11ca-empty-toolcache
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Create the empty tool cache (precondition)
+        env:
+          RUNNER_TOOL_CACHE: /tmp/p11ca-empty-toolcache
         run: |
           mkdir -p "$RUNNER_TOOL_CACHE"
           test -d "$RUNNER_TOOL_CACHE" || { echo "::error::tool cache dir was not created"; exit 1; }
@@ -970,6 +976,8 @@ jobs:
       - name: Run this action with an explicit python
         id: run
         uses: ./
+        env:
+          RUNNER_TOOL_CACHE: /tmp/p11ca-empty-toolcache
         with:
           module: /usr/lib/softhsm/libsofthsm2.so
           python: /usr/bin/python3
@@ -978,6 +986,7 @@ jobs:
         env:
           RESULT: ${{ steps.run.outputs.result }}
           TOTAL: ${{ steps.run.outputs.total }}
+          RUNNER_TOOL_CACHE: /tmp/p11ca-empty-toolcache
         run: |
           test "$RESULT" = pass || { echo "::error::expected result=pass, got '$RESULT'"; exit 1; }
           test "${TOTAL:-0}" -gt 0 || { echo "::error::no tests ran (total=$TOTAL)"; exit 1; }
