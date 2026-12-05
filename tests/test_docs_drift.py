@@ -259,6 +259,39 @@ def test_readme_where_it_runs_covers_runners():
     assert "untested" in section  # the reason GHES is unsupported
 
 
+def _emitted_vectors_values() -> set[str]:
+    """Values the code can emit for the `vectors` output.
+
+    vplan/vfetch write ``vectors: <value>`` in scripts/vectors.py (vfetch
+    writes nothing when the download fails, so the output falls back to
+    vplan's ``missing``); the action output falls back to ``none`` when
+    neither step ran (the ``|| 'none'`` in the output value expression).
+    """
+    emitted = set()
+    source = (ROOT / "scripts" / "vectors.py").read_text(encoding="utf-8")
+    for line in source.splitlines():
+        if '"vectors"' not in line or ":" not in line:
+            continue
+        for single, double in re.findall(r"'([a-z]+)'|\"([a-z]+)\"", line.split(":", 1)[1]):
+            emitted.add(single or double)
+    value_expr = MAIN["outputs"]["vectors"]["value"]
+    emitted.update(re.findall(r"'([a-z]+)'", value_expr))
+    assert {"none", "present", "restored", "fetched", "missing"} <= emitted, (
+        f"vectors emission extraction is stale, found only {sorted(emitted)}"
+    )
+    return emitted
+
+
+def test_vectors_output_description_names_every_emitted_value():
+    description = MAIN["outputs"]["vectors"]["description"]
+    missing = [
+        value
+        for value in sorted(_emitted_vectors_values())
+        if not re.search(rf"\b{re.escape(value)}\b", description)
+    ]
+    assert not missing, f"vectors description omits emitted value(s) {missing}: {description!r}"
+
+
 def test_table_parser_handles_escaped_pipes():
     assert _split_table_row("| `a` | x\\|y | z |") == ["`a`", "x|y", "z"]
     assert _split_table_row("| `a|b` | c |") == ["`a", "b`", "c"]

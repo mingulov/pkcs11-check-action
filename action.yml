@@ -114,7 +114,7 @@ outputs:
     description: "true or false against baseline; empty without baseline or when the comparison was invalid"
     value: ${{ steps.report.outputs.regressions }}
   vectors:
-    description: "none (not requested), present (already current), restored (from cache), or fetched (downloaded)"
+    description: "none (not requested), present (already current), restored (from cache), fetched (downloaded), or missing (download failed; the step fails)"
     value: ${{ steps.vfetch.outputs.vectors || steps.vplan.outputs.vectors || 'none' }}
   tool-version:
     description: Installed pkcs11-check version, e.g. 0.3.5
