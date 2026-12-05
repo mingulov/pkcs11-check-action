@@ -959,6 +959,8 @@ jobs:
           RUNNER_TOOL_CACHE: /tmp/p11ca-empty-toolcache
         run: |
           [ -n "${RUNNER_TOOL_CACHE-}" ] || { echo "::error::RUNNER_TOOL_CACHE is not set"; exit 1; }
+          [ "$RUNNER_TOOL_CACHE" = /tmp/p11ca-empty-toolcache ] || { echo "::error::RUNNER_TOOL_CACHE was overridden (got '$RUNNER_TOOL_CACHE')"; exit 1; }
+          echo "effective tool cache: $RUNNER_TOOL_CACHE"
           ls -la "$RUNNER_TOOL_CACHE" 2>/dev/null || true
           rm -rf "$RUNNER_TOOL_CACHE"
           mkdir -p "$RUNNER_TOOL_CACHE"
