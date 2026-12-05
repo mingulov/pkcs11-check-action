@@ -873,9 +873,10 @@ def test_provider_matrix_rollup_job():
 
 
 def test_rollup_mismatch_detector_fails_closed():
-    # I3: a failure BEFORE the action step uploads nothing and stays
-    # invisible. When the legs failed but the visible rollup is pass, the
-    # evidence is incomplete → fail closed.
+    # I3: legs run with fail-on-findings: false, so a failure outside the
+    # action step (before it, uploading nothing, or a later assert) stays
+    # invisible to the rollup. When the legs failed but the visible rollup
+    # is pass, the evidence is incomplete → fail closed.
     job = _load("provider-matrix.yml")["jobs"]["rollup"]
     steps = job["steps"]
     (roll,) = [s for s in steps if s.get("uses") == "./rollup"]
@@ -886,6 +887,6 @@ def test_rollup_mismatch_detector_fails_closed():
         "${{ needs.provider.result == 'failure' "
         "&& steps.rollup.outputs.worst == 'pass' }}"
     )
-    assert "a failed leg uploaded nothing" in detector["run"]
+    assert "failed outside what the rollup table shows" in detector["run"]
     assert "::error::" in detector["run"]
     assert "exit 1" in detector["run"]

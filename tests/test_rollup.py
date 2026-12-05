@@ -190,6 +190,31 @@ def test_rollup_root_leg_without_identity_is_single(tmp_path):
     assert legs[0]["verdict"] == "pass"
 
 
+def test_rollup_root_leg_ignores_subdirs(tmp_path):
+    # A root leg means exactly one artifact matched, so no other legs can
+    # exist: a stray subdir inside the root is ignored, not a second row.
+    root = tmp_path / "dl"
+    root.mkdir()
+    (root / "verdict.json").write_text(
+        json.dumps({"code": 0, "message": "clean", "reference": "compared"}),
+        encoding="utf-8",
+    )
+    (root / "results.json").write_text(
+        json.dumps(
+            {
+                "summary": {"passed": 1, "failed": 0, "crashed": 0, "total": 1},
+                "units": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (root / "identity.txt").write_text("identity=sole-leg\n", encoding="utf-8")
+    (root / "stray-subdir").mkdir()
+    assert rollup.main(_env(tmp_path, root)) == 0
+    (record,) = json.loads(_outputs(tmp_path)["legs"])
+    assert record["name"] == "sole-leg"
+
+
 @pytest.mark.parametrize("verdict", [None, [], {"message": "no code here"}])
 def test_rollup_results_without_verdict_is_error(tmp_path, verdict):
     # I2a: results.json present but verdict.json missing/invalid — evidence
