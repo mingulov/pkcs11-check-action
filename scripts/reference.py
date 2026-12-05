@@ -33,6 +33,7 @@ TRUSTED_EVENTS = frozenset({"push", "schedule", "workflow_dispatch"})
 TAG_EVENTS = frozenset({"push", "release", "workflow_dispatch"})
 MAX_RUNS = 3
 MAX_ARTIFACT_PAGES = 5  # artifact-list pages per lookup, across all inspected runs
+MAX_LOOKUP_CALLS = 6  # real GETs per lookup; pagination stops once these are spent
 RATE_LIMIT_FLOOR = 100  # stop before the next call once Remaining drops below this
 MAX_UNPACKED = 1 << 30  # a report archive larger than 1 GiB unpacked is refused
 
@@ -203,7 +204,10 @@ def _newest_match(api: GitHubApi, repo: str, run_id: int, match: Matcher) -> str
         params["name"] = match.exact
     url = api.base_url + f"/repos/{repo}/actions/runs/{run_id}/artifacts?" + urlencode(params)
     hits: list = []
-    while url and api._artifact_pages < MAX_ARTIFACT_PAGES:
+    # The release/tags paths spend list calls before any run is inspected, so the
+    # page cap alone cannot bound them: stop following `next` once the lookup's
+    # call budget is spent (later runs then get zero pages, zero calls).
+    while url and api._artifact_pages < MAX_ARTIFACT_PAGES and api.calls < MAX_LOOKUP_CALLS:
         api._artifact_pages += 1
         listing, headers = api.get_url(url)
         hits.extend(

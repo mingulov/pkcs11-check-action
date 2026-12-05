@@ -432,10 +432,10 @@ def test_summary_names_the_reference():
 
 def test_summary_reference_missing():
     text = report.build_summary(_ctx(
-        baseline_spec="branch", reference_note="no reference (none in the last 10 trusted runs)",
+        baseline_spec="branch", reference_note="no reference (none in the last 3 trusted runs)",
     ))
     assert "### Baseline comparison" in text
-    assert "comparison not run: no reference (none in the last 10 trusted runs)" in text
+    assert "comparison not run: no reference (none in the last 3 trusted runs)" in text
 
 
 def test_summary_version_mismatch_says_not_gating():
