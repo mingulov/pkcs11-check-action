@@ -240,9 +240,17 @@ itself: the report of the **same check** from an earlier, trusted run.
   environment variables. If two reports in the reference run share an identity, nothing is
   compared and a warning says so.
 - **Trusted runs only.** For `branch`, only `push`, `schedule` and `workflow_dispatch` runs of
-  the same workflow file count, never pull requests or forks, and at most the last 10. For
+  the same workflow file count, never pull requests or forks, and at most the last 3. For
   `release`, a report attached to the release (see [Release evidence](#release-evidence-attach))
   comes first, then the tag's own run.
+- **Bounded cost.** One lookup costs at most 6 API calls when nothing is found and at most 4
+  when something is: one run listing plus up to 5 artifact pages across the inspected runs
+  (exact names filter server-side with `?name=`; matches are still re-checked client-side).
+  Resolving the default branch costs one extra call when `baseline: branch` leaves the branch
+  implicit outside a pull request. The identity-changed re-scan reuses the lookup's cached
+  responses and costs nothing new; release-asset downloads are bulk transfers and are not
+  counted. The lookup stops before its next call once the previous response's
+  `X-RateLimit-Remaining` drops below 100, reporting `none-rate-limited`.
 - **Permissions.** The job needs `permissions: actions: read` to list runs and download
   artifacts.
 - **Missing is fine.** No reference (the first run, an artifact past its 90-day retention, a
