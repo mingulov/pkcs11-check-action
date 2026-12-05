@@ -944,9 +944,10 @@ jobs:
           echo "venv base interpreter: $home (system or uv, not setup-python)"
 
   no-toolcache:
-    # R2.6: a bare self-hosted shape — an empty tool cache plus an explicit
-    # python input. The venv must build from /usr/bin/python3 with no hidden
-    # dependency on a populated tool cache. Schedule+dispatch only (PR cap).
+    # R2.6: a bare self-hosted shape through an explicit python input. (Emptying
+    # the tool cache is impossible — the runner forces the real RUNNER_TOOL_CACHE —
+    # so the venv home carries the proof, not an emptiness check.) Schedule+dispatch
+    # only (PR cap).
     name: Explicit python input (self-hosted shape)
     runs-on: ubuntu-24.04
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
