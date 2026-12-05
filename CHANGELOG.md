@@ -22,9 +22,9 @@ warning for tool changes.
 - **Incomplete runs and baselines:** an incomplete run fails with
   `fail-on-findings: true` or `auto` (the default), and with a baseline only when the
   incompleteness is new against the baseline.
-- **`fail-on-findings`, `upload-artifacts`, `cache` and `attest` reject undocumented
-  values** (`auto`/`true`/`false` and `true`/`false`, any letter case); other values
-  fail the step instead of silently meaning `false`.
+- **`fail-on-findings` (`auto`/`true`/`false`) and `upload-artifacts`, `cache`,
+  `attest` (`true`/`false` in any letter case) reject undocumented values**; other
+  values fail the step instead of silently meaning `false`.
 
 ### Added
 
