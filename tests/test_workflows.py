@@ -857,13 +857,21 @@ def test_ci_has_container_legs():
     assert len(calls) == 1
     assert calls[0].get("name") == "Run this action with an explicit python"
     assert calls[0]["with"]["python"] == "/usr/bin/python3"
-    # The empty dir is real: created before the action runs, asserted to exist
-    # and be empty as a precondition, and asserted still empty after the run.
+    # The empty dir is real: established known-empty before the action runs
+    # (guard + forensics pre-list + rm -rf + mkdir + assert-with-listing),
+    # and asserted still empty after the run.
     created = next(
         s for s in bare["steps"] if 'mkdir -p "$RUNNER_TOOL_CACHE"' in s.get("run", "")
     )
+    assert '[ -n "${RUNNER_TOOL_CACHE-}" ]' in created["run"]
+    assert 'ls -la "$RUNNER_TOOL_CACHE"' in created["run"]
+    assert 'rm -rf "$RUNNER_TOOL_CACHE"' in created["run"]
     assert 'test -d "$RUNNER_TOOL_CACHE"' in created["run"]
     assert 'ls -A "$RUNNER_TOOL_CACHE"' in created["run"]
+    assert 'ls -laR "$RUNNER_TOOL_CACHE"' in created["run"]
+    # Order matters: the guard precedes the rm -rf, which precedes the mkdir.
+    assert created["run"].index("[ -n") < created["run"].index("rm -rf")
+    assert created["run"].index("rm -rf") < created["run"].index("mkdir -p")
     assert bare["steps"].index(created) < bare["steps"].index(calls[0])
     (bare_check,) = [s for s in bare["steps"] if (s.get("name") or "").startswith("Assert ")]
     assert bare_check.get("if") == "always()"
