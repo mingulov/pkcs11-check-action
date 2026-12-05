@@ -69,7 +69,6 @@ runs:
       env:
         P11CA_PY: ${{ steps.py.outputs.python-path }}
         P11CA_VERSION: ${{ inputs.pkcs11-check-version }}
-        P11CA_WORK_DIR: ${{ steps.prepare.outputs.work-dir }}
         P11CA_CACHE_KEY: ${{ steps.install-plan.outputs.cache-key }}
         P11CA_EXPECTED_VERSION: ${{ steps.install-plan.outputs.expected-version }}
       run: |
