@@ -15,11 +15,18 @@ inputs:
     description: Release tag to attach to. Empty means the tag being built (the workflow must run for a tag).
     required: false
     default: ""
+  attest:
+    description: "Attest the zip's build provenance over the uploaded file. Needs id-token: write and attestations: write in the calling job."
+    required: false
+    default: "false"
 
 outputs:
   asset-url:
     description: Download URL of the stored report.
     value: ${{ steps.attach.outputs.asset-url }}
+  zip-path:
+    description: Path of the stored zip (the attestation subject).
+    value: ${{ steps.attach.outputs.zip-path }}
 
 runs:
   using: composite
@@ -41,3 +48,10 @@ runs:
         P11CA_TAG: ${{ inputs.tag }}
         P11CA_TOKEN: ${{ github.token }}
       run: bash "$GITHUB_ACTION_PATH/../scripts/pristine.sh" "$P11CA_PY" "$GITHUB_ACTION_PATH/../scripts/attach.py"
+
+    - name: Attest the build provenance
+      id: attest
+      if: inputs.attest == 'true'
+      uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      with:
+        subject-path: ${{ steps.attach.outputs.zip-path }}

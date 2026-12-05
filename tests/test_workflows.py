@@ -717,6 +717,22 @@ def test_release_evidence_example_least_privilege():
             )
 
 
+def test_release_evidence_example_attests():
+    # R3.5: the example demonstrates the required caller shape — attest: true plus
+    # the two write permissions the attest step needs (composite actions cannot
+    # grant them, so the calling job must).
+    doc = yaml.safe_load((ROOT / "examples" / "release-evidence.yml").read_text(encoding="utf-8"))
+    job = doc["jobs"]["evidence"]
+    assert job["permissions"]["id-token"] == "write"
+    assert job["permissions"]["attestations"] == "write"
+    (attach,) = [
+        s
+        for s in job["steps"]
+        if str(s.get("uses", "")).endswith("/attach@v1")
+    ]
+    assert attach["with"]["attest"] is True
+
+
 def test_dependabot_groups_configured():
     # RM.7: weekly triage stays under 30 minutes because each ecosystem arrives
     # as one combined Dependabot PR, and CONTRIBUTING documents the routine

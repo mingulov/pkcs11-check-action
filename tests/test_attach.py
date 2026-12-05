@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 import json
+import re
 import zipfile
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+import pytest
+
 import attach
+from conftest import ROOT
+
+yaml = pytest.importorskip("yaml")
 
 REPO = "o/r"
 IDENT = "build-linux-x64-0123abcd"
@@ -227,3 +233,37 @@ def test_urllib_request_does_not_follow_redirects_with_the_token():
         redirect.shutdown()
     assert status == 302
     assert seen == []
+
+
+def test_attest_step_gated_by_input():
+    # R3.5: `attest: true` attests the uploaded zip with actions/attest-build-provenance
+    # (SHA-pinned, over the same bytes after the attach step); the default off leaves
+    # the behavior byte-identical.
+    doc = yaml.safe_load((ROOT / "attach" / "action.yml").read_text(encoding="utf-8"))
+    assert doc["inputs"]["attest"]["default"] == "false"
+    steps = doc["runs"]["steps"]
+    ids = [s.get("id") for s in steps]
+    assert ids.index("attest") > ids.index("attach")
+    attest = next(s for s in steps if s.get("id") == "attest")
+    assert attest["if"] == "inputs.attest == 'true'"
+    uses = attest["uses"]
+    assert re.fullmatch(r"actions/attest-build-provenance@[0-9a-f]{40}", uses), uses
+    assert attest["with"]["subject-path"] == "${{ steps.attach.outputs.zip-path }}"
+
+
+def test_attach_writes_zip_path_of_the_uploaded_file(tmp_path):
+    # R3.5: attach.py persists the zip under RUNNER_TEMP and outputs its path so the
+    # attest step can reference it. The attested file IS the uploaded file: one file,
+    # no copies — the uploaded bytes equal the file at zip-path.
+    env = env_for(tmp_path)
+    fake = FakeApi(release())
+    assert attach.main(env=env, request=fake) == 0
+    out = Path(env["GITHUB_OUTPUT"]).read_text(encoding="utf-8")
+    values = dict(line.split("=", 1) for line in out.splitlines() if line)
+    archive = Path(values["zip-path"])
+    assert archive.is_file()
+    assert archive.parent == Path(env["RUNNER_TEMP"])
+    assert archive.name == NAME
+    post = [c for c in fake.calls if c[0] == "POST"]
+    assert len(post) == 1
+    assert post[0][3] == archive.read_bytes()

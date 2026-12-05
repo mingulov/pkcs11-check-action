@@ -376,9 +376,10 @@ ATTACH = yaml.safe_load((ROOT / "attach" / "action.yml").read_text(encoding="utf
 
 
 def test_attach_contract():
-    assert list(ATTACH["inputs"]) == ["report-dir", "identity", "tag"]
+    assert list(ATTACH["inputs"]) == ["report-dir", "identity", "tag", "attest"]
     assert ATTACH["inputs"]["tag"]["default"] == ""
-    assert set(ATTACH["outputs"]) == {"asset-url"}
+    assert ATTACH["inputs"]["attest"]["default"] == "false"
+    assert set(ATTACH["outputs"]) == {"asset-url", "zip-path"}
     steps = {s.get("id"): s for s in ATTACH["runs"]["steps"]}
     assert steps["py"]["with"]["update-environment"] is False
     assert steps["attach"]["env"]["P11CA_TOKEN"] == "${{ github.token }}"

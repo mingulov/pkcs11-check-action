@@ -243,6 +243,12 @@ itself: the report of the **same check** from an earlier, trusted run.
   the same workflow file count, never pull requests or forks, and at most the last 3. For
   `release`, a report attached to the release (see [Release evidence](#release-evidence-attach))
   comes first, then the tag's own run.
+- **Attested release evidence.** A reference downloaded from a release asset is checked with
+  `gh attestation verify` when the `gh` CLI is available (it is on GitHub-hosted runners):
+  the reference description says `attestation verified`, or `attestation unverified` when
+  `gh` is missing. An asset whose attestation fails verification is unusable — no reference,
+  never a failure. Run-artifact references are never verified. The check is a local CLI call,
+  outside the API-call budget below.
 - **Bounded cost.** Every lookup costs at most 8 API calls, hard, on every path,
   found or not. The search itself — runs lists, artifact pages, the
   identity-changed re-scan and the jobs probe — stops once 6 calls are spent
@@ -298,8 +304,14 @@ match the compare-over-time job, so their identities match.
 | `report-dir` | required | The main action's `report-dir` output |
 | `identity` | required | The main action's `identity` output |
 | `tag` | `""` | Release tag; empty means the tag being built |
+| `attest` | `"false"` | Attest the zip's build provenance over the uploaded file; needs `id-token: write` and `attestations: write` |
 
-Output: `asset-url`.
+Outputs: `asset-url`, `zip-path` (the stored zip, for the attest step).
+
+With `attest: true`, the zip is attested after the attach over the same bytes it uploaded,
+so `baseline: release` can verify it (see above). Composite actions cannot grant permissions:
+the calling job must add `id-token: write` and `attestations: write` itself, as in
+[release-evidence.yml](examples/release-evidence.yml).
 
 ## Failure policy
 
