@@ -221,7 +221,18 @@ def _newest_match(api: GitHubApi, repo: str, run_id: int, match: Matcher) -> str
         # re-run attempts (only the latest attempt's job counts) or different checks sharing
         # one identity, which must never be paired silently.
         suffixes = [str(a["name"])[len(match.prefix) :] for a in hits]
-        jobs = _latest_job_ids(api, repo, run_id) if all(x.isdigit() for x in suffixes) else None
+        if all(x.isdigit() for x in suffixes):
+            if api.calls >= MAX_LOOKUP_CALLS:
+                # The budget is spent: skip the probe and report ambiguous, not
+                # paired (the same IdentityCollision as a real collision, fewer
+                # calls) rather than silently picking the newest match.
+                raise IdentityCollision(
+                    f"cannot disambiguate {len(hits)} matches in run {run_id} "
+                    f"within the {MAX_LOOKUP_CALLS}-call lookup budget"
+                )
+            jobs = _latest_job_ids(api, repo, run_id)
+        else:
+            jobs = None
         if jobs is not None:
             current = [a for a, x in zip(hits, suffixes, strict=True) if x in jobs]
             if len(current) > 1:
@@ -534,6 +545,8 @@ def resolve(env: Mapping[str, str], fetch: Fetch) -> int:
                 status = "none-first-run"
                 if _matcher(env).prefix:
                     for run in trusted_runs(api, repo, workflow, branch, current)[:MAX_RUNS]:
+                        if api.calls >= MAX_LOOKUP_CALLS:
+                            break  # budget spent: no identity evidence within budget
                         if identity_changed(api, repo, int(run["id"]), env["P11CA_IDENTITY"]):
                             status = "none-identity-changed"
                             break
