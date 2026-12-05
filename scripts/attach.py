@@ -136,7 +136,10 @@ def main(env: Mapping[str, str] | None = None, request: Request = urllib_request
             raise AttachError("identity is empty: pass the main action's `identity` output")
         # The zip persists under RUNNER_TEMP (one file, no copies): the attest step
         # references this same path, so the attested bytes ARE the uploaded bytes.
-        archive = Path(env.get("RUNNER_TEMP") or tempfile.gettempdir()) / asset_name(identity)
+        # A mkdtemp dir per attach: same-identity concurrent attaches must not
+        # share one fixed path (torn writes).
+        zip_dir = Path(tempfile.mkdtemp(dir=env.get("RUNNER_TEMP") or tempfile.gettempdir()))
+        archive = zip_dir / asset_name(identity)
         zip_report(report_dir, archive)
         url = upload(
             request,

@@ -499,7 +499,15 @@ def verify_attestation(zip_path: Path, repo: str, token: str) -> bool | None:
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
-    return proc.returncode == 0
+    if proc.returncode != 0:
+        # Rejected: log gh's stderr tail (last 10 lines) so the action log
+        # distinguishes "no attestation" from "bad signature". Stdout only —
+        # GITHUB_OUTPUT stays clean.
+        tail = proc.stderr.decode("utf-8", "replace").splitlines()[-10:]
+        for line in tail:
+            print(f"gh attestation verify: {line}")
+        return False
+    return True
 
 
 def safe_extract(zip_path: Path, dest: Path) -> None:
