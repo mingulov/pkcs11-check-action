@@ -864,6 +864,8 @@ def test_ci_has_container_legs():
         s for s in bare["steps"] if 'mkdir -p "$RUNNER_TOOL_CACHE"' in s.get("run", "")
     )
     assert '[ -n "${RUNNER_TOOL_CACHE-}" ]' in created["run"]
+    assert '[ "$RUNNER_TOOL_CACHE" = /tmp/p11ca-empty-toolcache ]' in created["run"]
+    assert 'echo "effective tool cache: $RUNNER_TOOL_CACHE"' in created["run"]
     assert 'ls -la "$RUNNER_TOOL_CACHE"' in created["run"]
     assert 'rm -rf "$RUNNER_TOOL_CACHE"' in created["run"]
     assert 'test -d "$RUNNER_TOOL_CACHE"' in created["run"]
