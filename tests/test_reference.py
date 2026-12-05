@@ -978,3 +978,137 @@ def test_artifact_page_cap_shared_across_runs():
     )
     assert api.calls == 6
     assert sum(1 for u in fetch.calls if arts_path(7) in u) == 2
+
+
+# --- fix round 2: miss <= 6 HARD, amended found cap, mid-lookup 403 (R3.1) -------
+
+
+def test_resolve_miss_rescan_stops_at_6(tmp_path):
+    # Explicit branch, prefix matcher: run 1 has 5 empty pages, so the find phase
+    # spends the whole budget (1 runs-list + 5 pages) and runs 2-3 get zero
+    # pages. The identity re-scan must not spend new GETs past 6: the verdict
+    # stays none-first-run (no identity evidence within budget).
+    env = resolve_env(tmp_path)
+    runs = [run(8, number=8), run(7, number=7), run(6, number=6)]
+    pages = _miss_pages((8,), 5)
+    pages[7] = [[]]
+    pages[6] = [[]]
+    fetch = PagedLookupFetch(runs, pages, [], [])
+    assert reference.main(["resolve"], env=env, fetch=fetch) == 0
+    assert outputs_of(env)["status"] == "none-first-run"
+    assert len(fetch.calls) == 6
+
+
+class PagedCollisionFetch(PagedFetch):
+    """PagedFetch plus a jobs listing where both digit-suffix hits are current."""
+
+    def __call__(self, url: str, headers: dict[str, str]):
+        parts = urlsplit(url)
+        if parts.path == jobs_path(5):
+            self.calls.append(url)
+            return 200, {}, json.dumps({"jobs": [{"id": 101}, {"id": 102}]}).encode()
+        return super().__call__(url, headers)
+
+
+def test_jobs_probe_at_spent_budget_raises_collision_without_probing():
+    # Runs list + 5 pages with digit-suffix multi-hits across pages: the budget
+    # is spent, so the jobs probe is skipped and the lookup reports
+    # ambiguous-not-paired (IdentityCollision, like a real collision) instead of
+    # spending call 7 — never silently picks newest.
+    pages = [[f"other-{p}-{i}" for i in range(3)] for p in range(1, 6)]
+    pages[0] = [PREFIX + "101"]
+    pages[4] = [PREFIX + "102"]
+    fetch = PagedCollisionFetch(pages)
+    api = GitHubApi("https://api.github.com", "tok", fetch=fetch)
+    with pytest.raises(reference.IdentityCollision, match="budget"):
+        reference.find_branch_reference(api, REPO, "ci.yml", "main", Matcher(prefix=PREFIX), 9)
+    assert api.calls == 6
+    assert not any(urlsplit(u).path == jobs_path(5) for u in fetch.calls)
+
+
+def test_release_exact_found_third_tag_run_le_6():
+    # Tags fallback + exact name found in the 3rd run: releases + tags +
+    # runs-list + 3 first-pages = 6 search calls, found.
+    tag_runs = _tag_runs(8, 7, 6)
+    api, _ = api_for(
+        {
+            RELEASES: (200, []),
+            f"/repos/{REPO}/tags": (200, [{"name": "v1.1.0"}]),
+            RUNS: (200, {"workflow_runs": tag_runs}),
+            arts_path(8): (200, artifacts("other-report")),
+            arts_path(7): (200, artifacts("other-report")),
+            arts_path(6): (200, artifacts("My-Results")),
+        }
+    )
+    ref = reference.find_release_reference(
+        api, REPO, "ci.yml", "v*", "", Matcher(exact="My-Results"), "My-Results"
+    )
+    assert ref is not None and (ref.run_id, ref.tag) == (6, "v1.1.0")
+    assert api.calls == 6
+
+
+def test_resolve_implicit_branch_exact_found_third_run_le_5(tmp_path):
+    # Implicit branch outside a PR spends the repo call first: repo + runs-list
+    # + 3 first-pages = 5, found in the 3rd run.
+    env = resolve_env(
+        tmp_path,
+        GITHUB_EVENT_NAME="push",
+        GITHUB_BASE_REF="",
+        P11CA_ARTIFACT_EXACT="My-Results",
+        P11CA_IDENTITY="My-Results",
+    )
+    _, fake = api_for(
+        {
+            f"/repos/{REPO}": (200, {"default_branch": "trunk"}),
+            RUNS: (200, {"workflow_runs": [run(8, number=8), run(7, number=7), run(6, number=6)]}),
+            arts_path(8): (200, artifacts("other-report")),
+            arts_path(7): (200, artifacts("other-report")),
+            arts_path(6): (200, artifacts("My-Results")),
+        }
+    )
+    assert reference.main(["resolve"], env=env, fetch=fake) == 0
+    out = outputs_of(env)
+    assert out["found"] == "true" and out["run-id"] == "6"
+    assert next(q for p, _, q in fake.calls if p == RUNS)["branch"] == ["trunk"]
+    assert len(fake.calls) == 5
+
+
+def test_release_no_asset_exact_found_third_run_le_5():
+    # Release without the asset + exact name found in the 3rd tag run:
+    # releases + runs-list + 3 first-pages = 5, found.
+    api, _ = api_for(
+        {
+            RELEASES: (200, [release("v1.1.0", "2026-11-01T00:00:00Z")]),
+            RUNS: (200, {"workflow_runs": _tag_runs(8, 7, 6)}),
+            arts_path(8): (200, artifacts("other-report")),
+            arts_path(7): (200, artifacts("other-report")),
+            arts_path(6): (200, artifacts("My-Results")),
+        }
+    )
+    ref = reference.find_release_reference(
+        api, REPO, "ci.yml", "v*", "", Matcher(exact="My-Results"), "My-Results"
+    )
+    assert ref is not None and (ref.run_id, ref.tag) == (6, "v1.1.0")
+    assert api.calls == 5
+
+
+def test_status_rate_limited_mid_lookup_403(tmp_path):
+    # Review Focus 1: runs list is a 200 with quota to spare, the artifacts page
+    # answers 403 with Remaining 0 mid-lookup: stop, none-rate-limited, never
+    # retried (exactly 2 wire calls).
+    env = resolve_env(tmp_path)
+    _, fake = api_for(
+        {
+            RUNS: (
+                200,
+                {"workflow_runs": [run(5, number=5)]},
+                {"X-RateLimit-Remaining": "150"},
+            ),
+            arts_path(5): (403, {"message": "forbidden"}, {"X-RateLimit-Remaining": "0"}),
+        }
+    )
+    assert reference.main(["resolve"], env=env, fetch=fake) == 0
+    out = outputs_of(env)
+    assert out["found"] == "false"
+    assert out["status"] == "none-rate-limited"
+    assert len(fake.calls) == 2

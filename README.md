@@ -243,18 +243,23 @@ itself: the report of the **same check** from an earlier, trusted run.
   the same workflow file count, never pull requests or forks, and at most the last 3. For
   `release`, a report attached to the release (see [Release evidence](#release-evidence-attach))
   comes first, then the tag's own run.
-- **Bounded cost.** One lookup costs at most 6 API calls when nothing is found, on every
-  path: artifact pagination stops once 6 calls are spent (and after at most 5 artifact pages
-  across the inspected runs). When something is found, exact names (which filter server-side
-  with `?name=`; matches are still re-checked client-side) and matches on the first page
-  cost at most 4, plus one more when several matches need the jobs probe to tell re-run
-  attempts apart; a prefix match several pages deep costs the pages already spent to
-  reach it.
+- **Bounded cost.** A lookup that finds nothing costs at most 6 API calls, on every
+  path — HARD: artifact pagination, the identity-changed re-scan and the jobs probe all
+  stop once 6 calls are spent (pagination also stops after at most 5 artifact pages
+  across the inspected runs). When something is found, the search itself costs at most 6
+  calls: exact names filter server-side with `?name=` and read one page per run (matches
+  are still re-checked client-side), but a 3-run release search already spends 3 list
+  calls before any artifact page, so a find deep on that path (3 lists + 3 first-pages)
+  reaches 6 — plus the jobs probe (+1) when several matches need it to tell re-run
+  attempts apart, and the compare step's own call(s) once the reference is paired. An
+  earlier version of this note promised at most 4 calls when something is found; that
+  6/4 split is superseded — the release path cannot reach a third run within 4.
   Resolving the default branch spends one call of the same budget when `baseline: branch`
   leaves the branch implicit outside a pull request (leaving fewer pages for artifact
   pagination). The identity-changed re-scan reuses the lookup's cached
-  responses and costs nothing new, except on runs the lookup never paged into (then it may
-  spend one call); release-asset downloads are bulk transfers and are not counted. The lookup stops before its next call once the previous response's
+  responses and costs nothing new, except on runs the lookup never paged into — and even
+  there it stops once the 6-call budget is spent; release-asset downloads are bulk
+  transfers and are not counted. The lookup stops before its next call once the previous response's
   `X-RateLimit-Remaining` drops below 100, reporting `none-rate-limited`.
 - **Permissions.** The job needs `permissions: actions: read` to list runs and download
   artifacts.
