@@ -575,6 +575,7 @@ def test_rollup_contract():
     assert re.fullmatch(r"actions/download-artifact@[0-9a-f]{40}", dl["uses"])
     assert dl["with"]["pattern"] == "${{ inputs.pattern }}"
     assert dl["with"]["merge-multiple"] is False
+    assert dl["with"]["path"] == "${{ steps.prepare.outputs.dir }}"
     assert "P11CA_ROLLUP_DIR" in by_id["rollup"]["env"]
     assert by_id["rollup"]["env"]["P11CA_FAIL_ON"] == "${{ inputs.fail-on }}"
     assert "../scripts/rollup.py" in by_id["rollup"]["run"]
