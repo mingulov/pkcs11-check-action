@@ -64,8 +64,8 @@ warning for tool changes.
 - A baseline made by a different pkcs11-check version is still compared and shown, but no
   longer gates.
 - The install step fails clearly for pkcs11-check older than 0.3.5.
-- `latest` is capped below the next tool minor: it installs the newest pkcs11-check
-  `>= 0.3.5, < 0.4`. An explicit `pkcs11-check-version` above the cap still opts in.
+- `latest` is capped below the next tool major: it installs the newest pkcs11-check
+  `>= 0.3.5, < 1.0`. An explicit `pkcs11-check-version` above the cap still opts in.
 - Default artifact names changed shape (see `identity`); set `artifact-name` if another job
   downloads the report by a fixed name.
 
