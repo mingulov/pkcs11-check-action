@@ -31,6 +31,26 @@ outputs:
 runs:
   using: composite
   steps:
+    - name: Validate inputs
+      id: validate
+      shell: bash
+      env:
+        P11CA_ATTEST: ${{ inputs.attest }}
+      run: |
+        # Case-insensitive like the attest gate below; anything else fails
+        # before any release mutation.
+        case "$P11CA_ATTEST" in
+          [Tt][Rr][Uu][Ee] | [Ff][Aa][Ll][Ss][Ee]) ;;
+          *)
+            msg="attest must be true or false, got '$P11CA_ATTEST'"
+            msg=${msg//%/%25}
+            msg=${msg//$'\n'/%0A}
+            msg=${msg//$'\r'/%0D}
+            printf '::error::%s\n' "$msg"
+            exit 2
+            ;;
+        esac
+
     - name: Set up Python (private, caller's python untouched)
       id: py
       uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0

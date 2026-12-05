@@ -144,6 +144,7 @@ def prep(tmp_path: Path, **env: str):
         "GITHUB_WORKSPACE": str(tmp_path / "ws"), "GITHUB_JOB": "Build",
         "RUNNER_OS": "Linux", "RUNNER_ARCH": "X64",
         "P11CA_FAIL_ON_FINDINGS": "true", "P11CA_UPLOAD": "true",
+        "P11CA_CACHE": "true",
         "P11CA_BASELINE": "", "P11CA_ARTIFACT_NAME": "", "P11CA_UNIQUE": "123",
     } | env
     proc = sh("prepare.sh", env=values)
@@ -158,8 +159,23 @@ def test_prepare_bool_validation(tmp_path):
     proc, _ = prep(tmp_path, P11CA_FAIL_ON_FINDINGS="yes")
     assert proc.returncode == 2
     assert "::error::fail-on-findings must be true, false or auto, got 'yes'" in proc.stdout
-    proc, _ = prep(tmp_path, P11CA_UPLOAD="True")
+    proc, _ = prep(tmp_path, P11CA_UPLOAD="yes")
     assert proc.returncode == 2
+    assert "::error::upload-artifacts must be true or false, got 'yes'" in proc.stdout
+    # The == 'true' gates are case-insensitive, so any case passes validation.
+    proc, _ = prep(tmp_path, P11CA_UPLOAD="True")
+    assert proc.returncode == 0, proc.stdout
+
+
+def test_cache_rejects_non_boolean(tmp_path):
+    for value in ("yes", "1", ""):
+        proc, _ = prep(tmp_path, P11CA_CACHE=value)
+        assert proc.returncode == 2, value
+        assert f"::error::cache must be true or false, got '{value}'" in proc.stdout
+    # GitHub == 'true' gates are case-insensitive, so any case keeps working.
+    for value in ("true", "True", "TRUE", "false", "False", "FALSE"):
+        proc, _ = prep(tmp_path, P11CA_CACHE=value)
+        assert proc.returncode == 0, (value, proc.stdout)
 
 
 def test_prepare_accepts_fail_on_findings_auto(tmp_path):

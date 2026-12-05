@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import subprocess
 import zipfile
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -11,7 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 import attach
-from conftest import ROOT
+from conftest import ROOT, shell_under_test
 
 yaml = pytest.importorskip("yaml")
 
@@ -249,6 +251,33 @@ def test_attest_step_gated_by_input():
     uses = attest["uses"]
     assert re.fullmatch(r"actions/attest-build-provenance@[0-9a-f]{40}", uses), uses
     assert attest["with"]["subject-path"] == "${{ steps.attach.outputs.zip-path }}"
+
+
+def test_attest_rejects_non_boolean():
+    # Strict attest validation fails the action before any release mutation;
+    # GitHub == 'true' gates are case-insensitive, so any case keeps working.
+    doc = yaml.safe_load((ROOT / "attach" / "action.yml").read_text(encoding="utf-8"))
+    steps = doc["runs"]["steps"]
+    ids = [step.get("id") for step in steps]
+    assert "validate" in ids
+    assert ids.index("validate") < ids.index("attach")
+    check = next(step for step in steps if step.get("id") == "validate")
+    assert check["shell"] == "bash"
+    assert check["env"]["P11CA_ATTEST"] == "${{ inputs.attest }}"
+    assert "${{" not in check["run"]
+    for value, accepted in [("yes", False), ("1", False), ("", False),
+                            ("true", True), ("True", True), ("FALSE", True)]:
+        proc = subprocess.run(
+            [shell_under_test(), "-c", check["run"]],
+            env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                 "P11CA_ATTEST": value},
+            capture_output=True, text=True, check=False,
+        )
+        if accepted:
+            assert proc.returncode == 0, (value, proc.stdout, proc.stderr)
+        else:
+            assert proc.returncode == 2, (value, proc.returncode)
+            assert f"::error::attest must be true or false, got '{value}'" in proc.stdout
 
 
 def test_attach_writes_zip_path_of_the_uploaded_file(tmp_path):

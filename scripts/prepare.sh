@@ -12,8 +12,9 @@ fail() {
 }
 
 check_bool() {
+  # Case-insensitive like the == 'true' gates consuming these inputs.
   case "$2" in
-    true | false) ;;
+    [Tt][Rr][Uu][Ee] | [Ff][Aa][Ll][Ss][Ee]) ;;
     *) fail "$1 must be true or false, got '$2'" ;;
   esac
 }
@@ -33,6 +34,7 @@ single_line() {
 
 check_fail_on_findings "${P11CA_FAIL_ON_FINDINGS-}"
 check_bool upload-artifacts "${P11CA_UPLOAD-}"
+check_bool cache "${P11CA_CACHE-}"
 single_line artifact-name "${P11CA_ARTIFACT_NAME-}"
 single_line baseline "${P11CA_BASELINE-}"
 single_line unique "${P11CA_UNIQUE-}"
