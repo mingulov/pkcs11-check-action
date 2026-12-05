@@ -725,6 +725,9 @@ def test_release_evidence_example_attests():
     job = doc["jobs"]["evidence"]
     assert job["permissions"]["id-token"] == "write"
     assert job["permissions"]["attestations"] == "write"
+    # The consumer (check) job reads attestations so `baseline: release`
+    # verifies against private repos too (harmless for public ones).
+    assert doc["jobs"]["check"]["permissions"]["attestations"] == "read"
     (attach,) = [
         s
         for s in job["steps"]

@@ -478,11 +478,13 @@ def download_asset(api: GitHubApi, url: str, dest: Path) -> None:
 def verify_attestation(zip_path: Path, repo: str, token: str) -> bool | None:
     """Check the downloaded asset against its build-provenance attestation (R3.5).
 
-    True when `gh attestation verify` accepts it, False when it rejects it, None
-    when there is no gh to ask (not on PATH, cannot run, timed out): the lookup
-    then reports the reference marked unverified instead of failing. The job
-    token rides in GH_TOKEN (never argv, never logged). A local CLI call: outside
-    the API-call budget, like the asset download itself.
+    True when `gh attestation verify` accepts it, False when it rejects the
+    bytes (bad signature or anything unrecognized), None when there is nothing
+    to verify: no gh to ask (not on PATH, cannot run, timed out) or gh reports
+    no attestation recorded for the digest (HTTP 404 on the attestations API).
+    The lookup reports None marked unverified instead of failing. The job token
+    rides in GH_TOKEN (never argv, never logged). A local CLI call: outside the
+    API-call budget, like the asset download itself.
     """
     if shutil.which("gh") is None:
         return None
@@ -493,6 +495,7 @@ def verify_attestation(zip_path: Path, repo: str, token: str) -> bool | None:
         proc = subprocess.run(
             ["gh", "attestation", "verify", str(zip_path), "--repo", repo],
             env=env,
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             timeout=120,
             check=False,
@@ -500,12 +503,21 @@ def verify_attestation(zip_path: Path, repo: str, token: str) -> bool | None:
     except (OSError, subprocess.TimeoutExpired):
         return None
     if proc.returncode != 0:
-        # Rejected: log gh's stderr tail (last 10 lines) so the action log
-        # distinguishes "no attestation" from "bad signature". Stdout only —
+        # Log gh's stderr tail (last 10 lines) on every nonzero exit, before
+        # the branch below, so both outcomes stay transparent. Stdout only —
         # GITHUB_OUTPUT stays clean.
-        tail = proc.stderr.decode("utf-8", "replace").splitlines()[-10:]
-        for line in tail:
+        stderr = proc.stderr.decode("utf-8", "replace")
+        for line in stderr.splitlines()[-10:]:
             print(f"gh attestation verify: {line}")
+        # "Nothing to verify" (absent attestation) is mechanistic REST
+        # semantics — `Error: HTTP 404: Not Found
+        # (.../attestations/sha256:...)`, exit 1 — matched on the numeric code
+        # plus the URL fragment, so locale rewordings cannot fake it, and any
+        # future rewording falls back to fail-safe False. Caveat: a
+        # permission-404 renders identically and also lands lenient; the
+        # comparison is marked unverified and the README guides the permission.
+        if "HTTP 404" in stderr and "attestations/" in stderr:
+            return None
         return False
     return True
 
