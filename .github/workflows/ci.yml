@@ -958,9 +958,12 @@ jobs:
         env:
           RUNNER_TOOL_CACHE: /tmp/p11ca-empty-toolcache
         run: |
+          [ -n "${RUNNER_TOOL_CACHE-}" ] || { echo "::error::RUNNER_TOOL_CACHE is not set"; exit 1; }
+          ls -la "$RUNNER_TOOL_CACHE" 2>/dev/null || true
+          rm -rf "$RUNNER_TOOL_CACHE"
           mkdir -p "$RUNNER_TOOL_CACHE"
           test -d "$RUNNER_TOOL_CACHE" || { echo "::error::tool cache dir was not created"; exit 1; }
-          test -z "$(ls -A "$RUNNER_TOOL_CACHE")" || { echo "::error::tool cache dir is not empty"; exit 1; }
+          test -z "$(ls -A "$RUNNER_TOOL_CACHE")" || { echo "::error::tool cache dir is not empty"; ls -laR "$RUNNER_TOOL_CACHE" || true; exit 1; }
       - name: Give the explicit interpreter venv support
         # Stock images split ensurepip into python3-venv; without it the
         # explicit interpreter cannot build the tool venv.
