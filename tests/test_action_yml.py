@@ -484,6 +484,11 @@ def test_prepare_hashes_fetch_data_and_whether_so_pin_is_set():
     assert "P11CA_SO_PIN" not in prepare["env"] and "P11CA_PIN" not in prepare["env"]
 
 
+def test_prepare_validates_cache():
+    prepare = next(s for s in STEPS if s.get("id") == "prepare")
+    assert prepare["env"]["P11CA_CACHE"] == "${{ inputs.cache }}"
+
+
 def test_action_yml_report_gets_phase_outcomes():
     by_id = {s.get("id"): s for s in STEPS}
     report_env = by_id["report"]["env"]

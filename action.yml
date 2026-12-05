@@ -144,6 +144,7 @@ runs:
       env:
         P11CA_FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
         P11CA_UPLOAD: ${{ inputs.upload-artifacts }}
+        P11CA_CACHE: ${{ inputs.cache }}
         P11CA_BASELINE: ${{ inputs.baseline }}
         P11CA_ARTIFACT_NAME: ${{ inputs.artifact-name }}
         P11CA_UNIQUE: ${{ job.check_run_id }}
