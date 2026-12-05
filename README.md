@@ -249,7 +249,7 @@ itself: the report of the **same check** from an earlier, trusted run.
   (pagination also stops after at most 5 artifact pages across the inspected
   runs); only a run already holding a match can add on-branch verification, one
   branch-head lookup per search plus one compare per matched run. Proof sketch:
-  every search call needs unspent budget, so at most 6 calls precede the last
+  every search call needs unspent budget, so at most 5 calls precede the last
   search call, after which only that run's lookup + compare can still fire (+2
   max) — and a match without budget left for its page is never found, so never
   verified. Exact names filter server-side with `?name=` and read one
@@ -257,8 +257,9 @@ itself: the report of the **same check** from an earlier, trusted run.
   already spends 3 list calls when it falls back to tags (2 with releases alone) before
   any artifact page, so a find deep on that path (3 lists + 3 first-pages) reaches 6;
   several matches at the budget report `none-error` rather than being paired. Quick
-  branch finds stay cheap — an exact-name hit on the first run costs 4 (runs-list,
-  page, branch-head lookup, compare) — and the `compare` step's own call(s) once the
+  branch finds stay cheap — an exact-name hit on the first run costs 4 with an
+  explicit branch (runs-list, page, branch-head lookup, compare; 5 when the
+  branch is implicit and resolved) — and the `compare` step's own call(s) once the
   reference is paired are extra. Resolving the
   default branch spends one call of the same budget when `baseline: branch` leaves the
   branch implicit outside a pull request, and so does every on-branch verification
