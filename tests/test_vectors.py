@@ -971,3 +971,65 @@ def test_tampered_source_refetched_others_kept(tmp_path, monkeypatch, capsys):
     announced = capsys.readouterr().out
     assert "::warning::" in announced and "cctv" in announced
     assert "wycheproof" not in announced
+
+
+def _recorded_tree(tmp_path, name="cctv", pin="abc"):
+    """A source dir with a matching pin + tree record; returns (data, subdir)."""
+    manifest = {name: {"commit": pin}}
+    data = tmp_path / "data"
+    subdir = data / name
+    (subdir / "nested").mkdir(parents=True)
+    (subdir / "cases.json").write_text('{"v": 1}', encoding="utf-8")
+    (subdir / "nested" / "more.json").write_text("[1, 2]", encoding="utf-8")
+    (subdir / ".p11ca-pin").write_text(pin, encoding="utf-8")
+    (subdir / ".p11ca-tree").write_text(
+        json.dumps({"pin": pin, "tree": vectors.tree_hash(subdir)}, sort_keys=True),
+        encoding="utf-8",
+    )
+    assert vectors.verify(data, name, manifest) is True
+    return data, subdir, manifest
+
+
+def test_verify_detects_added_dir_symlink(tmp_path):
+    # os.walk lists dir-symlinks in dirnames (not filenames): they must still
+    # be hashed by target, so an added one fails verification.
+    data, subdir, manifest = _recorded_tree(tmp_path)
+    (subdir / "dlink").symlink_to("nested")
+    assert vectors.verify(data, "cctv", manifest) is False
+
+
+def test_verify_detects_dir_symlink_retarget(tmp_path):
+    # A dir-symlink pointing elsewhere is a different tree, even though the
+    # regular files are untouched.
+    data, subdir, manifest = _recorded_tree(tmp_path)
+    (subdir / "other").mkdir()
+    before = vectors.tree_hash(subdir)
+    (subdir / "dlink").symlink_to("nested")
+    hashed_with_link = vectors.tree_hash(subdir)
+    assert hashed_with_link != before
+    (subdir / "dlink").unlink()
+    (subdir / "dlink").symlink_to("other")
+    assert vectors.tree_hash(subdir) != hashed_with_link
+    assert vectors.verify(data, "cctv", manifest) is False
+
+
+def test_tree_hash_ignores_empty_dirs(tmp_path):
+    # Explicit blind spot: empty (non-link) dirs carry no content, so they are
+    # invisible to the hash. Pinned so the invisibility stays deliberate.
+    data, subdir, manifest = _recorded_tree(tmp_path)
+    before = vectors.tree_hash(subdir)
+    (subdir / "empty").mkdir()
+    (subdir / "nested" / "deeper").mkdir()
+    assert vectors.tree_hash(subdir) == before
+    assert vectors.verify(data, "cctv", manifest) is True
+
+
+def test_tree_hash_missing_root_raises(tmp_path):
+    # A missing root must not hash as the empty tree: it raises, and verify
+    # (which treats OSError as False) fails closed through the missing record.
+    missing = tmp_path / "no-such-dir"
+    with pytest.raises(OSError):
+        vectors.tree_hash(missing)
+    data = tmp_path / "data"
+    manifest = {"cctv": {"commit": "abc"}}
+    assert vectors.verify(data, "cctv", manifest) is False
