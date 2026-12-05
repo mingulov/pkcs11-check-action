@@ -151,17 +151,17 @@ def test_branch_reference_none():
     )
 
 
-def test_branch_reference_looks_at_ten_runs_at_most():
-    runs = [run(i, number=i) for i in range(30, 10, -1)]
+def test_branch_reference_looks_at_three_runs_at_most():
+    runs = [run(i, number=i) for i in range(10, 0, -1)]
     routes = {RUNS: (200, {"workflow_runs": runs})}
-    routes |= {arts_path(i): (200, artifacts()) for i in range(30, 10, -1)}
-    routes[arts_path(11)] = (200, artifacts(PREFIX + "11"))
+    routes |= {arts_path(i): (200, artifacts()) for i in range(10, 0, -1)}
+    routes[arts_path(7)] = (200, artifacts(PREFIX + "7"))
     api, fake = api_for(routes)
     assert (
         reference.find_branch_reference(api, REPO, "ci.yml", "main", Matcher(prefix=PREFIX), 1)
         is None
     )
-    assert sum(1 for path, _, _ in fake.calls if path.endswith("/artifacts")) == 10
+    assert sum(1 for path, _, _ in fake.calls if path.endswith("/artifacts")) == 3
 
 
 def resolve_env(tmp_path: Path, **extra: str) -> dict[str, str]:
@@ -702,3 +702,191 @@ def test_classify():
     assert reference.classify(OSError("connection refused")) == "none-error"
     assert reference.classify("token lacks actions: read (HTTP 403)") == "none-no-permission"
     assert reference.classify("GitHub API rate limit reached") == "none-rate-limited"
+
+
+# --- bounded lookup: call budget, name filter, pagination, rate-limit floor (R3.1) ---
+
+
+def test_call_budget_not_found_le_6():
+    # Plan's fake: 50 identities per run, 10 runs, nothing matching.
+    runs = [run(i, number=i) for i in range(10, 0, -1)]
+    names = [f"pkcs11-check-other-leg-{i:02d}--{i}" for i in range(50)]
+    routes = {RUNS: (200, {"workflow_runs": runs})}
+    routes |= {arts_path(i): (200, artifacts(*names)) for i in range(10, 0, -1)}
+    api, _ = api_for(routes)
+    assert (
+        reference.find_branch_reference(api, REPO, "ci.yml", "main", Matcher(prefix=PREFIX), 99)
+        is None
+    )
+    assert api.calls <= 6
+
+
+def test_call_budget_found_le_4():
+    # Exact matcher: 1 runs-list + 1 artifact page = 2, leaving headroom for the
+    # jobs probe (+1) and Task 4's compare call (+1).
+    api, _ = api_for(
+        {
+            RUNS: (200, {"workflow_runs": [run(5, number=5)]}),
+            arts_path(5): (200, artifacts("My-Results", "My-Results-old")),
+        }
+    )
+    ref = reference.find_branch_reference(
+        api, REPO, "ci.yml", "main", Matcher(exact="My-Results"), 9
+    )
+    assert ref is not None and ref.artifact_name == "My-Results"
+    assert api.calls <= 3
+
+
+def test_release_call_budget_miss_le_6():
+    tag_runs = [run(i, number=i) for i in range(10, 0, -1)]
+    for r in tag_runs:
+        r["head_branch"] = "v1.1.0"
+    routes = {
+        RELEASES: (200, [release("v1.1.0", "2026-11-01T00:00:00Z")]),
+        RUNS: (200, {"workflow_runs": tag_runs}),
+    }
+    routes |= {arts_path(i): (200, artifacts()) for i in range(10, 0, -1)}
+    api, _ = api_for(routes)
+    assert (
+        reference.find_release_reference(
+            api, REPO, "ci.yml", "v*", "", Matcher(prefix=PREFIX), ASSET
+        )
+        is None
+    )
+    assert api.calls <= 6
+
+
+def test_release_call_budget_found_le_3():
+    api, _ = api_for(
+        {RELEASES: (200, [release("v1.1.0", "2026-11-01T00:00:00Z", assets=[ASSET])])}
+    )
+    ref = reference.find_release_reference(
+        api, REPO, "ci.yml", "v*", "", Matcher(prefix=PREFIX), ASSET
+    )
+    assert ref is not None and ref.source == "asset"
+    assert api.calls <= 3
+
+
+def test_rate_limit_floor_stops():
+    api, fake = api_for(
+        {
+            RUNS: (
+                200,
+                {"workflow_runs": [run(5, number=5)]},
+                {"X-RateLimit-Remaining": "99"},
+            ),
+            arts_path(5): (200, artifacts(PREFIX + "5")),
+        }
+    )
+    with pytest.raises(reference.RateLimited):
+        reference.find_branch_reference(api, REPO, "ci.yml", "main", Matcher(prefix=PREFIX), 9)
+    assert api.calls == 1
+    assert len(fake.calls) == 1  # stopped before the next call; never retried
+
+
+def test_rate_limit_floor_resolve_is_none_rate_limited(tmp_path):
+    env = resolve_env(tmp_path)
+    _, fake = api_for(
+        {
+            RUNS: (
+                200,
+                {"workflow_runs": [run(5, number=5)]},
+                {"X-RateLimit-Remaining": "0"},
+            ),
+            arts_path(5): (200, artifacts(PREFIX + "5")),
+        }
+    )
+    assert reference.main(["resolve"], env=env, fetch=fake) == 0
+    out = outputs_of(env)
+    assert out["found"] == "false"
+    assert out["status"] == "none-rate-limited"
+    assert len(fake.calls) == 1
+
+
+@pytest.mark.parametrize(
+    "resp_headers",
+    [{}, {"X-RateLimit-Remaining": "bogus"}, {"X-RateLimit-Remaining": "100"}],
+    ids=["absent", "unparsable", "exactly-100"],
+)
+def test_rate_limit_floor_absent_or_unparsable_proceeds(resp_headers):
+    routes = {RUNS: (200, {"workflow_runs": [run(5, number=5)]}, dict(resp_headers))}
+    routes[arts_path(5)] = (200, artifacts(PREFIX + "5"))
+    api, _ = api_for(routes)
+    ref = reference.find_branch_reference(api, REPO, "ci.yml", "main", Matcher(prefix=PREFIX), 9)
+    assert ref is not None and ref.run_id == 5
+    assert api.calls == 2
+
+
+class PagedFetch:
+    """Serves one run's artifacts as pages; every page but the last links next."""
+
+    def __init__(self, pages: list[list[str]]):
+        self.pages = pages
+        self.calls: list[str] = []
+
+    def __call__(self, url: str, headers: dict[str, str]):
+        self.calls.append(url)
+        parts = urlsplit(url)
+        if parts.path == RUNS:
+            return 200, {}, json.dumps({"workflow_runs": [run(5, number=5)]}).encode()
+        page = int(parse_qs(parts.query).get("page", ["1"])[0])
+        body = artifacts(*self.pages[page - 1])
+        link: dict[str, str] = {}
+        if page < len(self.pages):
+            nxt = f"https://api.github.com{arts_path(5)}?per_page=100&page={page + 1}"
+            link = {"Link": f'<{nxt}>; rel="next"'}
+        return 200, link, json.dumps(body).encode()
+
+
+def test_prefix_pagination_follows_link_up_to_5():
+    # A match on page 5 is found (1 runs-list + 5 pages); a match on page 6 is
+    # never reached: the 5-page cap is global to the lookup, then the lookup stops.
+    pages = [[f"other-{p}-{i}" for i in range(3)] for p in range(1, 8)]
+    pages[4] = [PREFIX + "5"]
+    fetch = PagedFetch(pages)
+    api = GitHubApi("https://api.github.com", "tok", fetch=fetch)
+    ref = reference.find_branch_reference(api, REPO, "ci.yml", "main", Matcher(prefix=PREFIX), 9)
+    assert ref is not None and ref.artifact_name == PREFIX + "5"
+    assert api.calls == 6
+
+    pages[4] = ["other-5-x"]
+    pages[5] = [PREFIX + "5"]
+    fetch = PagedFetch(pages)
+    api = GitHubApi("https://api.github.com", "tok", fetch=fetch)
+    assert (
+        reference.find_branch_reference(api, REPO, "ci.yml", "main", Matcher(prefix=PREFIX), 9)
+        is None
+    )
+    assert api.calls == 6
+    assert len(fetch.calls) == 6
+
+
+def test_exact_uses_name_query():
+    api, fake = api_for(
+        {
+            RUNS: (200, {"workflow_runs": [run(5, number=5)]}),
+            arts_path(5): (200, artifacts("My-Results", "My-Results-old")),
+        }
+    )
+    ref = reference.find_branch_reference(
+        api, REPO, "ci.yml", "main", Matcher(exact="My-Results"), 9
+    )
+    assert ref is not None and ref.artifact_name == "My-Results"
+    query = next(q for p, _, q in fake.calls if p == arts_path(5))
+    assert query.get("name") == ["My-Results"]
+
+
+def test_resolve_miss_identity_scan_costs_no_new_calls(tmp_path):
+    # The miss path re-lists the runs and scans for a changed identity; both reuse
+    # the find phase's cached responses, so no new call reaches the wire.
+    env = resolve_env(tmp_path)
+    other = "pkcs11-check-build-linux-x64-ffffffff--6"
+    _, fake = api_for(
+        {
+            RUNS: (200, {"workflow_runs": [run(6, number=6)]}),
+            arts_path(6): (200, artifacts(other)),
+        }
+    )
+    assert reference.main(["resolve"], env=env, fetch=fake) == 0
+    assert outputs_of(env)["status"] == "none-identity-changed"
+    assert len(fake.calls) == 2

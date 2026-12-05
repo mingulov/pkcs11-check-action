@@ -31,7 +31,9 @@ from urllib.parse import urlencode
 TRUSTED_EVENTS = frozenset({"push", "schedule", "workflow_dispatch"})
 # A tag's own runs: pushed by someone with write access, or a published release.
 TAG_EVENTS = frozenset({"push", "release", "workflow_dispatch"})
-MAX_RUNS = 10
+MAX_RUNS = 3
+MAX_ARTIFACT_PAGES = 5  # artifact-list pages per lookup, across all inspected runs
+RATE_LIMIT_FLOOR = 100  # stop before the next call once Remaining drops below this
 MAX_UNPACKED = 1 << 30  # a report archive larger than 1 GiB unpacked is refused
 
 Fetch = Callable[[str, dict[str, str]], tuple[int, Mapping[str, str], bytes]]
@@ -63,11 +65,20 @@ class ApiError(Exception):
         self.headers = dict(headers or {})
 
 
+class RateLimited(Exception):
+    """The previous response's `X-RateLimit-Remaining` fell below the floor: the
+    lookup stops instead of spending the caller's last calls. Never retried."""
+
+
 class GitHubApi:
     def __init__(self, base_url: str, token: str, fetch: Fetch = urllib_fetch):
         self.base_url = base_url.rstrip("/")
         self.token = token
         self.fetch = fetch
+        self.calls = 0  # real GETs this lookup spent (memo hits do not count)
+        self._memo: dict[str, tuple[Any, dict[str, str]]] = {}
+        self._remaining: str | None = None  # previous real response's quota header
+        self._artifact_pages = 0  # artifact-list pages spent (global per lookup)
 
     def headers(self) -> dict[str, str]:
         headers = {
@@ -79,9 +90,28 @@ class GitHubApi:
             headers["Authorization"] = f"Bearer {self.token}"
         return headers
 
-    def get_json(self, path: str, params: Mapping[str, str] | None = None) -> Any:
-        url = self.base_url + path + ("?" + urlencode(params) if params else "")
+    def _check_floor(self) -> None:
+        if self._remaining is None:
+            return  # first call, or the previous response carried no quota header
+        try:
+            remaining = int(self._remaining)
+        except ValueError:
+            return  # unparsable header: proceed; the 403 classify backstops
+        if remaining < RATE_LIMIT_FLOOR:
+            raise RateLimited(
+                f"X-RateLimit-Remaining {remaining} is below the floor "
+                f"of {RATE_LIMIT_FLOOR}"
+            )
+
+    def get_url(self, url: str) -> tuple[Any, dict[str, str]]:
+        """GET a full URL, returning (document, headers). Successful GETs are
+        memoized by URL for the life of this instance (one lookup)."""
+        if url in self._memo:
+            return self._memo[url]
+        self._check_floor()
         status, headers, body = self.fetch(url, self.headers())
+        self._remaining = _header(headers, "X-RateLimit-Remaining") or None
+        self.calls += 1
         try:
             doc = json.loads(body.decode("utf-8")) if body else None
         except (UnicodeDecodeError, json.JSONDecodeError):
@@ -89,7 +119,12 @@ class GitHubApi:
         if status != 200:
             message = doc.get("message", "") if isinstance(doc, dict) else ""
             raise ApiError(status, message, headers)
-        return doc
+        self._memo[url] = (doc, dict(headers))
+        return doc, dict(headers)
+
+    def get_json(self, path: str, params: Mapping[str, str] | None = None) -> Any:
+        url = self.base_url + path + ("?" + urlencode(params) if params else "")
+        return self.get_url(url)[0]
 
 
 @dataclass(frozen=True)
@@ -153,13 +188,30 @@ def _latest_job_ids(api: GitHubApi, repo: str, run_id: int) -> set[str] | None:
         return None
 
 
+def _next_link(headers: Mapping[str, str]) -> str:
+    """The `rel="next"` URL of a GitHub `Link` header, or "" when there is none."""
+    for part in _header(headers, "Link").split(","):
+        found = re.match(r'\s*<([^>]+)>\s*;(.*)$', part)
+        if found and re.search(r'rel\s*=\s*("next"|\'next\'|next)([;,]|\s*$)', found.group(2)):
+            return found.group(1).strip()
+    return ""
+
+
 def _newest_match(api: GitHubApi, repo: str, run_id: int, match: Matcher) -> str | None:
-    listing = api.get_json(f"/repos/{repo}/actions/runs/{run_id}/artifacts", {"per_page": "100"})
-    hits = [
-        a
-        for a in listing.get("artifacts", [])
-        if not a.get("expired") and match.matches(str(a.get("name", "")))
-    ]
+    params: dict[str, str] = {"per_page": "100"}
+    if match.exact:
+        params["name"] = match.exact
+    url = api.base_url + f"/repos/{repo}/actions/runs/{run_id}/artifacts?" + urlencode(params)
+    hits: list = []
+    while url and api._artifact_pages < MAX_ARTIFACT_PAGES:
+        api._artifact_pages += 1
+        listing, headers = api.get_url(url)
+        hits.extend(
+            a
+            for a in listing.get("artifacts", [])
+            if not a.get("expired") and match.matches(str(a.get("name", "")))
+        )
+        url = "" if match.exact else _next_link(headers)
     if len(hits) > 1 and match.prefix:
         # Default names end in the uploading job's check run id. Several matches are either
         # re-run attempts (only the latest attempt's job counts) or different checks sharing
@@ -392,6 +444,8 @@ def classify(exc_or_reason: Exception | str) -> str:
     spent (X-RateLimit-Remaining: 0, matched case-insensitively) or the message names
     the rate limit. Accepts the exception or the human-readable reason from _reason().
     """
+    if isinstance(exc_or_reason, RateLimited):
+        return "none-rate-limited"
     if isinstance(exc_or_reason, str):
         text = exc_or_reason.lower()
         if "rate limit" in text:
@@ -412,6 +466,8 @@ def classify(exc_or_reason: Exception | str) -> str:
 
 
 def _reason(exc: Exception) -> str:
+    if isinstance(exc, RateLimited):
+        return "GitHub API rate limit reached"
     if isinstance(exc, ApiError):
         verdict = classify(exc)
         if verdict == "none-rate-limited":
@@ -509,7 +565,7 @@ def resolve(env: Mapping[str, str], fetch: Fetch) -> int:
     except IdentityCollision as exc:
         reason = str(exc)
         status = "none-error"
-    except (ApiError, OSError, ValueError, KeyError, TypeError) as exc:
+    except (ApiError, RateLimited, OSError, ValueError, KeyError, TypeError) as exc:
         reason = _reason(exc)
         status = classify(exc)
     except Exception as exc:  # a lookup must never fail the caller's job
