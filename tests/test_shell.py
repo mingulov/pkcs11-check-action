@@ -545,11 +545,11 @@ def test_install_rebuilds_latest_fallback_below_min(tmp_path):
 @pytest.mark.parametrize("spec", ["latest", ""])
 def test_install_latest_spec_is_capped(tmp_path, spec):
     """`latest` installs the newest release from the floor below the next
-    minor — never 0.4, which users opt into with an explicit pin."""
+    major — never 1.0, which users opt into with an explicit pin."""
     proc, _, log = fake_install(tmp_path, "0.3.5", spec=spec)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     (pip_line,) = [line for line in log.splitlines() if " -m pip install " in line]
-    assert pip_line.endswith("pkcs11-check>=0.3.5,<0.4")
+    assert pip_line.endswith("pkcs11-check>=0.3.5,<1.0")
 
 
 def test_install_rejects_0_3_4(tmp_path):
@@ -559,10 +559,10 @@ def test_install_rejects_0_3_4(tmp_path):
 
 
 def test_install_explicit_version_above_cap_allowed(tmp_path):
-    """An explicit pin above the cap is the opt-in to the next minor."""
-    proc, outputs, _ = fake_install(tmp_path, "0.4.0", spec="0.4.0")
+    """An explicit pin above the cap is the opt-in to the next major."""
+    proc, outputs, _ = fake_install(tmp_path, "1.0.0", spec="1.0.0")
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "tool-version=0.4.0" in outputs
+    assert "tool-version=1.0.0" in outputs
 
 
 def test_prepare_rejects_newline_values(tmp_path):

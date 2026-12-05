@@ -579,9 +579,9 @@ identity format. Removing or renaming any of them needs a major version;
 deprecations warn for at least one minor release. `v1` moves to each `v1.x.y`.
 
 - **Minimum pkcs11-check: 0.3.5.** An older version fails the install step with a clear error.
-- **`latest` means the newest 0.3.x, never 0.4.** It installs `pkcs11-check>=0.3.5,<0.4`:
-  a new tool minor can need an action change first, so it stays an explicit opt-in (pin
-  `pkcs11-check-version: "0.4.x"`) instead of a surprise. An explicit pin above the cap is
+- **`latest` means the newest 0.x below 1.0, never 1.0.** It installs `pkcs11-check>=0.3.5,<1.0`:
+  a new tool major can need an action change first, so it stays an explicit opt-in (pin
+  `pkcs11-check-version: "1.0.0"`) instead of a surprise. An explicit pin above the cap is
   always allowed.
 - **Early warning.** A weekly [canary](.github/workflows/tool-canary.yml) runs this action
   against pkcs11-check `main`, so a tool change that needs an action change is caught before

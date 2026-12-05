@@ -10,7 +10,7 @@
 set -euo pipefail
 
 MIN_TOOL_VERSION=0.3.5
-MAX_TOOL_VERSION_EXCL=0.4
+MAX_TOOL_VERSION_EXCL=1.0
 
 # version_lt A B: true when release A < release B, comparing leading numeric fields
 # ("0.3.3+main.abc" -> 0 3 3; missing fields count as 0). Bash 3.2 compatible.
@@ -39,7 +39,7 @@ main() {
   case "$version" in
     "" | latest)
       # `latest` tracks the newest release from the floor below the next
-      # minor: a new tool minor may need an action change first, so users opt
+      # major: a new tool major may need an action change first, so users opt
       # into it with an explicit pin instead of waking up to it. The
       # install-plan step dry-runs this same spec (toolcache.py mirrors these
       # bounds); the expectation is empty when pip was too old to resolve, and

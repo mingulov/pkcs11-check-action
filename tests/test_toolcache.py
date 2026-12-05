@@ -84,8 +84,8 @@ def test_key_changes_with_runner_temp():
 
 
 def test_tool_spec_forms():
-    assert toolcache.tool_spec("") == "pkcs11-check>=0.3.5,<0.4"
-    assert toolcache.tool_spec("latest") == "pkcs11-check>=0.3.5,<0.4"
+    assert toolcache.tool_spec("") == "pkcs11-check>=0.3.5,<1.0"
+    assert toolcache.tool_spec("latest") == "pkcs11-check>=0.3.5,<1.0"
     assert toolcache.tool_spec("0.3.5") == "pkcs11-check==0.3.5"
 
 
@@ -343,7 +343,7 @@ def test_plan_cli_end_to_end(tmp_path, monkeypatch):
     # plan runs in-process, so the key's base prefix is this interpreter's.
     # The dry-run spec for `latest` is the capped range, not the bare name.
     sha16 = hashlib.sha256(
-        ("pkcs11-check>=0.3.5,<0.4" + digest + "3.13.1 (fake)"
+        ("pkcs11-check>=0.3.5,<1.0" + digest + "3.13.1 (fake)"
          + os.path.realpath(sys.base_prefix)).encode()
     ).hexdigest()[:16]
     want_key = f"p11ca-tool-linux-x64-py3.13-{sha16}-{temp}"
