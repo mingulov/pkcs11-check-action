@@ -299,6 +299,17 @@ def trusted_runs(
     ]
 
 
+def _commit_on_branch(api: GitHubApi, repo: str, branch: str, head_sha: str) -> bool:
+    """True when `head_sha` is on `branch` (R3.4): the runs API `branch` filter
+    matches `head_branch` as a string, so a same-named tag's runs pollute branch
+    lookups. With base=`branch` and head=`head_sha`, `identical` (same commit)
+    and `behind` (head is an ancestor of base) mean the commit is on the branch;
+    `ahead`/`diverged` mean it is not. The branch goes into the basehead raw:
+    the compare endpoint accepts slashes there."""
+    doc = api.get_json(f"/repos/{repo}/compare/{branch}...{head_sha}")
+    return isinstance(doc, dict) and doc.get("status") in ("identical", "behind")
+
+
 def find_branch_reference(
     api: GitHubApi,
     repo: str,
@@ -312,6 +323,14 @@ def find_branch_reference(
     for run in trusted[:max_runs]:
         name = _newest_match(api, repo, int(run["id"]), match)
         if name:
+            # The compare runs only after an identity match, never speculatively
+            # per run: misses cost zero compares, so the miss cap holds
+            # structurally. A run without a head_sha has nothing to compare, so
+            # it is accepted unchecked (the runs API always sends one).
+            head_sha = run.get("head_sha")
+            if head_sha and not _commit_on_branch(api, repo, branch, str(head_sha)):
+                print(f"run is not on branch {branch}")
+                continue
             return Reference("artifact", int(run["id"]), name, "", "", _describe(branch, run))
     return None
 

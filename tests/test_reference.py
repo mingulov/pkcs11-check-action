@@ -1135,6 +1135,71 @@ def test_resolve_miss_rescan_reuses_memoized_pages_at_spent_budget(tmp_path):
     assert len(fetch.calls) == 6
 
 
+# --- branch references are branches: same-named tags ignored (R3.4) ------------------
+
+
+def compare_path(branch: str, sha: str) -> str:
+    return f"/repos/{REPO}/compare/{branch}...{sha}"
+
+
+@pytest.mark.parametrize("tag_status", ["ahead", "diverged"])
+def test_tag_named_like_branch_ignored(capsys, tag_status):
+    # Review Focus 2: a tag named "main" pollutes the branch lookup — the runs
+    # API `branch` filter matches head_branch as a string. The tag's run is
+    # newer and HAS the artifact, but its commit is not on the branch, so the
+    # lookup skips it (compare says ahead/diverged; reason printed) and finds
+    # the branch run's artifact behind it. The newest run holds no artifact:
+    # no identity match means no compare fires for it (compare-after-match).
+    newest = run(10, number=10)
+    newest["head_sha"] = "c0ffee000000000000000000000000000000000010"
+    tag_run = run(8, number=8)
+    tag_run["head_sha"] = "c0ffee000000000000000000000000000000000008"
+    branch_run = run(7, number=7)
+    branch_run["head_sha"] = "c0ffee000000000000000000000000000000000007"
+    api, fake = api_for(
+        {
+            RUNS: (200, {"workflow_runs": [newest, tag_run, branch_run]}),
+            arts_path(10): (200, artifacts()),
+            arts_path(8): (200, artifacts(PREFIX + "8")),
+            arts_path(7): (200, artifacts(PREFIX + "7")),
+            compare_path("main", tag_run["head_sha"]): (200, {"status": tag_status}),
+            compare_path("main", branch_run["head_sha"]): (200, {"status": "behind"}),
+        }
+    )
+    ref = reference.find_branch_reference(
+        api, REPO, "ci.yml", "main", Matcher(prefix=PREFIX), 99
+    )
+    assert ref is not None and (ref.run_id, ref.artifact_name) == (7, PREFIX + "7")
+    out = capsys.readouterr().out
+    assert "run is not on branch main" in out.splitlines()
+    assert "::warning" not in out
+    compares = [p for p, _, _ in fake.calls if "/compare/" in p]
+    assert len(compares) == 2  # tag-run rejected + branch-run accepted, miss unchecked
+    assert api.calls == 6  # 1 runs-list + 3 artifact pages + 2 compares
+
+
+@pytest.mark.parametrize("status", ["identical", "behind"])
+@pytest.mark.parametrize("branch", ["main", "release/2.x"])
+def test_branch_commit_accepted(status, branch):
+    # A candidate whose head_sha is on the branch (compare says identical or
+    # behind) is accepted — and only because the compare said so: the lookup
+    # must actually request the compare URL (slashed branch names included).
+    sha = "deadbeef0000000000000000000000000000000001"
+    candidate = run(5, number=5)
+    candidate["head_sha"] = sha
+    api, fake = api_for(
+        {
+            RUNS: (200, {"workflow_runs": [candidate]}),
+            arts_path(5): (200, artifacts(PREFIX + "5")),
+            compare_path(branch, sha): (200, {"status": status}),
+        }
+    )
+    ref = reference.find_branch_reference(api, REPO, "ci.yml", branch, Matcher(prefix=PREFIX), 9)
+    assert ref is not None and (ref.run_id, ref.artifact_name) == (5, PREFIX + "5")
+    assert branch in ref.description
+    assert any(p == compare_path(branch, sha) for p, _, _ in fake.calls)
+
+
 def test_resolve_budget_collision_is_none_error(tmp_path):
     # Spent-budget multi-hit shape through resolve(): runs list + 5 pages with
     # digit-suffix hits on the first and last page. The jobs probe is skipped
