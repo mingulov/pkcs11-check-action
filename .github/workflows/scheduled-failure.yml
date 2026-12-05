@@ -21,7 +21,7 @@ permissions: {}
 jobs:
   report:
     name: Report scheduled failure
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # All three callers share one weekly window, so their reporters can run
     # within seconds of each other. Serialize across workflows so concurrent
     # runs cannot each miss the issue and create duplicates.

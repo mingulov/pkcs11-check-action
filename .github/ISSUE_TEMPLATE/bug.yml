@@ -41,7 +41,7 @@ body:
     id: runner
     attributes:
       label: Runner OS and architecture
-      placeholder: ubuntu-24.04 x64 (GitHub-hosted); self-hosted RHEL 9 arm64
+      placeholder: ubuntu-26.04 x64 (GitHub-hosted); self-hosted RHEL 9 arm64
     validations:
       required: true
   - type: textarea

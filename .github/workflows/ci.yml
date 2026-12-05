@@ -20,7 +20,7 @@ permissions:
 jobs:
   validate:
     name: Validate action metadata
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Parse action.yml and workflows as YAML
@@ -96,7 +96,7 @@ jobs:
   unit:
     # Unit tests for the scripts the action ships (scripts/*.py, scripts/*.sh).
     name: Unit tests (Python ${{ matrix.python }})
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     strategy:
       fail-fast: false
       matrix:
@@ -138,7 +138,7 @@ jobs:
     # JUnit), the run must fail as result=error instead of passing on exit 0/1 with
     # nothing to show.
     name: Usage errors (hostile inputs, missing evidence)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     env:
       HOSTILE_PIN: "p$$a\"b'c`d e"
     steps:
@@ -198,7 +198,7 @@ jobs:
     # The action must leave the caller's job as it found it: no PIN in later steps, the same
     # python on PATH, and separate report dirs and artifacts for two invocations.
     name: No leaks into the caller's job
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     env:
       CANARY_PIN: p11ca-canary-4711
     steps:
@@ -272,7 +272,7 @@ jobs:
     # (download-by-name picks one). Each leg uploads its report, then asserts both legs
     # uploaded distinct default names.
     name: Default artifact names (${{ matrix.leg }})
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     strategy:
       fail-fast: false
       matrix:
@@ -321,7 +321,7 @@ jobs:
     # the same job finds it current; emptying the default data dir and calling again
     # restores it from the cache (same key+path) instead of downloading it again.
     name: Vectors - fetch, present, restored
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Init token
@@ -382,7 +382,7 @@ jobs:
   baseline:
     # Baseline gating (main action) and the compare sub-action, from one reference run.
     name: Baseline gating and compare
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Init token
@@ -489,7 +489,7 @@ jobs:
     # run on the target branch holds this check's report it warns and never gates; after one
     # does, it compares against it.
     name: Reference lookup and baseline branch
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
       actions: read
@@ -622,7 +622,7 @@ jobs:
     # tested through Nitrokey's released PKCS#11 module (pinned by SHA-256). Same steps as
     # examples/network-hsm.yml.
     name: Network HSM (NetHSM service container)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     services:
       nethsm:
@@ -718,7 +718,7 @@ jobs:
     # incident where fetch-data died with CERTIFICATE_VERIFY_FAILED
     # because the interpreter's OpenSSL got shadowed.
     name: Fetch under shadowed OpenSSL
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -774,7 +774,7 @@ jobs:
 
   fail-fast:
     name: Setup errors fail the step
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
       actions: read
@@ -842,7 +842,7 @@ jobs:
     # containers ARE the test subject, and the weekly run exists to catch
     # their drift; a digest would freeze the subject at a stale snapshot.
     name: Containers (${{ matrix.distro }})
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
@@ -949,7 +949,7 @@ jobs:
     # so the venv home carries the proof, not an emptiness check.) Schedule+dispatch
     # only (PR cap).
     name: Explicit python input (self-hosted shape)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
