@@ -1652,6 +1652,75 @@ def test_reference_unverified_when_attestation_absent_404(tmp_path, monkeypatch,
     assert "HTTP 404" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("code", ["401", "403"])
+def test_reference_unverified_when_attestation_forbidden(tmp_path, monkeypatch, capsys, code):
+    # Final-review fix (I1): token-side errors on the attestations endpoint
+    # (missing attestations: read, ineligible plan) are "could not check",
+    # not checked-bad — the reference is found + unverified, never unusable.
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _write_fake_gh(
+        bin_dir,
+        f'echo "Error: HTTP {code}: Forbidden '
+        '(https://api.github.com/repos/o/r/attestations/sha256:abc)" >&2\n'
+        "exit 1\n",
+    )
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    env = _release_env(tmp_path)
+    fetch = _release_asset_fetch(_result_zip_bytes())
+    assert reference.main(["resolve"], env=env, fetch=fetch) == 0
+    out = outputs_of(env)
+    assert out["found"] == "true" and out["source"] == "asset"
+    assert "unverified" in out["description"]
+    assert f"HTTP {code}" in capsys.readouterr().out
+
+
+def test_verify_attestation_sets_gh_host_for_data_residency(tmp_path, monkeypatch):
+    # Final-review fix (M2): on a non-github.com host the gh child is pointed
+    # at it via GH_HOST, derived from GITHUB_SERVER_URL.
+    import subprocess
+
+    monkeypatch.setattr(reference.shutil, "which", lambda _name: "/usr/bin/gh")
+    monkeypatch.setenv("GITHUB_SERVER_URL", "https://contoso.ghe.com")
+    monkeypatch.delenv("GH_HOST", raising=False)
+    seen: dict = {}
+
+    def _capture(*args, **kwargs):
+        seen.update(kwargs)
+        return subprocess.CompletedProcess(args[0], 0, b"", b"")
+
+    monkeypatch.setattr(reference.subprocess, "run", _capture)
+    assert reference.verify_attestation(tmp_path / "r.zip", REPO, "tok") is True
+    assert seen["env"]["GH_HOST"] == "contoso.ghe.com"
+
+
+@pytest.mark.parametrize(
+    "server_url",
+    ["https://github.com", "https://GITHUB.COM", "", "not a url", "http://"],
+    ids=["github.com", "github.com-upper", "empty", "unparsable", "no-host"],
+)
+def test_verify_attestation_leaves_gh_host_untouched(tmp_path, monkeypatch, server_url):
+    # Final-review fix (M2): github.com, missing or unparsable server URLs
+    # leave the child env's GH_HOST untouched (ambient behavior).
+    import subprocess
+
+    monkeypatch.setattr(reference.shutil, "which", lambda _name: "/usr/bin/gh")
+    if server_url:
+        monkeypatch.setenv("GITHUB_SERVER_URL", server_url)
+    else:
+        monkeypatch.delenv("GITHUB_SERVER_URL", raising=False)
+    monkeypatch.delenv("GH_HOST", raising=False)
+    seen: dict = {}
+
+    def _capture(*args, **kwargs):
+        seen.update(kwargs)
+        return subprocess.CompletedProcess(args[0], 0, b"", b"")
+
+    monkeypatch.setattr(reference.subprocess, "run", _capture)
+    assert reference.verify_attestation(tmp_path / "r.zip", REPO, "tok") is True
+    assert "GH_HOST" not in seen["env"]
+
+
 def test_reference_unusable_when_verify_fails_other_error(tmp_path, monkeypatch):
     # R3.5 fix (I1): the 404 split stays strict by default — any other
     # nonzero-stderr (e.g. a bad signature) still makes the asset unusable.

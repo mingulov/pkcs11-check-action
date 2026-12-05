@@ -26,7 +26,7 @@ from dataclasses import dataclass, replace
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 
 # Only these runs may serve as a reference: never pull requests (untrusted code wrote them).
 TRUSTED_EVENTS = frozenset({"push", "schedule", "workflow_dispatch"})
@@ -484,17 +484,29 @@ def verify_attestation(zip_path: Path, repo: str, token: str) -> bool | None:
 
     True when `gh attestation verify` accepts it, False when it rejects the
     bytes (bad signature or anything unrecognized), None when there is nothing
-    to verify: no gh to ask (not on PATH, cannot run, timed out) or gh reports
-    no attestation recorded for the digest (HTTP 404 on the attestations API).
+    to verify: no gh to ask (not on PATH, cannot run, timed out), gh reports
+    no attestation recorded for the digest (HTTP 404 on the attestations API),
+    or the token cannot read attestations (HTTP 401/403 on the same API).
     The lookup reports None marked unverified instead of failing. The job token
-    rides in GH_TOKEN (never argv, never logged). A local CLI call: outside the
-    API-call budget, like the asset download itself.
+    rides in GH_TOKEN (never argv, never logged). One more REST call on the
+    same token — the attestations list call in the common case; trust-root
+    fetches are off-quota — within the 8-call cap (the release path never
+    overlaps the branch path's ref+compare), but not floor-gated: gh ignores
+    the rate-limit floor. GH_HOST is derived from GITHUB_SERVER_URL for
+    non-github.com hosts (data residency); github.com, missing or unparsable
+    URLs leave the child env untouched.
     """
     if shutil.which("gh") is None:
         return None
     env = dict(os.environ)
     if token:
         env["GH_TOKEN"] = token
+    try:
+        host = urlsplit(env.get("GITHUB_SERVER_URL", "")).hostname
+    except ValueError:
+        host = None
+    if host and host != "github.com":
+        env["GH_HOST"] = host
     try:
         proc = subprocess.run(
             ["gh", "attestation", "verify", str(zip_path), "--repo", repo],
@@ -518,10 +530,16 @@ def verify_attestation(zip_path: Path, repo: str, token: str) -> bool | None:
         # (.../attestations/sha256:...)`, exit 1 — matched on the numeric code
         # plus the digest-endpoint fragment, so locale rewordings cannot fake
         # it, a 404 from any other URL (the trust root) cannot fake it, and
-        # any future rewording falls back to fail-safe False. Caveat: a
-        # permission-404 renders identically and also lands lenient; the
-        # comparison is marked unverified and the README guides the permission.
-        if "HTTP 404" in stderr and "/attestations/sha256:" in stderr:
+        # any future rewording falls back to fail-safe False. HTTP 401 and
+        # 403 on the same endpoint are equally lenient: token-side errors
+        # (missing attestations: read, ineligible plan) cannot be forced by
+        # asset bytes, so they are "could not check", not checked-bad. Caveat:
+        # a permission-404 renders identically and also lands lenient; in all
+        # three cases the comparison stays marked unverified and warned, and
+        # the README guides the permission.
+        if (
+            "HTTP 401" in stderr or "HTTP 403" in stderr or "HTTP 404" in stderr
+        ) and "/attestations/sha256:" in stderr:
             return None
         return False
     return True
