@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import json
 import os
+import shutil
 import socket
 import stat
 import subprocess
@@ -343,6 +344,93 @@ def test_lock_own_pid_is_taken_promptly(tmp_path):
         pass
     assert time.monotonic() - start < 10, "own-pid takeover was not prompt"
     assert not lock_dir.exists()
+
+
+def test_takeover_waits_for_in_process_acquire(tmp_path):
+    # Live-lock-takeover race: a rival takeover must never run between a
+    # winner's pid write and its _HELD_LOCKS registration. The main thread
+    # simulates the winner mid-acquire (dir + own-pid file written, key not
+    # registered yet) while holding _HELD_GUARD; the worker's takeover must
+    # block until the guard is released, then see the registration and wait
+    # (False) instead of stealing the live lock.
+    data = tmp_path / "data"
+    data.mkdir()
+    lock_dir = data / ".p11ca.lock"
+    lock_dir.mkdir()
+    pid_file = lock_dir / "pid"
+    me = f"{socket.gethostname()}\n{os.getpid()}"
+    pid_file.write_text(me, encoding="utf-8")
+    key = vectors._held_key(lock_dir)
+    results: list[bool] = []
+    worker = threading.Thread(
+        target=lambda: results.append(vectors._take_over_stale_lock(lock_dir, pid_file))
+    )
+    vectors._HELD_GUARD.acquire()
+    try:
+        worker.start()
+        worker.join(timeout=0.5)
+        assert worker.is_alive(), "takeover ran inside an in-process acquire"
+        vectors._HELD_LOCKS.add(key)  # winner completes registration
+    finally:
+        vectors._HELD_GUARD.release()
+    try:
+        worker.join(timeout=10)
+        assert not worker.is_alive(), "takeover hung after the guard was released"
+        assert results == [False]
+        assert lock_dir.is_dir(), "takeover removed a live lock"
+        assert pid_file.read_text(encoding="utf-8") == me
+    finally:
+        vectors._HELD_LOCKS.discard(key)
+        shutil.rmtree(lock_dir, ignore_errors=True)
+
+
+def test_takeover_holds_guard_across_remove(tmp_path, monkeypatch):
+    # Decide-and-remove atomicity: a takeover must still hold _HELD_GUARD
+    # while it removes the lock dir, so no in-process acquire can slip its
+    # pid write + registration between the staleness decision and the removal
+    # (which would delete a live lock and let both legs fetch). The gated
+    # rmtree freezes the worker mid-remove; the main thread must NOT be able
+    # to take the guard at that point.
+    data = tmp_path / "data"
+    data.mkdir()
+    lock_dir = data / ".p11ca.lock"
+    lock_dir.mkdir()
+    (lock_dir / "pid").write_text(
+        f"{socket.gethostname()}\n{os.getpid()}", encoding="utf-8"
+    )
+    assert vectors._held_key(lock_dir) not in vectors._HELD_LOCKS
+    real_rmtree = shutil.rmtree
+    entered = threading.Event()
+    release = threading.Event()
+
+    def gated_rmtree(*args, **kwargs):
+        entered.set()
+        assert release.wait(timeout=10), "rmtree gate never released"
+        return real_rmtree(*args, **kwargs)
+
+    monkeypatch.setattr(vectors.shutil, "rmtree", gated_rmtree)
+    results: list[bool] = []
+    worker = threading.Thread(
+        target=lambda: results.append(
+            vectors._take_over_stale_lock(lock_dir, lock_dir / "pid")
+        )
+    )
+    try:
+        worker.start()
+        assert entered.wait(timeout=10), "takeover never reached rmtree"
+        got_guard = vectors._HELD_GUARD.acquire(timeout=0.5)
+        try:
+            assert not got_guard, "takeover dropped the guard before removing the lock"
+        finally:
+            if got_guard:
+                vectors._HELD_GUARD.release()
+            release.set()
+        worker.join(timeout=10)
+        assert not worker.is_alive()
+        assert results == [True]
+    finally:
+        vectors._HELD_LOCKS.discard(vectors._held_key(lock_dir))
+        real_rmtree(lock_dir, ignore_errors=True)
 
 
 def test_lock_legacy_pid_file_uses_age_rule(tmp_path):
