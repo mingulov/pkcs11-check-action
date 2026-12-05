@@ -889,7 +889,8 @@ def test_verify_uses_manifest_hashes(tmp_path):
     manifest carries no per-file hashes. verify() therefore checks the
     manifest pin plus a canonical tree hash recorded at fetch time: pin
     mismatch, tree mismatch, and missing/corrupt records all fail closed
-    (refetch once, self-healing), never crash, never grandfather.
+    (refetch once — the data dir self-heals, but the cache entry needs manual
+    deletion), never crash, never grandfather.
     """
     manifest = {"cctv": {"commit": "abc"}}
     data = tmp_path / "data"
@@ -904,7 +905,8 @@ def test_verify_uses_manifest_hashes(tmp_path):
             json.dumps({"pin": pin, "tree": tree}, sort_keys=True), encoding="utf-8"
         )
 
-    # Missing record -> False (old record-less entries refetch once, then heal).
+    # Missing record -> False (old record-less entries refetch once — the data
+    # dir heals, but the cache entry needs manual deletion).
     assert vectors.verify(data, "cctv", manifest) is False
     # Both match -> True.
     write_record("abc", vectors.tree_hash(subdir))
@@ -1032,4 +1034,183 @@ def test_tree_hash_missing_root_raises(tmp_path):
         vectors.tree_hash(missing)
     data = tmp_path / "data"
     manifest = {"cctv": {"commit": "abc"}}
+    assert vectors.verify(data, "cctv", manifest) is False
+
+
+def test_tree_hash_distinguishes_symlink_from_marker_content_file(tmp_path):
+    # Type-confusion pin (M1): a symlink `x -> target` must NOT hash like a
+    # regular file `x` whose bytes are the old symlink marker
+    # b"link\x00"+target. Each framed entry carries a type byte (b"F"/b"L"),
+    # so no file listing and no symlink listing ever frame alike.
+    link_tree = tmp_path / "link"
+    link_tree.mkdir()
+    (link_tree / "x").symlink_to("target")
+    file_tree = tmp_path / "file"
+    file_tree.mkdir()
+    (file_tree / "x").write_bytes(b"link\x00" + b"target")
+    assert vectors.tree_hash(link_tree) != vectors.tree_hash(file_tree)
+
+
+def _tampered_restored_pair(tmp_path):
+    """Two real-manifest sources with matching records; cctv tampered after.
+
+    Returns (manifest, data). Both sources carry pin + tree records, then one
+    file in cctv is tampered so verification fails for cctv only.
+    """
+    manifest = vectors.load_manifest(vectors.manifest_path())
+    data = tmp_path / "data"
+    for name in ("cctv", "wycheproof"):
+        subdir = data / name
+        subdir.mkdir(parents=True)
+        (subdir / "cases.json").write_text('{"v": 1}', encoding="utf-8")
+        (subdir / ".p11ca-pin").write_text(manifest[name]["commit"], encoding="utf-8")
+        (subdir / ".p11ca-tree").write_text(
+            json.dumps(
+                {"pin": manifest[name]["commit"], "tree": vectors.tree_hash(subdir)},
+                sort_keys=True,
+            ),
+            encoding="utf-8",
+        )
+    (data / "cctv" / "cases.json").write_text('{"v": "tampered"}', encoding="utf-8")
+    return manifest, data
+
+
+def _healing_tool(tmp_path):
+    """A fake tool that restores cases.json and logs each fetched source."""
+    tool = tmp_path / "fake-tool"
+    tool.write_text(
+        "#!/usr/bin/env python3\n"
+        "import sys, pathlib\n"
+        "name, d = sys.argv[2], pathlib.Path(sys.argv[4])\n"
+        "(d / name / 'cases.json').write_text('{\"v\": 1}', encoding='utf-8')\n"
+        "open(d.parent / 'calls.log', 'a').write(name + '\\n')\n",
+        encoding="utf-8",
+    )
+    tool.chmod(tool.stat().st_mode | stat.S_IEXEC)
+    return tool
+
+
+@needs_tool
+def test_verify_warning_printed_exactly_once_per_failing_source(
+    tmp_path, monkeypatch, capsys
+):
+    # Both sources restored this run and both tampered: each source's warning
+    # appears EXACTLY once (the quiet pre-lock gate must not double-warn with
+    # the under-lock re-check).
+    manifest, data = _tampered_restored_pair(tmp_path)
+    (data / "wycheproof" / "cases.json").write_text('{"v": "tampered"}', encoding="utf-8")
+    out = tmp_path / "out.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    monkeypatch.setenv("P11CA_BIN", str(_healing_tool(tmp_path)))
+    monkeypatch.setenv("P11CA_SOURCES", "cctv wycheproof")
+    monkeypatch.setenv("P11CA_DATA_DIR", str(data))
+    monkeypatch.setenv("P11CA_RESTORED_CCTV", "true")
+    monkeypatch.setenv("P11CA_RESTORED_WYCHEPROOF", "true")
+    assert vectors.main(["fetch"]) == 0
+    assert _outputs(out)["vectors"] == "fetched"
+    warns = [line for line in capsys.readouterr().out.splitlines() if "::warning::" in line]
+    assert len(warns) == 2
+    assert sum("cctv" in line for line in warns) == 1
+    assert sum("wycheproof" in line for line in warns) == 1
+    assert vectors.verify(data, "cctv", manifest) is True
+    assert vectors.verify(data, "wycheproof", manifest) is True
+
+
+@needs_tool
+def test_verify_warning_names_cache_key_and_delete_command(tmp_path, monkeypatch, capsys):
+    # I1-docs pin: the locked re-check warning names the exact cache key and
+    # the `gh cache delete` command that clears the failing entry. The key is
+    # computed with vectors.cache_key from the same inputs vplan uses
+    # (RUNNER_OS env with the same default + manifest pin), so it matches the
+    # stored entry by construction.
+    manifest, data = _tampered_restored_pair(tmp_path)
+    out = tmp_path / "out.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    monkeypatch.setenv("P11CA_BIN", str(_healing_tool(tmp_path)))
+    monkeypatch.setenv("P11CA_SOURCES", "cctv")
+    monkeypatch.setenv("P11CA_DATA_DIR", str(data))
+    monkeypatch.setenv("P11CA_RESTORED_CCTV", "true")
+    monkeypatch.setenv("RUNNER_OS", "Linux")
+    assert vectors.main(["fetch"]) == 0
+    announced = capsys.readouterr().out
+    key = vectors.cache_key("Linux", "cctv", manifest["cctv"]["commit"])
+    assert "failed verification after restore; refetching" in announced
+    assert key in announced
+    assert f"gh cache delete {key}" in announced
+
+
+@needs_tool
+def test_failed_refetch_of_verify_failed_source_errors(tmp_path, monkeypatch, capsys):
+    # A verify-failed source whose refetch fails (the fake tool exits 1) ends
+    # the run as an error: rc == 1 plus a ::error:: line, never a silent
+    # restore of the failing tree.
+    _manifest, data = _tampered_restored_pair(tmp_path)
+    tool = tmp_path / "fake-tool"
+    tool.write_text("#!/usr/bin/env python3\nimport sys\nsys.exit(1)\n", encoding="utf-8")
+    tool.chmod(tool.stat().st_mode | stat.S_IEXEC)
+    real_fetch_sources = vectors.fetch_sources
+    monkeypatch.setattr(
+        vectors,
+        "fetch_sources",
+        lambda tool, sources, data_dir: real_fetch_sources(
+            tool, sources, data_dir, sleep=lambda _: None
+        ),
+    )
+    out = tmp_path / "out.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    monkeypatch.setenv("P11CA_BIN", str(tool))
+    monkeypatch.setenv("P11CA_SOURCES", "cctv")
+    monkeypatch.setenv("P11CA_DATA_DIR", str(data))
+    monkeypatch.setenv("P11CA_RESTORED_CCTV", "true")
+    assert vectors.main(["fetch"]) == 1
+    announced = capsys.readouterr().out
+    assert "::warning::" in announced and "cctv" in announced
+    assert "::error::fetch-data failed for: cctv" in announced
+
+
+@needs_tool
+def test_record_less_restored_entry_warns_and_refetches(tmp_path, monkeypatch, capsys):
+    # Record-less end-to-end: an entry restored this run with a matching pin
+    # but no .p11ca-tree record warns and is refetched (the tool runs for it),
+    # leaving a valid record behind in the data dir.
+    manifest = vectors.load_manifest(vectors.manifest_path())
+    data = tmp_path / "data"
+    subdir = data / "cctv"
+    subdir.mkdir(parents=True)
+    (subdir / "cases.json").write_text('{"v": 1}', encoding="utf-8")
+    (subdir / ".p11ca-pin").write_text(manifest["cctv"]["commit"], encoding="utf-8")
+    out = tmp_path / "out.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    monkeypatch.setenv("P11CA_BIN", str(_healing_tool(tmp_path)))
+    monkeypatch.setenv("P11CA_SOURCES", "cctv")
+    monkeypatch.setenv("P11CA_DATA_DIR", str(data))
+    monkeypatch.setenv("P11CA_RESTORED_CCTV", "true")
+    assert vectors.main(["fetch"]) == 0
+    assert _outputs(out)["vectors"] == "fetched"
+    assert (tmp_path / "calls.log").read_text(encoding="utf-8") == "cctv\n"
+    assert vectors.verify(data, "cctv", manifest) is True
+    announced = capsys.readouterr().out
+    assert "::warning::" in announced and "cctv" in announced
+
+
+@needs_tool
+@pytest.mark.parametrize("hit", ["false", "", None], ids=["false", "empty", "omitted"])
+def test_unrestored_source_skips_verification(tmp_path, monkeypatch, capsys, hit):
+    # cache-hit false/empty/omitted skips verification: a tampered tree that
+    # was NOT restored this run warns nothing and fetches nothing (the tool
+    # path does not even exist, so any fetch attempt would explode).
+    manifest, data = _tampered_restored_pair(tmp_path)
+    out = tmp_path / "out.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    monkeypatch.setenv("P11CA_BIN", str(tmp_path / "does-not-exist"))
+    monkeypatch.setenv("P11CA_SOURCES", "cctv")
+    monkeypatch.setenv("P11CA_DATA_DIR", str(data))
+    if hit is not None:
+        monkeypatch.setenv("P11CA_RESTORED_CCTV", hit)
+    assert vectors.main(["fetch"]) == 0
+    assert _outputs(out)["vectors"] == "restored"
+    assert "::warning::" not in capsys.readouterr().out
+    assert (data / "cctv" / "cases.json").read_text(encoding="utf-8") == (
+        '{"v": "tampered"}'
+    )
     assert vectors.verify(data, "cctv", manifest) is False

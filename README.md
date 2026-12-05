@@ -414,6 +414,16 @@ A new pkcs11-check release that moves a pin changes that source's key, so stale 
 No cache step is needed in your workflow. If a requested source is not visible to the run, the
 summary says so.
 
+A restored entry is verified against the tree record its fetch wrote next to it; an entry that
+fails verification is refetched, loudly — a `::warning::` names the source. Cache entries are
+immutable once saved, so a failing entry cannot be replaced automatically: it refetches every run
+until the entry is deleted manually with the `gh cache delete <key>` command from the warning.
+This fail-safe loop is deliberate — a bad entry never silently poisons a run.
+
+Threat model: verification stops accidental corruption, partial or mixed restores, pre-record
+entries, and naive tampering. It does not stop a record-aware cache poisoner: whoever can save
+under the key can recompute the record to match a tampered tree.
+
 ## Upstream pending
 
 | pkcs11-check issue | What changes here when it lands |

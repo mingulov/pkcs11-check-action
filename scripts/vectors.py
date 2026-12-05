@@ -435,21 +435,26 @@ def _hash_file(path: Path) -> tuple[bytes, int]:
 
 
 def tree_hash(root: Path) -> str:
-    """Canonical digest of a source tree: sorted paths, sizes, content hashes.
+    """Canonical digest of a source tree: sorted paths, types, sizes, content hashes.
 
-    Each regular file contributes its posix relative path (length-prefixed, so
-    no two listings frame alike), its size, and the SHA-256 of its contents;
-    the entries are sorted and hashed together. Symlinks — file and directory
-    alike — are hashed by their target path, never followed (vectors are
-    regular files in practice, and following could escape the subdir and
-    break determinism). Our own sidecars (.p11ca-pin, .p11ca-tree) are
-    excluded — they are ours, not the tool's — as is anything neither a
-    regular file nor a symlink. Empty (non-link) directories are invisible to
-    the hash: they carry no content, so this blind spot is benign.
+    Each entry contributes its posix relative path (length-prefixed, so no two
+    listings frame alike), a type byte (b"F" for regular files, b"L" for
+    symlinks — so a file and a symlink never frame alike even when their
+    bytes coincide), its size, and the SHA-256 of its contents; the entries
+    are sorted and hashed together. Symlinks — file and directory alike — are
+    hashed by their target path, never followed (vectors are regular files in
+    practice, and following could escape the subdir and break determinism).
+    Our own sidecars (.p11ca-pin, .p11ca-tree) are excluded — they are ours,
+    not the tool's — as is anything neither a regular file nor a symlink.
+    Empty (non-link) directories are invisible to the hash: they carry no
+    content, so this blind spot is benign. FIFOs, sockets, and devices
+    contribute nothing, and unreadable directories contribute nothing too: any
+    readability flip changes the hash, mismatches the record, and refetches
+    (fail-safe).
     """
     if not root.is_dir():
         raise NotADirectoryError(f"tree root is not a directory: {root}")
-    entries: list[tuple[bytes, int, bytes]] = []
+    entries: list[tuple[bytes, bytes, int, bytes]] = []
     for dirpath, dirnames, filenames in os.walk(root):
         # os.walk lists dir-symlinks in dirnames and never descends into them
         # (followlinks=False is the default): hash them by target, exactly
@@ -462,7 +467,7 @@ def tree_hash(root: Path) -> str:
             rel_bytes = link.relative_to(root).as_posix().encode("utf-8", "surrogateescape")
             target = os.readlink(link).encode("utf-8", "surrogateescape")
             marker = b"link\x00" + target
-            entries.append((rel_bytes, len(marker), hashlib.sha256(marker).digest()))
+            entries.append((rel_bytes, b"L", len(marker), hashlib.sha256(marker).digest()))
         for filename in filenames:
             path = Path(dirpath) / filename
             rel = path.relative_to(root).as_posix()
@@ -472,16 +477,17 @@ def tree_hash(root: Path) -> str:
             if path.is_symlink():
                 target = os.readlink(path).encode("utf-8", "surrogateescape")
                 marker = b"link\x00" + target
-                entries.append((rel_bytes, len(marker), hashlib.sha256(marker).digest()))
+                entries.append((rel_bytes, b"L", len(marker), hashlib.sha256(marker).digest()))
                 continue
             if not path.is_file():
                 continue
             digest, size = _hash_file(path)
-            entries.append((rel_bytes, size, digest))
+            entries.append((rel_bytes, b"F", size, digest))
     state = hashlib.sha256()
-    for rel_bytes, size, digest in sorted(entries):
+    for rel_bytes, kind, size, digest in sorted(entries):
         state.update(struct.pack(">Q", len(rel_bytes)))
         state.update(rel_bytes)
+        state.update(kind)
         state.update(struct.pack(">Q", size))
         state.update(digest)
     return state.hexdigest()
@@ -494,7 +500,8 @@ def verify(
 
     The record exists and parses, its pin equals the manifest pin, and the
     canonical tree hash matches. A missing or corrupt record fails closed
-    (False: refetch once, self-healing) — never a crash, never grandfathered.
+    (False: refetch once — the data dir self-heals, but the cache entry must
+    be deleted manually) — never a crash, never grandfathered.
     """
     pinned = manifest.get(source, {}).get("commit")
     if not pinned:
@@ -628,9 +635,19 @@ def _fetch(env: Mapping[str, str]) -> int:
             merge_restored_pins(data_dir, sources)
             stale = stale_sources(data_dir, sources, manifest)
             for name in _unverified_restored(env, data_dir, sources, stale, manifest):
+                # The key is computed with cache_key from the same inputs vplan
+                # uses (RUNNER_OS env with the same default + manifest pin), so
+                # it names the stored entry by construction.
+                key = cache_key(
+                    env.get("RUNNER_OS", "unknown"),
+                    name,
+                    str(manifest.get(name, {}).get("commit")),
+                )
                 print(
                     f"::warning::vectors: {name} failed verification after "
-                    "restore; refetching",
+                    f"restore; refetching. The cache entry cannot be replaced "
+                    f"automatically and must be deleted, or this repeats every "
+                    f"run: gh cache delete {key}",
                     flush=True,
                 )
                 stale.append(name)
