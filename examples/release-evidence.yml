@@ -52,6 +52,8 @@ jobs:
     needs: check
     permissions:
       contents: write # create the draft release, attach the report, publish it
+      id-token: write # attest the report's build provenance
+      attestations: write # attest the report's build provenance
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -75,6 +77,7 @@ jobs:
         with:
           report-dir: report
           identity: ${{ needs.check.outputs.identity }}
+          attest: true
 
       - name: Publish the release
         env:

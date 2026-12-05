@@ -134,23 +134,25 @@ def main(env: Mapping[str, str] | None = None, request: Request = urllib_request
         identity = env.get("P11CA_IDENTITY", "")
         if not identity:
             raise AttachError("identity is empty: pass the main action's `identity` output")
-        with tempfile.TemporaryDirectory(dir=env.get("RUNNER_TEMP") or None) as tmp:
-            archive = Path(tmp) / asset_name(identity)
-            zip_report(report_dir, archive)
-            url = upload(
-                request,
-                env.get("GITHUB_API_URL", "https://api.github.com"),
-                env.get("P11CA_TOKEN", ""),
-                env["GITHUB_REPOSITORY"],
-                tag,
-                archive,
-            )
+        # The zip persists under RUNNER_TEMP (one file, no copies): the attest step
+        # references this same path, so the attested bytes ARE the uploaded bytes.
+        archive = Path(env.get("RUNNER_TEMP") or tempfile.gettempdir()) / asset_name(identity)
+        zip_report(report_dir, archive)
+        url = upload(
+            request,
+            env.get("GITHUB_API_URL", "https://api.github.com"),
+            env.get("P11CA_TOKEN", ""),
+            env["GITHUB_REPOSITORY"],
+            tag,
+            archive,
+        )
     except (AttachError, OSError, ValueError, KeyError) as exc:
         print(f"::error title=pkcs11-check attach::{exc}")
         return 2
     print(f"Attached {asset_name(identity)} to release {tag}: {url}")
     with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
         fh.write(f"asset-url={url}\n")
+        fh.write(f"zip-path={archive}\n")
     return 0
 
 

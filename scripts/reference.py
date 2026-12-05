@@ -16,12 +16,13 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import urllib.error
 import urllib.request
 import zipfile
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
@@ -474,6 +475,33 @@ def download_asset(api: GitHubApi, url: str, dest: Path) -> None:
     dest.write_bytes(body)
 
 
+def verify_attestation(zip_path: Path, repo: str, token: str) -> bool | None:
+    """Check the downloaded asset against its build-provenance attestation (R3.5).
+
+    True when `gh attestation verify` accepts it, False when it rejects it, None
+    when there is no gh to ask (not on PATH, cannot run, timed out): the lookup
+    then reports the reference marked unverified instead of failing. The job
+    token rides in GH_TOKEN (never argv, never logged). A local CLI call: outside
+    the API-call budget, like the asset download itself.
+    """
+    if shutil.which("gh") is None:
+        return None
+    env = dict(os.environ)
+    if token:
+        env["GH_TOKEN"] = token
+    try:
+        proc = subprocess.run(
+            ["gh", "attestation", "verify", str(zip_path), "--repo", repo],
+            env=env,
+            capture_output=True,
+            timeout=120,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return proc.returncode == 0
+
+
 def safe_extract(zip_path: Path, dest: Path) -> None:
     """Unpack a report archive; refuse absolute paths, `..`, links and oversized content
     before writing anything."""
@@ -632,7 +660,18 @@ def resolve(env: Mapping[str, str], fetch: Fetch) -> int:
                 archive = Path(env["P11CA_WORK_DIR"]) / "reference.zip"
                 try:
                     download_asset(api, ref.asset_url, archive)
-                    safe_extract(archive, Path(path))
+                    verified = verify_attestation(archive, repo, env.get("P11CA_TOKEN", ""))
+                    if verified is False:
+                        reason = (
+                            f"{ref.artifact_name} on release {ref.tag} unusable: "
+                            "attestation verification failed"
+                        )
+                        ref = None
+                        status = "none-error"
+                    else:
+                        mark = "verified" if verified else "unverified"
+                        ref = replace(ref, description=f"{ref.description} (attestation {mark})")
+                        safe_extract(archive, Path(path))
                 except Exception as exc:  # any broken asset: no reference, never a failure
                     reason = f"{ref.artifact_name} on release {ref.tag} unusable: {exc!r}"
                     ref = None

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -413,10 +414,14 @@ def test_safe_extract_writes_members(tmp_path):
     assert (tmp_path / "out" / "sub" / "report.jsonl").exists()
 
 
-def test_resolve_release_downloads_asset_without_forwarding_token(tmp_path):
+def test_resolve_release_downloads_asset_without_forwarding_token(tmp_path, monkeypatch):
     import io
     import zipfile
 
+    # No gh on PATH: this test pins the download, not the attestation check.
+    empty = tmp_path / "emptybin"
+    empty.mkdir()
+    monkeypatch.setenv("PATH", str(empty))
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
         zf.writestr("results.json", '{"summary": {}, "units": []}')
@@ -496,10 +501,14 @@ def test_resolve_unexpected_exception_warns_and_exits_0(tmp_path, capsys):
     assert "IncompleteRead" in capsys.readouterr().out
 
 
-def test_resolve_corrupt_release_asset_warns_and_exits_0(tmp_path, capsys):
+def test_resolve_corrupt_release_asset_warns_and_exits_0(tmp_path, capsys, monkeypatch):
     import io
     import zipfile
 
+    # No gh on PATH: this test pins the corrupt-extract path, not the attestation check.
+    empty = tmp_path / "emptybin"
+    empty.mkdir()
+    monkeypatch.setenv("PATH", str(empty))
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("results.json", "x" * 4096)
@@ -1522,3 +1531,135 @@ def test_compare_non_404_error_propagates():
     )
     with pytest.raises(reference.ApiError, match="HTTP 500"):
         reference.find_branch_reference(api, REPO, "ci.yml", "main", Matcher(prefix=PREFIX), 9)
+
+
+# --- attested release evidence: verified on lookup when gh is available (R3.5) ---
+
+
+def _result_zip_bytes() -> bytes:
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("results.json", '{"summary": {}, "units": []}')
+    return buf.getvalue()
+
+
+def _release_asset_fetch(blob: bytes):
+    """One release holding ASSET, then the asset bytes (direct, no redirect)."""
+    releases = [release("v1.1.0", "2026-11-01T00:00:00Z", assets=[ASSET])]
+
+    def fetch(url, headers):
+        path = urlsplit(url).path
+        if path == RELEASES:
+            return 200, {}, json.dumps(releases).encode()
+        if path.endswith("/releases/assets/1"):
+            return 200, {}, blob
+        return 404, {}, b"{}"
+
+    return fetch
+
+
+def _release_env(tmp_path: Path) -> dict[str, str]:
+    return resolve_env(
+        tmp_path,
+        P11CA_BASELINE_SPEC="release",
+        GITHUB_EVENT_NAME="schedule",
+        GITHUB_REF_TYPE="branch",
+        GITHUB_REF_NAME="main",
+    )
+
+
+def _write_fake_gh(bin_dir: Path, body: str) -> None:
+    gh = bin_dir / "gh"
+    gh.write_text("#!/bin/sh\n" + body, encoding="utf-8")
+    gh.chmod(0o755)
+
+
+def test_reference_verified_when_gh_ok(tmp_path, monkeypatch):
+    # R3.5: `gh attestation verify` exiting 0 marks the release-asset reference
+    # verified. The CLI gets the downloaded zip, the repo, and the job token
+    # (GH_TOKEN from P11CA_TOKEN).
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _write_fake_gh(
+        bin_dir,
+        f'printf "%s\\n" "$@" > "{tmp_path}/args"\n'
+        f'printf "%s" "$GH_TOKEN" > "{tmp_path}/token"\n'
+        "exit 0\n",
+    )
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    env = _release_env(tmp_path)
+    fetch = _release_asset_fetch(_result_zip_bytes())
+    assert reference.main(["resolve"], env=env, fetch=fetch) == 0
+    out = outputs_of(env)
+    assert out["found"] == "true" and out["source"] == "asset"
+    assert "verified" in out["description"]
+    assert "unverified" not in out["description"]
+    argv = (tmp_path / "args").read_text(encoding="utf-8").splitlines()
+    assert argv == [
+        "attestation",
+        "verify",
+        str(tmp_path / "work" / "reference.zip"),
+        "--repo",
+        REPO,
+    ]
+    assert (tmp_path / "token").read_text(encoding="utf-8") == "tok"
+
+
+def test_reference_unusable_when_verify_fails(tmp_path, monkeypatch, capsys):
+    # R3.5: a nonzero `gh attestation verify` makes the asset unusable (no
+    # reference, none-error, the broken-asset reason) — never a run failure.
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _write_fake_gh(bin_dir, "exit 1\n")
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    env = _release_env(tmp_path)
+    fetch = _release_asset_fetch(_result_zip_bytes())
+    assert reference.main(["resolve"], env=env, fetch=fetch) == 0
+    out = outputs_of(env)
+    assert out["found"] == "false"
+    assert out["status"] == "none-error"
+    assert "unusable" in out["description"]
+    assert "attestation verification failed" in out["description"]
+    assert "no reference report found" in capsys.readouterr().out
+
+
+def test_unverified_without_gh(tmp_path, monkeypatch):
+    # R3.5: no `gh` on PATH — the asset reference is found but marked unverified.
+    empty = tmp_path / "emptybin"
+    empty.mkdir()
+    monkeypatch.setenv("PATH", str(empty))
+    env = _release_env(tmp_path)
+    fetch = _release_asset_fetch(_result_zip_bytes())
+    assert reference.main(["resolve"], env=env, fetch=fetch) == 0
+    out = outputs_of(env)
+    assert out["found"] == "true" and out["source"] == "asset"
+    assert "unverified" in out["description"]
+
+
+def test_artifact_reference_never_invokes_gh(tmp_path, monkeypatch):
+    # R3.5: attestation verification applies to release-asset downloads only; an
+    # artifact reference never runs `gh` (this fake would fail the lookup if called).
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _write_fake_gh(bin_dir, f'touch "{tmp_path}/called"\nexit 1\n')
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    env = resolve_env(tmp_path)
+    candidate = run(5, number=5)
+    candidate["head_sha"] = "c0ffee000000000000000000000000000000000005"
+    _, fake = api_for(
+        {
+            RUNS: (200, {"workflow_runs": [candidate]}),
+            arts_path(5): (200, artifacts(PREFIX + "5")),
+            ref_path("main"): (200, {"object": {"sha": BRANCH_SHA}}),
+            compare_path(BRANCH_SHA, candidate["head_sha"]): (200, {"status": "behind"}),
+        }
+    )
+    assert reference.main(["resolve"], env=env, fetch=fake) == 0
+    out = outputs_of(env)
+    assert out["found"] == "true"
+    assert not (tmp_path / "called").exists()
+    assert "verified" not in out["description"]
+    assert "unverified" not in out["description"]
