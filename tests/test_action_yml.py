@@ -390,6 +390,29 @@ def test_compare_contract():
     summary = next(s for s in steps if s.get("id") == "summary")
     assert summary["if"] == "always()"
     assert "../scripts/report.py" in summary["run"]
+    # R2.3 wiring: install.sh requires P11CA_CACHE_KEY, so the compare action
+    # plans the install (cache key, expected version) exactly like the main
+    # action; the install step consumes both plan outputs and passes no dead
+    # third arg (install.sh ignores it — the venv lives under the plan's
+    # venv-root like everywhere else).
+    by_id = {s.get("id"): s for s in steps}
+    ids = [s.get("id") for s in steps]
+    assert ids.index("py") < ids.index("install-plan") < ids.index("install")
+    plan = by_id["install-plan"]
+    assert plan["shell"] == "bash"
+    assert plan["env"]["P11CA_PY"] == "${{ steps.py.outputs.python-path }}"
+    assert plan["env"]["P11CA_VERSION"] == "${{ inputs.pkcs11-check-version }}"
+    assert "../scripts/toolcache.py" in plan["run"] and "plan" in plan["run"]
+    assert "pristine.sh" in plan["run"]
+    install = by_id["install"]
+    assert install["env"]["P11CA_CACHE_KEY"] == (
+        "${{ steps.install-plan.outputs.cache-key }}"
+    )
+    assert install["env"]["P11CA_EXPECTED_VERSION"] == (
+        "${{ steps.install-plan.outputs.expected-version }}"
+    )
+    assert 'install.sh" "$P11CA_PY" "$P11CA_VERSION"' in install["run"]
+    assert "$P11CA_WORK_DIR/venv" not in install["run"]
 
 
 ATTACH = yaml.safe_load((ROOT / "attach" / "action.yml").read_text(encoding="utf-8"))
