@@ -243,15 +243,16 @@ itself: the report of the **same check** from an earlier, trusted run.
   the same workflow file count, never pull requests or forks, and at most the last 3. For
   `release`, a report attached to the release (see [Release evidence](#release-evidence-attach))
   comes first, then the tag's own run.
-- **Bounded cost.** Every lookup costs at most 6 API calls, hard, on every path —
-  found or not: artifact pagination, the identity-changed re-scan and the jobs probe all
+- **Bounded cost.** Every lookup costs at most 6 API calls, hard, on every path
+  that finds nothing: artifact pagination, the identity-changed re-scan and the jobs probe all
   stop once 6 calls are spent (pagination also stops after at most 5 artifact pages
   across the inspected runs). Exact names filter server-side with `?name=` and read one
   page per run (matches are still re-checked client-side), but a 3-run release search
   already spends 3 list calls when it falls back to tags (2 with releases alone) before
   any artifact page, so a find deep on that path (3 lists + 3 first-pages) reaches 6;
   several matches at the budget report `none-error` rather than being paired. The
-  compare step's own call(s) once the reference is paired are extra. Resolving the
+  compare step's own call(s) once the reference is paired are extra, as is the branch
+  lookup's on-branch compare (one call per run holding a match). Resolving the
   default branch spends one call of the same budget when `baseline: branch` leaves the
   branch implicit outside a pull request (leaving fewer pages for artifact pagination).
   The identity-changed re-scan reuses the lookup's cached responses and costs nothing
