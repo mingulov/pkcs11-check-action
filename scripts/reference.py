@@ -37,7 +37,8 @@ MAX_ARTIFACT_PAGES = 5  # artifact-list pages per lookup, across all inspected r
 MAX_LOOKUP_CALLS = 6  # real GETs per lookup; pagination stops once these are spent
 RATE_LIMIT_FLOOR = 100  # stop before the next call once Remaining drops below this
 # What the comparison reads from a reference archive (R3.6): everything else
-# stays packed. Matched by basename so nested layouts keep working.
+# stays packed. Matched at root level only — nested entries stay packed
+# (nothing reads them).
 REFERENCE_KEEP = frozenset({"results.json", "identity.txt", "report.jsonl"})
 MAX_REFERENCE_UNPACKED = 2 << 30  # kept entries larger than 2 GiB unpacked are refused
 
@@ -553,8 +554,8 @@ def safe_extract(
     """Unpack a report archive's keep-set; refuse unsafe paths and over-cap content.
 
     Every entry is checked for absolute paths, `..` and links (kept or not)
-    before anything is written; only entries whose basename is in `keep` are
-    unpacked. `cap` bounds the total unpacked bytes: a pre-sum over the kept
+    before anything is written; only root-level entries whose name is in
+    `keep` are unpacked. `cap` bounds the total unpacked bytes: a pre-sum over the kept
     entries refuses honestly-large archives up front, and a byte count during
     streaming refuses anything past `cap` however the headers read.
     """
@@ -576,7 +577,7 @@ def safe_extract(
             target = (root / name).resolve()
             if unsafe or (target != root and root not in target.parents):
                 raise ValueError(f"unsafe entry in report archive: {name!r}")
-            if parts[-1] in keep and not info.is_dir():
+            if len(parts) == 1 and parts[0] in keep and not info.is_dir():
                 kept.append((info, root / name))
                 total += info.file_size
         if total > cap:

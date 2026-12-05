@@ -2,12 +2,13 @@ name: pkcs11-check rollup
 description: Roll up this run's pkcs11-check report artifacts into one summary table
 author: Denis Mingulov
 
-# The calling job needs `permissions: actions: read` (artifact download) and
-# runs after the matrix legs (needs: [provider], even on failure — that is
-# when the table matters). A leg whose setup failed uploaded a partial
-# artifact without results.json and is listed as "no report"; legs with no
-# artifact at all are invisible to a pattern download. Shares the main
-# action's scripts (../scripts); every input reaches a shell through env only.
+# The calling job runs after the matrix legs (needs: [provider], even on
+# failure — that is when the table matters). Same-run downloads need no
+# token, so no `permissions: actions: read` (needed only for cross-run
+# patterns). A leg whose setup failed uploaded a partial artifact without
+# results.json and is listed as "no report"; legs with no artifact at all
+# are invisible to a pattern download. Shares the main action's scripts
+# (../scripts); every input reaches a shell through env only.
 
 inputs:
   pattern:

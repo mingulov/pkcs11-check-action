@@ -339,9 +339,11 @@ records as JSON (`legs`).
 | `fail-on` | `"fail"` | Minimum worst verdict that fails the step: `fail`, `error` or `never` |
 
 Levels follow the policy exit codes: `0` is `pass` (clean or not gating), `1` is
-`fail` (findings, regressions, lost evidence), anything else is `error` (setup and
-usage errors, no evidence). `worst` is the maximum by `pass` < `fail` < `error`,
-and the step fails when `worst` reaches `fail-on`.
+`fail` (findings, regressions, lost evidence, crashes/timeouts in `auto` without a
+baseline), anything else is `error` (setup and usage errors, no evidence). `worst`
+is the maximum by `pass` < `fail` < `error`, and the step fails when `worst`
+reaches `fail-on`. A code-1 `did not run` left no `results.json`, so the rollup
+lists it as `no report`, not `fail`.
 
 ```yaml
 jobs:
@@ -349,22 +351,27 @@ jobs:
     needs: [provider]
     if: ${{ !cancelled() }}
     permissions:
-      contents: read
       actions: read
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
       - uses: mingulov/pkcs11-check-action/rollup@v1
         with:
           pattern: matrix-*
 ```
 
-A leg whose setup failed uploaded a partial artifact without `results.json` and is
-listed as `no report`, ranking as `error`. Legs with no artifact at all (the upload
-never ran) are invisible to a pattern download and cannot be listed — that is a
-limitation of the rollup, not a clean bill of health. When nothing matches the
-pattern, `worst` is `error` so a misconfigured pattern fails instead of passing
-vacuous; use `fail-on: never` for a purely informational table.
+The remote action needs no checkout. With a local checkout (`uses: ./rollup`) the
+job also needs an `actions/checkout` step and `contents: read`, as in this repo's
+own [provider-matrix.yml](.github/workflows/provider-matrix.yml).
+
+A leg where the action ran but its own setup failed uploaded a partial artifact
+without `results.json` and is listed as `no report`, ranking as `error`. A failure
+before the action step (provider build, token setup) uploads nothing and stays
+invisible to a pattern download — that is a limitation of the rollup, not a clean
+bill of health, so fail the job when legs failed but the table is clean (see the
+mismatch step in
+[provider-matrix.yml](.github/workflows/provider-matrix.yml)). When nothing
+matches the pattern, `worst` is `error` so a misconfigured pattern fails instead
+of passing vacuous; use `fail-on: never` for a purely informational table.
 
 ## Failure policy
 
