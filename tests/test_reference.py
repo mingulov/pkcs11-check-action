@@ -100,6 +100,10 @@ def test_workflow_file_from_ref():
 
 
 def test_branch_reference_picks_newest_trusted_run():
+    newest = run(6, event="schedule", number=6)
+    newest["head_sha"] = "c0ffee000000000000000000000000000000000006"
+    older = run(5, number=5)
+    older["head_sha"] = "c0ffee000000000000000000000000000000000005"
     api, fake = api_for(
         {
             RUNS: (
@@ -109,8 +113,8 @@ def test_branch_reference_picks_newest_trusted_run():
                         run(9, number=9),  # the current run
                         run(8, event="pull_request", number=8),
                         run(7, head_repo="fork/r", number=7),  # not this repository
-                        run(6, event="schedule", number=6),
-                        run(5, number=5),
+                        newest,
+                        older,
                     ]
                 },
             ),
@@ -118,6 +122,7 @@ def test_branch_reference_picks_newest_trusted_run():
             arts_path(7): (200, artifacts(PREFIX + "7")),
             arts_path(6): (200, artifacts(PREFIX + "6")),
             arts_path(5): (200, artifacts(PREFIX + "5")),
+            compare_path("main", newest["head_sha"]): (200, {"status": "behind"}),
         }
     )
     ref = reference.find_branch_reference(api, REPO, "ci.yml", "main", Matcher(prefix=PREFIX), 9)
@@ -131,12 +136,15 @@ def test_branch_reference_picks_newest_trusted_run():
 
 
 def test_branch_reference_skips_expired_and_unmatched():
+    candidate = run(1, number=1)
+    candidate["head_sha"] = "c0ffee000000000000000000000000000000000001"
     api, _ = api_for(
         {
-            RUNS: (200, {"workflow_runs": [run(3, number=3), run(2, number=2), run(1, number=1)]}),
+            RUNS: (200, {"workflow_runs": [run(3, number=3), run(2, number=2), candidate]}),
             arts_path(3): (200, artifacts(PREFIX + "3", expired=True)),
             arts_path(2): (200, artifacts("pkcs11-check-other-linux-x64-ffffffff--2")),
             arts_path(1): (200, artifacts(PREFIX + "1a", PREFIX + "1b")),
+            compare_path("main", candidate["head_sha"]): (200, {"status": "behind"}),
         }
     )
     ref = reference.find_branch_reference(api, REPO, "ci.yml", "main", Matcher(prefix=PREFIX), 99)
@@ -153,6 +161,8 @@ def test_branch_reference_none():
 
 def test_branch_reference_looks_at_three_runs_at_most():
     runs = [run(i, number=i) for i in range(10, 0, -1)]
+    # Run 7 holds the match but sits beyond the 3-run window: never inspected.
+    runs[3]["head_sha"] = "c0ffee000000000000000000000000000000000007"
     routes = {RUNS: (200, {"workflow_runs": runs})}
     routes |= {arts_path(i): (200, artifacts()) for i in range(10, 0, -1)}
     routes[arts_path(7)] = (200, artifacts(PREFIX + "7"))
@@ -192,10 +202,13 @@ def outputs_of(env: dict[str, str]) -> dict[str, str]:
 
 def test_resolve_writes_outputs_on_hit(tmp_path, capsys):
     env = resolve_env(tmp_path)
+    candidate = run(5, number=5)
+    candidate["head_sha"] = "c0ffee000000000000000000000000000000000005"
     _, fake = api_for(
         {
-            RUNS: (200, {"workflow_runs": [run(5, number=5)]}),
+            RUNS: (200, {"workflow_runs": [candidate]}),
             arts_path(5): (200, artifacts(PREFIX + "5")),
+            compare_path("main", candidate["head_sha"]): (200, {"status": "behind"}),
         }
     )
     assert reference.main(["resolve"], env=env, fetch=fake) == 0
@@ -209,10 +222,13 @@ def test_resolve_writes_outputs_on_hit(tmp_path, capsys):
 
 def test_resolve_uses_exact_artifact_name(tmp_path):
     env = resolve_env(tmp_path, P11CA_ARTIFACT_EXACT="My-Results", P11CA_IDENTITY="My-Results")
+    candidate = run(5)
+    candidate["head_sha"] = "c0ffee000000000000000000000000000000000005"
     _, fake = api_for(
         {
-            RUNS: (200, {"workflow_runs": [run(5)]}),
+            RUNS: (200, {"workflow_runs": [candidate]}),
             arts_path(5): (200, artifacts("My-Results-old", "My-Results")),
+            compare_path("main", candidate["head_sha"]): (200, {"status": "behind"}),
         }
     )
     assert reference.main(["resolve"], env=env, fetch=fake) == 0
@@ -509,9 +525,11 @@ def test_identity_collision_is_no_reference(tmp_path, capsys):
     # Two different checks with one identity (e.g. a reusable workflow called twice): never
     # pick one of them silently.
     env = resolve_env(tmp_path)
+    candidate = run(5, number=5)
+    candidate["head_sha"] = "c0ffee000000000000000000000000000000000005"
     _, fake = api_for(
         {
-            RUNS: (200, {"workflow_runs": [run(5, number=5)]}),
+            RUNS: (200, {"workflow_runs": [candidate]}),
             arts_path(5): (200, artifacts(PREFIX + "101", PREFIX + "102")),
             jobs_path(5): (200, {"jobs": [{"id": 101}, {"id": 102}]}),
         }
@@ -525,11 +543,14 @@ def test_identity_collision_is_no_reference(tmp_path, capsys):
 
 
 def test_rerun_attempt_is_not_a_collision():
+    candidate = run(5, number=5)
+    candidate["head_sha"] = "c0ffee000000000000000000000000000000000005"
     api, _ = api_for(
         {
-            RUNS: (200, {"workflow_runs": [run(5, number=5)]}),
+            RUNS: (200, {"workflow_runs": [candidate]}),
             arts_path(5): (200, artifacts(PREFIX + "201", PREFIX + "101")),
             jobs_path(5): (200, {"jobs": [{"id": 201}, {"id": 300}]}),
+            compare_path("main", candidate["head_sha"]): (200, {"status": "behind"}),
         }
     )
     ref = reference.find_branch_reference(api, REPO, "ci.yml", "main", Matcher(prefix=PREFIX), 9)
@@ -656,10 +677,13 @@ def test_status_rate_limited_message_without_header(tmp_path):
 
 def test_resolve_found_writes_empty_status_for_report_to_decide(tmp_path):
     env = resolve_env(tmp_path)
+    candidate = run(5, number=5)
+    candidate["head_sha"] = "c0ffee000000000000000000000000000000000005"
     _, fake = api_for(
         {
-            RUNS: (200, {"workflow_runs": [run(5, number=5)]}),
+            RUNS: (200, {"workflow_runs": [candidate]}),
             arts_path(5): (200, artifacts(PREFIX + "5")),
+            compare_path("main", candidate["head_sha"]): (200, {"status": "behind"}),
         }
     )
     assert reference.main(["resolve"], env=env, fetch=fake) == 0
@@ -722,19 +746,22 @@ def test_call_budget_not_found_le_6():
 
 
 def test_call_budget_found_le_4():
-    # Exact matcher: 1 runs-list + 1 artifact page = 2, leaving headroom for the
-    # jobs probe (+1) and Task 4's compare call (+1).
+    # Exact matcher: 1 runs-list + 1 artifact page + Task 4's compare call = 3,
+    # leaving headroom for the jobs probe (+1) within the amended found cap.
+    candidate = run(5, number=5)
+    candidate["head_sha"] = "c0ffee000000000000000000000000000000000005"
     api, _ = api_for(
         {
-            RUNS: (200, {"workflow_runs": [run(5, number=5)]}),
+            RUNS: (200, {"workflow_runs": [candidate]}),
             arts_path(5): (200, artifacts("My-Results", "My-Results-old")),
+            compare_path("main", candidate["head_sha"]): (200, {"status": "behind"}),
         }
     )
     ref = reference.find_branch_reference(
         api, REPO, "ci.yml", "main", Matcher(exact="My-Results"), 9
     )
     assert ref is not None and ref.artifact_name == "My-Results"
-    assert api.calls <= 3
+    assert api.calls == 3
 
 
 def test_release_call_budget_miss_le_6():
@@ -809,12 +836,15 @@ def test_rate_limit_floor_resolve_is_none_rate_limited(tmp_path):
     ids=["absent", "unparsable", "exactly-100"],
 )
 def test_rate_limit_floor_absent_or_unparsable_proceeds(resp_headers):
-    routes = {RUNS: (200, {"workflow_runs": [run(5, number=5)]}, dict(resp_headers))}
+    candidate = run(5, number=5)
+    candidate["head_sha"] = "c0ffee000000000000000000000000000000000005"
+    routes = {RUNS: (200, {"workflow_runs": [candidate]}, dict(resp_headers))}
     routes[arts_path(5)] = (200, artifacts(PREFIX + "5"))
+    routes[compare_path("main", candidate["head_sha"])] = (200, {"status": "behind"})
     api, _ = api_for(routes)
     ref = reference.find_branch_reference(api, REPO, "ci.yml", "main", Matcher(prefix=PREFIX), 9)
     assert ref is not None and ref.run_id == 5
-    assert api.calls == 2
+    assert api.calls == 3  # runs-list + artifact page + compare
 
 
 class PagedFetch:
@@ -828,7 +858,11 @@ class PagedFetch:
         self.calls.append(url)
         parts = urlsplit(url)
         if parts.path == RUNS:
-            return 200, {}, json.dumps({"workflow_runs": [run(5, number=5)]}).encode()
+            candidate = run(5, number=5)
+            candidate["head_sha"] = "c0ffee000000000000000000000000000000000005"
+            return 200, {}, json.dumps({"workflow_runs": [candidate]}).encode()
+        if "/compare/" in parts.path:
+            return 200, {}, json.dumps({"status": "behind"}).encode()
         page = int(parse_qs(parts.query).get("page", ["1"])[0])
         body = artifacts(*self.pages[page - 1])
         link: dict[str, str] = {}
@@ -839,15 +873,16 @@ class PagedFetch:
 
 
 def test_prefix_pagination_follows_link_up_to_5():
-    # A match on page 5 is found (1 runs-list + 5 pages); a match on page 6 is
-    # never reached: the 5-page cap is global to the lookup, then the lookup stops.
+    # A match on page 5 is found (1 runs-list + 5 pages + the compare); a match
+    # on page 6 is never reached: the 5-page cap is global to the lookup, then
+    # the lookup stops.
     pages = [[f"other-{p}-{i}" for i in range(3)] for p in range(1, 8)]
     pages[4] = [PREFIX + "5"]
     fetch = PagedFetch(pages)
     api = GitHubApi("https://api.github.com", "tok", fetch=fetch)
     ref = reference.find_branch_reference(api, REPO, "ci.yml", "main", Matcher(prefix=PREFIX), 9)
     assert ref is not None and ref.artifact_name == PREFIX + "5"
-    assert api.calls == 6
+    assert api.calls == 7  # 6 search calls + Task 4's documented-extra compare
 
     pages[4] = ["other-5-x"]
     pages[5] = [PREFIX + "5"]
@@ -862,10 +897,13 @@ def test_prefix_pagination_follows_link_up_to_5():
 
 
 def test_exact_uses_name_query():
+    candidate = run(5, number=5)
+    candidate["head_sha"] = "c0ffee000000000000000000000000000000000005"
     api, fake = api_for(
         {
-            RUNS: (200, {"workflow_runs": [run(5, number=5)]}),
+            RUNS: (200, {"workflow_runs": [candidate]}),
             arts_path(5): (200, artifacts("My-Results", "My-Results-old")),
+            compare_path("main", candidate["head_sha"]): (200, {"status": "behind"}),
         }
     )
     ref = reference.find_branch_reference(
@@ -1047,9 +1085,9 @@ def test_release_exact_found_third_tag_run_le_6():
     assert api.calls == 6
 
 
-def test_resolve_implicit_branch_exact_found_third_run_le_5(tmp_path):
+def test_resolve_implicit_branch_exact_found_third_run_le_6(tmp_path):
     # Implicit branch outside a PR spends the repo call first: repo + runs-list
-    # + 3 first-pages = 5, found in the 3rd run.
+    # + 3 first-pages + the compare = 6, found in the 3rd run.
     env = resolve_env(
         tmp_path,
         GITHUB_EVENT_NAME="push",
@@ -1057,20 +1095,23 @@ def test_resolve_implicit_branch_exact_found_third_run_le_5(tmp_path):
         P11CA_ARTIFACT_EXACT="My-Results",
         P11CA_IDENTITY="My-Results",
     )
+    candidate = run(6, number=6)
+    candidate["head_sha"] = "c0ffee000000000000000000000000000000000006"
     _, fake = api_for(
         {
             f"/repos/{REPO}": (200, {"default_branch": "trunk"}),
-            RUNS: (200, {"workflow_runs": [run(8, number=8), run(7, number=7), run(6, number=6)]}),
+            RUNS: (200, {"workflow_runs": [run(8, number=8), run(7, number=7), candidate]}),
             arts_path(8): (200, artifacts("other-report")),
             arts_path(7): (200, artifacts("other-report")),
             arts_path(6): (200, artifacts("My-Results")),
+            compare_path("trunk", candidate["head_sha"]): (200, {"status": "behind"}),
         }
     )
     assert reference.main(["resolve"], env=env, fetch=fake) == 0
     out = outputs_of(env)
     assert out["found"] == "true" and out["run-id"] == "6"
     assert next(q for p, _, q in fake.calls if p == RUNS)["branch"] == ["trunk"]
-    assert len(fake.calls) == 5
+    assert len(fake.calls) == 6
 
 
 def test_release_no_asset_exact_found_third_run_le_5():
@@ -1198,6 +1239,31 @@ def test_branch_commit_accepted(status, branch):
     assert ref is not None and (ref.run_id, ref.artifact_name) == (5, PREFIX + "5")
     assert branch in ref.description
     assert any(p == compare_path(branch, sha) for p, _, _ in fake.calls)
+
+
+@pytest.mark.parametrize("sha", ["<missing>", ""], ids=["missing", "empty"])
+def test_branch_reference_skips_run_without_head_sha(capsys, sha):
+    # R3.4 accepts ONLY WHEN on-branch is proven: a matched run whose head_sha
+    # is missing or empty cannot be compared, so it is skipped (fail closed)
+    # with an honest distinct message — never accepted unchecked, and never
+    # reported as off-branch (that verdict needs a compare).
+    candidate = run(5, number=5)
+    if sha != "<missing>":
+        candidate["head_sha"] = sha
+    api, fake = api_for(
+        {
+            RUNS: (200, {"workflow_runs": [candidate]}),
+            arts_path(5): (200, artifacts(PREFIX + "5")),
+        }
+    )
+    assert (
+        reference.find_branch_reference(api, REPO, "ci.yml", "main", Matcher(prefix=PREFIX), 9)
+        is None
+    )
+    out = capsys.readouterr().out
+    assert "run 5 has no head_sha: cannot verify it is on branch main" in out.splitlines()
+    assert "run is not on branch main" not in out
+    assert not any("/compare/" in p for p, _, _ in fake.calls)
 
 
 def test_resolve_budget_collision_is_none_error(tmp_path):

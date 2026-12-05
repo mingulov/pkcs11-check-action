@@ -325,10 +325,13 @@ def find_branch_reference(
         if name:
             # The compare runs only after an identity match, never speculatively
             # per run: misses cost zero compares, so the miss cap holds
-            # structurally. A run without a head_sha has nothing to compare, so
-            # it is accepted unchecked (the runs API always sends one).
+            # structurally. A run without a head_sha cannot be proven on the
+            # branch, so it is skipped, not accepted unchecked (fail closed).
             head_sha = run.get("head_sha")
-            if head_sha and not _commit_on_branch(api, repo, branch, str(head_sha)):
+            if not head_sha:
+                print(f"run {run['id']} has no head_sha: cannot verify it is on branch {branch}")
+                continue
+            if not _commit_on_branch(api, repo, branch, str(head_sha)):
                 print(f"run is not on branch {branch}")
                 continue
             return Reference("artifact", int(run["id"]), name, "", "", _describe(branch, run))
