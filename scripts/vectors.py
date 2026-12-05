@@ -439,14 +439,30 @@ def tree_hash(root: Path) -> str:
 
     Each regular file contributes its posix relative path (length-prefixed, so
     no two listings frame alike), its size, and the SHA-256 of its contents;
-    the entries are sorted and hashed together. Symlinks are hashed by their
-    target path, never followed (vectors are regular files in practice, and
-    following could escape the subdir and break determinism). Our own
-    sidecars (.p11ca-pin, .p11ca-tree) are excluded — they are ours, not the
-    tool's — as is anything neither a regular file nor a symlink.
+    the entries are sorted and hashed together. Symlinks — file and directory
+    alike — are hashed by their target path, never followed (vectors are
+    regular files in practice, and following could escape the subdir and
+    break determinism). Our own sidecars (.p11ca-pin, .p11ca-tree) are
+    excluded — they are ours, not the tool's — as is anything neither a
+    regular file nor a symlink. Empty (non-link) directories are invisible to
+    the hash: they carry no content, so this blind spot is benign.
     """
+    if not root.is_dir():
+        raise NotADirectoryError(f"tree root is not a directory: {root}")
     entries: list[tuple[bytes, int, bytes]] = []
-    for dirpath, _dirnames, filenames in os.walk(root):
+    for dirpath, dirnames, filenames in os.walk(root):
+        # os.walk lists dir-symlinks in dirnames and never descends into them
+        # (followlinks=False is the default): hash them by target, exactly
+        # like file symlinks below, so an added or retargeted one moves the
+        # hash.
+        for dirname in dirnames:
+            link = Path(dirpath) / dirname
+            if not link.is_symlink():
+                continue
+            rel_bytes = link.relative_to(root).as_posix().encode("utf-8", "surrogateescape")
+            target = os.readlink(link).encode("utf-8", "surrogateescape")
+            marker = b"link\x00" + target
+            entries.append((rel_bytes, len(marker), hashlib.sha256(marker).digest()))
         for filename in filenames:
             path = Path(dirpath) / filename
             rel = path.relative_to(root).as_posix()
