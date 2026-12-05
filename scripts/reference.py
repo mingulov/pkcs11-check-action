@@ -104,6 +104,14 @@ class GitHubApi:
                 f"of {RATE_LIMIT_FLOOR}"
             )
 
+    def build_url(self, path: str, params: Mapping[str, str] | None = None) -> str:
+        """The one builder for every API URL: path plus an optional query string."""
+        return self.base_url + path + ("?" + urlencode(params) if params else "")
+
+    def can_fetch(self, path: str, params: Mapping[str, str] | None = None) -> bool:
+        """True when fetching (path, params) is free (memoized) or budget remains."""
+        return self.build_url(path, params) in self._memo or self.calls < MAX_LOOKUP_CALLS
+
     def get_url(self, url: str) -> tuple[Any, dict[str, str]]:
         """GET a full URL, returning (document, headers). Successful GETs are
         memoized by URL for the life of this instance (one lookup)."""
@@ -124,8 +132,7 @@ class GitHubApi:
         return doc, dict(headers)
 
     def get_json(self, path: str, params: Mapping[str, str] | None = None) -> Any:
-        url = self.base_url + path + ("?" + urlencode(params) if params else "")
-        return self.get_url(url)[0]
+        return self.get_url(self.build_url(path, params))[0]
 
 
 @dataclass(frozen=True)
@@ -202,7 +209,7 @@ def _newest_match(api: GitHubApi, repo: str, run_id: int, match: Matcher) -> str
     params: dict[str, str] = {"per_page": "100"}
     if match.exact:
         params["name"] = match.exact
-    url = api.base_url + f"/repos/{repo}/actions/runs/{run_id}/artifacts?" + urlencode(params)
+    url = api.build_url(f"/repos/{repo}/actions/runs/{run_id}/artifacts", params)
     hits: list = []
     # The release/tags paths spend list calls before any run is inspected, so the
     # page cap alone cannot bound them: stop following `next` once the lookup's
@@ -545,8 +552,13 @@ def resolve(env: Mapping[str, str], fetch: Fetch) -> int:
                 status = "none-first-run"
                 if _matcher(env).prefix:
                     for run in trusted_runs(api, repo, workflow, branch, current)[:MAX_RUNS]:
-                        if api.calls >= MAX_LOOKUP_CALLS:
-                            break  # budget spent: no identity evidence within budget
+                        if not api.can_fetch(
+                            f"/repos/{repo}/actions/runs/{run['id']}/artifacts",
+                            {"per_page": "100"},
+                        ):
+                            # Unmemoized run at spent budget; later runs are
+                            # unmemoized too (pages fill in run order), so stop.
+                            break
                         if identity_changed(api, repo, int(run["id"]), env["P11CA_IDENTITY"]):
                             status = "none-identity-changed"
                             break
