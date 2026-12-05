@@ -1663,3 +1663,48 @@ def test_artifact_reference_never_invokes_gh(tmp_path, monkeypatch):
     assert not (tmp_path / "called").exists()
     assert "verified" not in out["description"]
     assert "unverified" not in out["description"]
+
+
+def test_verify_attestation_timeout_is_unverified(tmp_path, monkeypatch):
+    # R3.5 fix pin: a `gh` timeout is "cannot verify" (None), never a failure.
+    import subprocess
+
+    monkeypatch.setattr(reference.shutil, "which", lambda _name: "/usr/bin/gh")
+
+    def _timeout(*args, **kwargs):
+        raise subprocess.TimeoutExpired(cmd="gh", timeout=120)
+
+    monkeypatch.setattr(reference.subprocess, "run", _timeout)
+    assert reference.verify_attestation(tmp_path / "r.zip", REPO, "tok") is None
+
+
+def test_verify_attestation_os_error_is_unverified(tmp_path, monkeypatch):
+    # R3.5 fix pin: `gh` failing to start (OSError) is "cannot verify" (None).
+    monkeypatch.setattr(reference.shutil, "which", lambda _name: "/usr/bin/gh")
+
+    def _missing(*args, **kwargs):
+        raise OSError("cannot run gh")
+
+    monkeypatch.setattr(reference.subprocess, "run", _missing)
+    assert reference.verify_attestation(tmp_path / "r.zip", REPO, "tok") is None
+
+
+def test_verify_failure_logs_gh_stderr_tail(tmp_path, monkeypatch, capsys):
+    # R3.5 fix: on verify-False, gh's stderr tail (last 10 lines) goes to the
+    # action log (stdout), so operators can tell "no attestation" from "bad
+    # signature. GITHUB_OUTPUT stays clean.
+    markers = [f"marker-{i:02d}" for i in range(15)]
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    body = "".join(f'echo "{marker}" >&2\n' for marker in markers) + "exit 1\n"
+    _write_fake_gh(bin_dir, body)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    env = _release_env(tmp_path)
+    fetch = _release_asset_fetch(_result_zip_bytes())
+    assert reference.main(["resolve"], env=env, fetch=fetch) == 0
+    logged = capsys.readouterr().out
+    for marker in markers[-10:]:
+        assert marker in logged
+    assert markers[0] not in logged
+    for value in outputs_of(env).values():
+        assert "marker-" not in value

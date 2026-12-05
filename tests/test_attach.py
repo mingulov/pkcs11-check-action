@@ -262,8 +262,94 @@ def test_attach_writes_zip_path_of_the_uploaded_file(tmp_path):
     values = dict(line.split("=", 1) for line in out.splitlines() if line)
     archive = Path(values["zip-path"])
     assert archive.is_file()
-    assert archive.parent == Path(env["RUNNER_TEMP"])
+    assert Path(env["RUNNER_TEMP"]) in archive.parents
     assert archive.name == NAME
     post = [c for c in fake.calls if c[0] == "POST"]
     assert len(post) == 1
     assert post[0][3] == archive.read_bytes()
+
+
+def test_concurrent_same_identity_attaches_stay_intact(tmp_path):
+    # R3.5 fix: two concurrent attaches with the same identity on one
+    # RUNNER_TEMP must not share a zip path — both zips intact and
+    # byte-identical to a sequential run. (Pre-fix both threads wrote one
+    # fixed path, tearing each other's bytes.)
+    import os
+    import threading
+
+    rt = tmp_path / "rt"
+    rt.mkdir()
+
+    def make_report(name: str) -> Path:
+        report = tmp_path / name
+        (report / "sub").mkdir(parents=True)
+        (report / "results.json").write_text('{"summary": {}, "units": []}', encoding="utf-8")
+        # 8 MiB of incompressible bytes per report: zipping takes long enough
+        # that the staggered second attach lands mid-write of the first.
+        # Distinct bytes per report: identical streams would self-heal.
+        (report / "sub" / "blob.bin").write_bytes(os.urandom(1 << 23))
+        return report
+
+    reports = {"a": make_report("report-a"), "b": make_report("report-b")}
+
+    def env_for(slot: str, out_name: str) -> dict[str, str]:
+        out = tmp_path / out_name
+        out.write_text("", encoding="utf-8")
+        return {
+            "P11CA_REPORT_DIR": str(reports[slot]),
+            "P11CA_IDENTITY": IDENT,
+            "P11CA_TAG": "",
+            "P11CA_TOKEN": "tok",
+            "GITHUB_REPOSITORY": REPO,
+            "GITHUB_REF_TYPE": "tag",
+            "GITHUB_REF_NAME": "v1.0.0",
+            "GITHUB_API_URL": "https://api.github.com",
+            "GITHUB_OUTPUT": str(out),
+            "RUNNER_TEMP": str(rt),
+        }
+
+    # Sequential references: the bytes one undisturbed attach uploads per report.
+    ref_bodies = {}
+    for slot in ("a", "b"):
+        ref_fake = FakeApi(release())
+        assert attach.main(env=env_for(slot, f"ref-{slot}.txt"), request=ref_fake) == 0
+        ref_posts = [c for c in ref_fake.calls if c[0] == "POST"]
+        assert len(ref_posts) == 1
+        ref_bodies[slot] = ref_posts[0][3]
+    assert ref_bodies["a"] != ref_bodies["b"]
+
+    import time
+
+    results: dict[str, tuple[int, FakeApi]] = {}
+
+    def run_one(slot: str) -> None:
+        fake = FakeApi(release())
+        results[slot] = (attach.main(env=env_for(slot, f"{slot}.txt"), request=fake), fake)
+
+    # Staggered starts: the second attach begins while the first is mid-zip,
+    # so a shared path tears (pre-fix); unique dirs never overlap (post-fix).
+    thread_a = threading.Thread(target=run_one, args=("a",))
+    thread_a.start()
+    time.sleep(0.1)
+    thread_b = threading.Thread(target=run_one, args=("b",))
+    thread_b.start()
+    thread_a.join(timeout=120)
+    thread_b.join(timeout=120)
+    assert not thread_a.is_alive() and not thread_b.is_alive()
+
+    archives = []
+    for slot in ("a", "b"):
+        rc, fake = results[slot]
+        assert rc == 0
+        posts = [c for c in fake.calls if c[0] == "POST"]
+        assert len(posts) == 1
+        assert posts[0][3] == ref_bodies[slot]
+        out = (tmp_path / f"{slot}.txt").read_text(encoding="utf-8")
+        values = dict(line.split("=", 1) for line in out.splitlines() if line)
+        archive = Path(values["zip-path"])
+        assert archive.is_file()
+        assert archive.read_bytes() == posts[0][3]
+        with zipfile.ZipFile(archive) as zf:
+            assert sorted(zf.namelist()) == ["results.json", "sub/blob.bin"]
+        archives.append(archive)
+    assert archives[0] != archives[1]
