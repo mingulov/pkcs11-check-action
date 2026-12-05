@@ -84,9 +84,19 @@ def test_key_changes_with_runner_temp():
 
 
 def test_tool_spec_forms():
-    assert toolcache.tool_spec("") == "pkcs11-check"
-    assert toolcache.tool_spec("latest") == "pkcs11-check"
-    assert toolcache.tool_spec("0.3.2") == "pkcs11-check==0.3.2"
+    assert toolcache.tool_spec("") == "pkcs11-check>=0.3.5,<0.4"
+    assert toolcache.tool_spec("latest") == "pkcs11-check>=0.3.5,<0.4"
+    assert toolcache.tool_spec("0.3.5") == "pkcs11-check==0.3.5"
+
+
+def test_tool_spec_latest_matches_install_bounds():
+    """The plan's dry-run spec for `latest` is the same range install.sh
+    installs: the bounds are owned by install.sh, this mirror must not drift."""
+    text = (Path(toolcache.__file__).parent / "install.sh").read_text(encoding="utf-8")
+    floor = re.search(r"^MIN_TOOL_VERSION=(\S+)", text, re.MULTILINE).group(1)
+    cap = re.search(r"^MAX_TOOL_VERSION_EXCL=(\S+)", text, re.MULTILINE).group(1)
+    assert toolcache.tool_spec("latest") == f"pkcs11-check>={floor},<{cap}"
+    assert toolcache.tool_spec("") == f"pkcs11-check>={floor},<{cap}"
 
 
 def test_tool_spec_rejects_shell_metachars():
@@ -331,8 +341,9 @@ def test_plan_cli_end_to_end(tmp_path, monkeypatch):
     digest = hashlib.sha256(json.dumps(REPORT).encode()).hexdigest()
     temp = hashlib.sha256(b"/home/runner/work/_temp").hexdigest()[:8]
     # plan runs in-process, so the key's base prefix is this interpreter's.
+    # The dry-run spec for `latest` is the capped range, not the bare name.
     sha16 = hashlib.sha256(
-        ("pkcs11-check" + digest + "3.13.1 (fake)"
+        ("pkcs11-check>=0.3.5,<0.4" + digest + "3.13.1 (fake)"
          + os.path.realpath(sys.base_prefix)).encode()
     ).hexdigest()[:16]
     want_key = f"p11ca-tool-linux-x64-py3.13-{sha16}-{temp}"

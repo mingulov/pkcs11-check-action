@@ -23,14 +23,23 @@ from pathlib import Path
 VERSION_RE = re.compile(r"[0-9A-Za-z.+!_-]+")
 MINOR_RE = re.compile(r"^(\d+)\.(\d+)$")
 
+# `latest` tracks the newest release from the floor below the next minor. The
+# bounds are OWNED by scripts/install.sh (MIN_TOOL_VERSION /
+# MAX_TOOL_VERSION_EXCL); this mirror keeps the plan's pip dry-run on the same
+# spec the install runs, and test_tool_spec_latest_matches_install_bounds
+# fails when the two drift apart.
+LATEST_MIN_VERSION = "0.3.5"
+LATEST_MAX_VERSION_EXCL = "0.4"
+LATEST_SPEC = f"pkcs11-check>={LATEST_MIN_VERSION},<{LATEST_MAX_VERSION_EXCL}"
+
 
 def tool_spec(version: str) -> str:
-    """'latest'/'' -> bare spec, else a pinned == spec; rejects metachars."""
+    """'latest'/'' -> the capped range spec, else a pinned == spec; rejects metachars."""
     if version in ("", "latest"):
-        return "pkcs11-check"
+        return LATEST_SPEC
     if not VERSION_RE.fullmatch(version):
         raise ValueError(
-            "pkcs11-check-version must be 'latest' or a version such as 0.3.2, "
+            "pkcs11-check-version must be 'latest' or a version such as 0.3.5, "
             f"got '{version}'"
         )
     return f"pkcs11-check=={version}"

@@ -582,6 +582,20 @@ def test_examples_have_no_pin_fallback():
     assert bad == []
 
 
+def test_examples_pin_minimum():
+    # Task 4: examples pin the tool floor or take the default; nothing may
+    # pin a tool older than the minimum the action supports.
+    bad: dict[str, list[str]] = {}
+    for path in sorted(EXAMPLES.glob("*.yml")):
+        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+        for job in (doc.get("jobs") or {}).values():
+            for step in (job.get("steps") or []):
+                version = (step.get("with") or {}).get("pkcs11-check-version")
+                if version is not None and str(version) != "0.3.5":
+                    bad.setdefault(path.name, []).append(str(version))
+    assert bad == {}
+
+
 def test_readme_has_no_hardware_marker_advice():
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     assert "`hardware` marker" not in readme
@@ -856,6 +870,31 @@ def test_ci_has_container_legs():
     assert 'test "${TOTAL:-0}" -gt 0' in bare_check["run"]
     assert bare_check["env"]["RESULT"] == "${{ steps.run.outputs.result }}"
     assert 'test "$home" = /usr/bin' in bare_check["run"]
+
+
+def test_ci_has_tool_floor_job():
+    # Task 4 (D3): one leg pins the tool to the oldest supported release and
+    # asserts tool-version equals the pin. Schedule+dispatch only: a PR leg
+    # would break the at-most-14 PR cap.
+    floor = re.search(
+        r"^MIN_TOOL_VERSION=(\S+)",
+        (ROOT / "scripts" / "install.sh").read_text(encoding="utf-8"),
+        re.MULTILINE,
+    ).group(1)
+    job = _load("ci.yml")["jobs"]["tool-floor"]
+    assert job["if"] == (
+        "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'"
+    )
+    assert any(
+        s.get("uses") == "./.github/actions/softhsm-token" for s in job["steps"]
+    )
+    (call,) = [s for s in job["steps"] if s.get("uses") == "./"]
+    assert call["with"]["pkcs11-check-version"] == floor
+    (check,) = [
+        s for s in job["steps"] if (s.get("name") or "").startswith("Assert")
+    ]
+    assert check["env"]["TOOL_VERSION"] == "${{ steps.run.outputs.tool-version }}"
+    assert floor in check["run"]
 
 
 def test_vectors_job_asserts_tool_venv_reuse():
