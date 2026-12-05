@@ -1611,6 +1611,8 @@ def test_reference_verified_when_gh_ok(tmp_path, monkeypatch):
 def test_reference_unusable_when_verify_fails(tmp_path, monkeypatch, capsys):
     # R3.5: a nonzero `gh attestation verify` makes the asset unusable (no
     # reference, none-error, the broken-asset reason) — never a run failure.
+    # R3.5 fix pin (M2): rejected bytes are never unpacked — the reference
+    # directory stays absent.
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     _write_fake_gh(bin_dir, "exit 1\n")
@@ -1624,6 +1626,81 @@ def test_reference_unusable_when_verify_fails(tmp_path, monkeypatch, capsys):
     assert "unusable" in out["description"]
     assert "attestation verification failed" in out["description"]
     assert "no reference report found" in capsys.readouterr().out
+    assert not (tmp_path / "work" / "reference").exists()
+
+
+def test_reference_unverified_when_attestation_absent_404(tmp_path, monkeypatch, capsys):
+    # R3.5 fix (I1): gh's "no attestation recorded" 404 is "nothing to
+    # verify", not a failure — the reference is found, marked unverified, and
+    # the stderr tail is still logged for transparency.
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _write_fake_gh(
+        bin_dir,
+        'echo "Error: HTTP 404: Not Found '
+        '(https://api.github.com/repos/o/r/attestations/sha256:abc)" >&2\n'
+        "exit 1\n",
+    )
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    env = _release_env(tmp_path)
+    fetch = _release_asset_fetch(_result_zip_bytes())
+    assert reference.main(["resolve"], env=env, fetch=fetch) == 0
+    out = outputs_of(env)
+    assert out["found"] == "true" and out["source"] == "asset"
+    assert "unverified" in out["description"]
+    assert "HTTP 404" in capsys.readouterr().out
+
+
+def test_reference_unusable_when_verify_fails_other_error(tmp_path, monkeypatch):
+    # R3.5 fix (I1): the 404 split stays strict by default — any other
+    # nonzero-stderr (e.g. a bad signature) still makes the asset unusable.
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _write_fake_gh(
+        bin_dir, 'echo "Error: signature verification failed" >&2\nexit 1\n'
+    )
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    env = _release_env(tmp_path)
+    fetch = _release_asset_fetch(_result_zip_bytes())
+    assert reference.main(["resolve"], env=env, fetch=fetch) == 0
+    out = outputs_of(env)
+    assert out["found"] == "false"
+    assert out["status"] == "none-error"
+    assert "unusable" in out["description"]
+
+
+def test_verify_attestation_closes_stdin(tmp_path, monkeypatch):
+    # R3.5 fix pin (M4): the gh child never inherits our stdin.
+    import subprocess
+
+    monkeypatch.setattr(reference.shutil, "which", lambda _name: "/usr/bin/gh")
+    seen: dict = {}
+
+    def _capture(*args, **kwargs):
+        seen.update(kwargs)
+        return subprocess.CompletedProcess(args[0], 0, b"", b"")
+
+    monkeypatch.setattr(reference.subprocess, "run", _capture)
+    assert reference.verify_attestation(tmp_path / "r.zip", REPO, "tok") is True
+    assert seen["stdin"] is subprocess.DEVNULL
+
+
+def test_verify_attestation_empty_token_keeps_ambient_gh_token(tmp_path, monkeypatch):
+    # R3.5 fix pin (Q6): an empty P11CA_TOKEN leaves an ambient GH_TOKEN
+    # untouched (only a nonempty input overrides it).
+    import subprocess
+
+    monkeypatch.setattr(reference.shutil, "which", lambda _name: "/usr/bin/gh")
+    monkeypatch.setenv("GH_TOKEN", "ambient-token")
+    seen: dict = {}
+
+    def _capture(*args, **kwargs):
+        seen.update(kwargs)
+        return subprocess.CompletedProcess(args[0], 0, b"", b"")
+
+    monkeypatch.setattr(reference.subprocess, "run", _capture)
+    assert reference.verify_attestation(tmp_path / "r.zip", REPO, "") is True
+    assert seen["env"]["GH_TOKEN"] == "ambient-token"
 
 
 def test_unverified_without_gh(tmp_path, monkeypatch):

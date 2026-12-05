@@ -22,6 +22,7 @@ jobs:
     permissions:
       contents: read
       actions: read # find the previous release's report if it is a run artifact
+      attestations: read # verify the previous release's attestation (private repos)
     outputs:
       identity: ${{ steps.check.outputs.identity }}
       artifact-name: ${{ steps.check.outputs.artifact-name }}

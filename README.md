@@ -246,9 +246,13 @@ itself: the report of the **same check** from an earlier, trusted run.
 - **Attested release evidence.** A reference downloaded from a release asset is checked with
   `gh attestation verify` when the `gh` CLI is available (it is on GitHub-hosted runners):
   the reference description says `attestation verified`, or `attestation unverified` when
-  `gh` is missing. An asset whose attestation fails verification is unusable — no reference,
-  never a failure. Run-artifact references are never verified. The check is a local CLI call,
-  outside the API-call budget below.
+  `gh` is missing or no attestation is recorded for the asset (gh's HTTP 404). An asset
+  whose bytes fail verification (bad signature, anything unrecognized) is unusable — no
+  reference, never a failure. Threat model: an unattested asset still compares, but loudly
+  marked unverified — a downgrade an attacker could force by stripping the attestation, and
+  the marker is the mitigation; a wrongly signed asset is rejected outright. Run-artifact
+  references are never verified. The check is a local CLI call, outside the API-call budget
+  below.
 - **Bounded cost.** Every lookup costs at most 8 API calls, hard, on every path,
   found or not. The search itself — runs lists, artifact pages, the
   identity-changed re-scan and the jobs probe — stops once 6 calls are spent
@@ -311,6 +315,12 @@ Outputs: `asset-url`, `zip-path` (the stored zip, for the attest step).
 With `attest: true`, the zip is attested after the attach over the same bytes it uploaded,
 so `baseline: release` can verify it (see above). Composite actions cannot grant permissions:
 the calling job must add `id-token: write` and `attestations: write` itself, as in
+[release-evidence.yml](examples/release-evidence.yml).
+
+Attestations on Free, Pro and Team plans work for public repositories only; private or
+internal repositories need GitHub Enterprise Cloud — without it, `attest: true` fails the
+job after the upload. Consumer jobs using `baseline: release` against private repositories
+should grant `attestations: read` (harmless for public ones), as the `check` job does in
 [release-evidence.yml](examples/release-evidence.yml).
 
 ## Failure policy
