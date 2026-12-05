@@ -830,56 +830,30 @@ def test_ci_has_container_legs():
     assert '"$cache"/*' in check["run"]
 
     bare = doc["jobs"]["no-toolcache"]
+    assert bare["name"] == "Explicit python input (self-hosted shape)"
     assert bare["runs-on"] == "ubuntu-24.04"
     assert bare["if"] == gated
-    # Step-scoped override: a job-level RUNNER_TOOL_CACHE leaked into runner
-    # machinery, which populated the fake dir before the action ran. Checkout,
-    # venv setup, and token init see the real cache; exactly the precondition,
-    # action, and assert steps carry the fake value, and the caller-step env
-    # propagates it into the composite internals.
+    # Ruling no-toolcache-reframe: the runner forces the real
+    # RUNNER_TOOL_CACHE, so no override can simulate a bare runner. The leg
+    # keeps the explicit-python end-to-end proof instead: no precondition
+    # step, no RUNNER_TOOL_CACHE anywhere in the job, and the venv-home
+    # check proves the input was honored.
+    names = [s.get("name") for s in bare["steps"]]
+    assert "Create the empty tool cache (precondition)" not in names
+    assert "RUNNER_TOOL_CACHE" not in str(bare)
     job_env = bare.get("env") or {}
-    assert "RUNNER_TOOL_CACHE" not in job_env
     assert "RUNNER_TEMP" not in job_env
-    scoped = {
-        "Create the empty tool cache (precondition)",
-        "Run this action with an explicit python",
-        "Assert result and the explicit python",
-    }
-    assert scoped <= {s.get("name") for s in bare["steps"]}
-    for step in bare["steps"]:
-        if step.get("name") in scoped:
-            assert (step.get("env") or {}).get("RUNNER_TOOL_CACHE") == (
-                "/tmp/p11ca-empty-toolcache"
-            ), step.get("name")
-        else:
-            assert "RUNNER_TOOL_CACHE" not in (step.get("env") or {}), step.get("name")
     calls = [s for s in bare["steps"] if s.get("uses") == "./"]
     assert len(calls) == 1
     assert calls[0].get("name") == "Run this action with an explicit python"
     assert calls[0]["with"]["python"] == "/usr/bin/python3"
-    # The empty dir is real: established known-empty before the action runs
-    # (guard + forensics pre-list + rm -rf + mkdir + assert-with-listing),
-    # and asserted still empty after the run.
-    created = next(
-        s for s in bare["steps"] if 'mkdir -p "$RUNNER_TOOL_CACHE"' in s.get("run", "")
-    )
-    assert '[ -n "${RUNNER_TOOL_CACHE-}" ]' in created["run"]
-    assert '[ "$RUNNER_TOOL_CACHE" = /tmp/p11ca-empty-toolcache ]' in created["run"]
-    assert 'echo "effective tool cache: $RUNNER_TOOL_CACHE"' in created["run"]
-    assert 'ls -la "$RUNNER_TOOL_CACHE"' in created["run"]
-    assert 'rm -rf "$RUNNER_TOOL_CACHE"' in created["run"]
-    assert 'test -d "$RUNNER_TOOL_CACHE"' in created["run"]
-    assert 'ls -A "$RUNNER_TOOL_CACHE"' in created["run"]
-    assert 'ls -laR "$RUNNER_TOOL_CACHE"' in created["run"]
-    # Order matters: the guard precedes the rm -rf, which precedes the mkdir.
-    assert created["run"].index("[ -n") < created["run"].index("rm -rf")
-    assert created["run"].index("rm -rf") < created["run"].index("mkdir -p")
-    assert bare["steps"].index(created) < bare["steps"].index(calls[0])
+    assert bare["steps"].index(calls[0]) < len(bare["steps"]) - 1
     (bare_check,) = [s for s in bare["steps"] if (s.get("name") or "").startswith("Assert ")]
+    assert bare_check.get("name") == "Assert result and the explicit python"
     assert bare_check.get("if") == "always()"
     assert 'test "$RESULT" = pass' in bare_check["run"]
+    assert 'test "${TOTAL:-0}" -gt 0' in bare_check["run"]
     assert bare_check["env"]["RESULT"] == "${{ steps.run.outputs.result }}"
-    assert 'ls -A "$RUNNER_TOOL_CACHE"' in bare_check["run"]
     assert 'test "$home" = /usr/bin' in bare_check["run"]
 
 

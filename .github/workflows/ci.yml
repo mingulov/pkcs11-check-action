@@ -947,25 +947,13 @@ jobs:
     # R2.6: a bare self-hosted shape — an empty tool cache plus an explicit
     # python input. The venv must build from /usr/bin/python3 with no hidden
     # dependency on a populated tool cache. Schedule+dispatch only (PR cap).
-    name: Bare runner without a tool cache
+    name: Explicit python input (self-hosted shape)
     runs-on: ubuntu-24.04
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Create the empty tool cache (precondition)
-        env:
-          RUNNER_TOOL_CACHE: /tmp/p11ca-empty-toolcache
-        run: |
-          [ -n "${RUNNER_TOOL_CACHE-}" ] || { echo "::error::RUNNER_TOOL_CACHE is not set"; exit 1; }
-          [ "$RUNNER_TOOL_CACHE" = /tmp/p11ca-empty-toolcache ] || { echo "::error::RUNNER_TOOL_CACHE was overridden (got '$RUNNER_TOOL_CACHE')"; exit 1; }
-          echo "effective tool cache: $RUNNER_TOOL_CACHE"
-          ls -la "$RUNNER_TOOL_CACHE" 2>/dev/null || true
-          rm -rf "$RUNNER_TOOL_CACHE"
-          mkdir -p "$RUNNER_TOOL_CACHE"
-          test -d "$RUNNER_TOOL_CACHE" || { echo "::error::tool cache dir was not created"; exit 1; }
-          test -z "$(ls -A "$RUNNER_TOOL_CACHE")" || { echo "::error::tool cache dir is not empty"; ls -laR "$RUNNER_TOOL_CACHE" || true; exit 1; }
       - name: Give the explicit interpreter venv support
         # Stock images split ensurepip into python3-venv; without it the
         # explicit interpreter cannot build the tool venv.
@@ -981,8 +969,6 @@ jobs:
       - name: Run this action with an explicit python
         id: run
         uses: ./
-        env:
-          RUNNER_TOOL_CACHE: /tmp/p11ca-empty-toolcache
         with:
           module: /usr/lib/softhsm/libsofthsm2.so
           python: /usr/bin/python3
@@ -991,14 +977,9 @@ jobs:
         env:
           RESULT: ${{ steps.run.outputs.result }}
           TOTAL: ${{ steps.run.outputs.total }}
-          RUNNER_TOOL_CACHE: /tmp/p11ca-empty-toolcache
         run: |
           test "$RESULT" = pass || { echo "::error::expected result=pass, got '$RESULT'"; exit 1; }
           test "${TOTAL:-0}" -gt 0 || { echo "::error::no tests ran (total=$TOTAL)"; exit 1; }
-          # The bare-cache precondition held: nothing populated the empty dir.
-          if [ -e "$RUNNER_TOOL_CACHE" ]; then
-            test -z "$(ls -A "$RUNNER_TOOL_CACHE")" || { echo "::error::tool cache dir was populated"; exit 1; }
-          fi
           # The explicit input was honored: the venv builds from /usr/bin.
           home=""
           for cfg in "$RUNNER_TEMP"/p11ca-venv/*/pyvenv.cfg; do
