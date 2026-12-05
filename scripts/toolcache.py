@@ -2,7 +2,8 @@
 
 The tool venv lives at $RUNNER_TEMP/p11ca-venv/<key> so later calls in the
 same job reuse it, and actions/cache ships it across jobs. `plan` computes the
-key (and the version the reuse gate expects) without installing; `check`
+key, the version the reuse gate expects, and the venv root (in-process
+RUNNER_TEMP, container-correct) without installing; `check`
 is the reuse gate install.sh runs before deciding to rebuild. Stdlib only.
 """
 
@@ -269,6 +270,14 @@ def _plan(env: Mapping[str, str]) -> int:
     if not env.get("GITHUB_OUTPUT"):
         print("::error::toolcache plan: GITHUB_OUTPUT is not set", flush=True)
         return 2
+    # In-process RUNNER_TEMP: native D:\... on Windows (byte-identical to
+    # ${{ runner.temp }} there), identical strings on Linux/macOS,
+    # container-correct /__w/_temp in containers — where ${{ runner.temp }}
+    # expands to a host path that does not exist inside the container.
+    venv_root = env.get("RUNNER_TEMP", "")
+    if not venv_root:
+        print("::error::toolcache plan: RUNNER_TEMP is not set", flush=True)
+        return 2
     try:
         spec = tool_spec(env.get("P11CA_VERSION", ""))
     except ValueError as exc:
@@ -285,9 +294,11 @@ def _plan(env: Mapping[str, str]) -> int:
     # resolves symlinked installs (e.g. setup-python shims) to one spelling.
     key = cache_key(
         env.get("RUNNER_OS", "unknown"), env.get("RUNNER_ARCH", "unknown"),
-        full_version, spec, digest, env.get("RUNNER_TEMP", ""),
+        full_version, spec, digest, venv_root,
         os.path.realpath(sys.base_prefix))
-    _write_outputs(env, {"cache-key": key, "expected-version": expected})
+    _write_outputs(env, {
+        "cache-key": key, "expected-version": expected,
+        "venv-root": venv_root})
     print(f"install-plan: key={key} expected-version={expected}", flush=True)
     return 0
 

@@ -238,6 +238,26 @@ def test_vector_cache_wiring():
         assert ids.index(f"vrestore-{name}") < ids.index("vfetch") < ids.index(f"vsave-{name}")
 
 
+def test_action_cache_steps_use_venv_root_output():
+    # R2.3: the venv cache path is shell-built from the plan's venv-root
+    # (in-process RUNNER_TEMP, container-correct), never ${{ runner.temp }}
+    # (a host path that does not exist inside container jobs).
+    by_id = {s.get("id"): s for s in STEPS}
+    for step_id in ("trestore", "tsave"):
+        step = by_id[step_id]
+        assert step["with"]["path"] == (
+            "${{ steps.install-plan.outputs.venv-root }}/p11ca-venv"
+        ), step_id
+        assert step["with"]["key"] == (
+            "${{ steps.install-plan.outputs.cache-key }}"
+        ), step_id
+    assert by_id["trestore"]["if"] == "inputs.cache == 'true'"
+    assert by_id["tsave"]["if"] == (
+        "always() && inputs.cache == 'true'"
+        " && steps.install.outputs.reused == 'false'"
+    )
+
+
 def test_vfetch_restored_env_wiring():
     # R3.3: the fetch learns per-source restore hits from the matching
     # vrestore cache-hit outputs, so only restored entries pay for
@@ -533,7 +553,8 @@ def test_action_cache_steps_present_and_gated_by_input():
     assert restore["uses"].startswith("actions/cache/restore@")
     assert save["uses"].startswith("actions/cache/save@")
     for step in (restore, save):
-        assert step["with"]["path"] == "${{ runner.temp }}/p11ca-venv"
+        assert step["with"]["path"] == (
+            "${{ steps.install-plan.outputs.venv-root }}/p11ca-venv")
         assert step["with"]["key"] == "${{ steps.install-plan.outputs.cache-key }}"
     _assert_same_condition(
         restore["if"], ("==", [("ref", "inputs.cache"), ("lit", "true")]))

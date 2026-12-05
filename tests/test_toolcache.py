@@ -336,7 +336,60 @@ def test_plan_cli_end_to_end(tmp_path, monkeypatch):
          + os.path.realpath(sys.base_prefix)).encode()
     ).hexdigest()[:16]
     want_key = f"p11ca-tool-linux-x64-py3.13-{sha16}-{temp}"
-    assert outputs == {"cache-key": want_key, "expected-version": "0.3.4"}
+    assert outputs == {
+        "cache-key": want_key, "expected-version": "0.3.4",
+        "venv-root": "/home/runner/work/_temp"}
+
+
+def plan_env(monkeypatch, tmp_path, runner_temp):
+    """Env for a plan run with the fake interpreter; returns the output file."""
+    fake = tmp_path / "fakepy"
+    fake.write_text(FAKE_PLAN_PY, encoding="utf-8")
+    fake.chmod(0o755)
+    out = tmp_path / "out.txt"
+    out.write_text("", encoding="utf-8")
+    monkeypatch.setenv("P11CA_PY", str(fake))
+    monkeypatch.setenv("P11CA_VERSION", "latest")
+    monkeypatch.setenv("RUNNER_OS", "Linux")
+    monkeypatch.setenv("RUNNER_ARCH", "X64")
+    monkeypatch.setenv("RUNNER_TEMP", runner_temp)
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    monkeypatch.setenv("REPORT_JSON", json.dumps(REPORT))
+    monkeypatch.delenv("OLD_PIP", raising=False)
+    return out
+
+
+def read_outputs(out: Path) -> dict:
+    return dict(
+        line.split("=", 1) for line in out.read_text(encoding="utf-8").splitlines())
+
+
+def test_install_plan_outputs_venv_root(tmp_path, monkeypatch):
+    out = plan_env(monkeypatch, tmp_path, "/home/runner/work/_temp")
+    assert toolcache.main(["plan"]) == 0
+    assert read_outputs(out)["venv-root"] == "/home/runner/work/_temp"
+
+
+def test_install_plan_venv_root_requires_runner_temp(tmp_path, monkeypatch, capsys):
+    out = plan_env(monkeypatch, tmp_path, "/home/runner/work/_temp")
+    monkeypatch.delenv("RUNNER_TEMP")
+    assert toolcache.main(["plan"]) == 2
+    assert "::error::" in capsys.readouterr().out
+    monkeypatch.setenv("RUNNER_TEMP", "")
+    assert toolcache.main(["plan"]) == 2
+    assert "::error::" in capsys.readouterr().out
+    assert "venv-root" not in read_outputs(out)
+
+
+@pytest.mark.parametrize("temp", ["D:\\a\\_temp", "/home/runner/work/_temp"])
+def test_install_plan_venv_root_is_runner_temp_verbatim(
+    tmp_path, monkeypatch, temp
+):
+    """Non-container behavior is byte-identical: the native RUNNER_TEMP
+    spelling (Windows `D:\\...` included) passes through untranslated."""
+    out = plan_env(monkeypatch, tmp_path, temp)
+    assert toolcache.main(["plan"]) == 0
+    assert read_outputs(out)["venv-root"] == temp
 
 
 def test_plan_cli_rejects_bad_version(tmp_path, monkeypatch, capsys):
