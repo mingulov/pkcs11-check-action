@@ -408,10 +408,11 @@ def test_safe_extract_rejects_unsafe_entries(tmp_path, bad):
 
 
 def test_safe_extract_writes_members(tmp_path):
+    # Root-level keep matching (M1): nested keep-named entries stay packed.
     archive = _zip(tmp_path / "a.zip", {"results.json": b"{}", "sub/report.jsonl": b""})
     reference.safe_extract(archive, tmp_path / "out")
     assert (tmp_path / "out" / "results.json").read_bytes() == b"{}"
-    assert (tmp_path / "out" / "sub" / "report.jsonl").exists()
+    assert not (tmp_path / "out" / "sub").exists()
 
 
 def test_resolve_release_downloads_asset_without_forwarding_token(tmp_path, monkeypatch):
@@ -1877,6 +1878,23 @@ def test_extract_keeps_only_needed(tmp_path):
     assert not (tmp_path / "out" / "doctor.txt").exists()
     assert not (tmp_path / "out" / "test.log").exists()
     assert not (tmp_path / "out" / "sub").exists()
+
+
+def test_extract_ignores_nested_keep_files(tmp_path):
+    # M1: keep matching is root-level only, both separators — nested
+    # keep-named entries stay packed (nothing reads them).
+    archive = _zip(
+        tmp_path / "a.zip",
+        {
+            "results.json": b"{}",
+            "x/results.json": b'{"nested": true}',
+            "sub\\report.jsonl": b"{}\n",
+        },
+    )
+    reference.safe_extract(archive, tmp_path / "out")
+    assert (tmp_path / "out" / "results.json").read_bytes() == b"{}"
+    assert not (tmp_path / "out" / "x").exists()
+    assert list((tmp_path / "out").rglob("report.jsonl")) == []
 
 
 def test_extract_streaming_cap_enforced(tmp_path):

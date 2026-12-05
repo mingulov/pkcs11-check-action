@@ -332,14 +332,23 @@ jobs:
     if: ${{ !cancelled() }}
     permissions:
       contents: read
-      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./rollup
+        id: rollup
         with:
           # Matrix legs upload matrix-<provider>, plus matrix-<provider>-again
           # for the non-Linux second runs: one pattern covers both.
           pattern: matrix-*
+
+      # A failure before the action step uploads nothing and stays invisible
+      # to the pattern download: legs failed but the visible table is pass
+      # means incomplete evidence, which fails closed.
+      - name: Fail closed on incomplete evidence
+        if: ${{ needs.provider.result == 'failure' && steps.rollup.outputs.worst == 'pass' }}
+        run: |
+          echo "::error::provider legs failed but the rollup is pass: a failed leg uploaded nothing, so the evidence is incomplete"
+          exit 1
 
   scheduled-failure:
     # On a scheduled failure, open or update the one tracking issue with the

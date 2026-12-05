@@ -3,7 +3,8 @@
 
 Stdlib only. Reads local artifact dirs downloaded by rollup/action.yml
 (actions/download-artifact with `pattern:` and `merge-multiple: false` puts
-each matching artifact in its own subdir); never touches the network.
+each matching artifact in its own subdir; a single match downloads directly
+into the root, which then counts as one leg); never touches the network.
 
 Levels derive from report.py's policy verdict codes: 0 is pass (clean or
 not gating), 1 is fail (findings, regressions, lost evidence), anything
@@ -40,10 +41,10 @@ def level_of_code(code: int) -> str:
 
 
 def _read_json(path: Path) -> object:
-    """Parsed JSON, or None when missing/unreadable/invalid."""
+    """Parsed JSON, or None when missing/unreadable/invalid/pathologically nested."""
     try:
         return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
 
 
@@ -156,11 +157,26 @@ def main(env: Mapping[str, str] | None = None) -> int:
     if not root:
         print("::error::rollup: P11CA_ROLLUP_DIR is not set", flush=True)
         return 2
+    root_path = Path(root)
     try:
-        legs = sorted(path for path in Path(root).iterdir() if path.is_dir())
+        entries = sorted(root_path.iterdir())
     except OSError:
-        legs = []
-    records = [read_leg(leg) for leg in legs]
+        entries = []
+    if (root_path / "results.json").is_file() or (root_path / "verdict.json").is_file():
+        # A single pattern match downloads DIRECTLY into `path` (v8.0.2:
+        # `artifacts.length === 1 ? resolvedPath`), so the root holds one
+        # leg's report files instead of subdirs. The root is one additional
+        # leg, named by its identity= (fallback "(single)"); its loose
+        # files are that leg's content, not legs. Multi-match roots are
+        # bare by construction, so subdir behavior there is unchanged.
+        single = read_leg(root_path)
+        single["name"] = single["identity"] or "(single)"
+        records = [read_leg(leg) for leg in entries if leg.is_dir()] + [single]
+    else:
+        # Files are single-file legs: they list as rows instead of being
+        # silently skipped. An empty root keeps the "no legs matched"
+        # behavior below.
+        records = [read_leg(entry) for entry in entries]
     worst = worst_of(records)
     output = env.get("GITHUB_OUTPUT", "")
     if output:
