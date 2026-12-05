@@ -249,8 +249,9 @@ itself: the report of the **same check** from an earlier, trusted run.
   with `?name=`; matches are still re-checked client-side) and matches on the first page
   cost at most 4; a prefix match several pages deep costs the pages already spent to reach
   it, plus one more when several matches need the jobs probe to tell re-run attempts apart.
-  Resolving the default branch costs one extra call when `baseline: branch` leaves the branch
-  implicit outside a pull request. The identity-changed re-scan reuses the lookup's cached
+  Resolving the default branch spends one call of the same budget when `baseline: branch`
+  leaves the branch implicit outside a pull request (leaving fewer pages for artifact
+  pagination). The identity-changed re-scan reuses the lookup's cached
   responses and costs nothing new; release-asset downloads are bulk transfers and are not
   counted. The lookup stops before its next call once the previous response's
   `X-RateLimit-Remaining` drops below 100, reporting `none-rate-limited`.
