@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -122,7 +123,8 @@ def test_branch_reference_picks_newest_trusted_run():
             arts_path(7): (200, artifacts(PREFIX + "7")),
             arts_path(6): (200, artifacts(PREFIX + "6")),
             arts_path(5): (200, artifacts(PREFIX + "5")),
-            compare_path("main", newest["head_sha"]): (200, {"status": "behind"}),
+            ref_path("main"): (200, {"object": {"sha": BRANCH_SHA}}),
+            compare_path(BRANCH_SHA, newest["head_sha"]): (200, {"status": "behind"}),
         }
     )
     ref = reference.find_branch_reference(api, REPO, "ci.yml", "main", Matcher(prefix=PREFIX), 9)
@@ -144,7 +146,8 @@ def test_branch_reference_skips_expired_and_unmatched():
             arts_path(3): (200, artifacts(PREFIX + "3", expired=True)),
             arts_path(2): (200, artifacts("pkcs11-check-other-linux-x64-ffffffff--2")),
             arts_path(1): (200, artifacts(PREFIX + "1a", PREFIX + "1b")),
-            compare_path("main", candidate["head_sha"]): (200, {"status": "behind"}),
+            ref_path("main"): (200, {"object": {"sha": BRANCH_SHA}}),
+            compare_path(BRANCH_SHA, candidate["head_sha"]): (200, {"status": "behind"}),
         }
     )
     ref = reference.find_branch_reference(api, REPO, "ci.yml", "main", Matcher(prefix=PREFIX), 99)
@@ -208,7 +211,8 @@ def test_resolve_writes_outputs_on_hit(tmp_path, capsys):
         {
             RUNS: (200, {"workflow_runs": [candidate]}),
             arts_path(5): (200, artifacts(PREFIX + "5")),
-            compare_path("main", candidate["head_sha"]): (200, {"status": "behind"}),
+            ref_path("main"): (200, {"object": {"sha": BRANCH_SHA}}),
+            compare_path(BRANCH_SHA, candidate["head_sha"]): (200, {"status": "behind"}),
         }
     )
     assert reference.main(["resolve"], env=env, fetch=fake) == 0
@@ -228,7 +232,8 @@ def test_resolve_uses_exact_artifact_name(tmp_path):
         {
             RUNS: (200, {"workflow_runs": [candidate]}),
             arts_path(5): (200, artifacts("My-Results-old", "My-Results")),
-            compare_path("main", candidate["head_sha"]): (200, {"status": "behind"}),
+            ref_path("main"): (200, {"object": {"sha": BRANCH_SHA}}),
+            compare_path(BRANCH_SHA, candidate["head_sha"]): (200, {"status": "behind"}),
         }
     )
     assert reference.main(["resolve"], env=env, fetch=fake) == 0
@@ -550,7 +555,8 @@ def test_rerun_attempt_is_not_a_collision():
             RUNS: (200, {"workflow_runs": [candidate]}),
             arts_path(5): (200, artifacts(PREFIX + "201", PREFIX + "101")),
             jobs_path(5): (200, {"jobs": [{"id": 201}, {"id": 300}]}),
-            compare_path("main", candidate["head_sha"]): (200, {"status": "behind"}),
+            ref_path("main"): (200, {"object": {"sha": BRANCH_SHA}}),
+            compare_path(BRANCH_SHA, candidate["head_sha"]): (200, {"status": "behind"}),
         }
     )
     ref = reference.find_branch_reference(api, REPO, "ci.yml", "main", Matcher(prefix=PREFIX), 9)
@@ -683,7 +689,8 @@ def test_resolve_found_writes_empty_status_for_report_to_decide(tmp_path):
         {
             RUNS: (200, {"workflow_runs": [candidate]}),
             arts_path(5): (200, artifacts(PREFIX + "5")),
-            compare_path("main", candidate["head_sha"]): (200, {"status": "behind"}),
+            ref_path("main"): (200, {"object": {"sha": BRANCH_SHA}}),
+            compare_path(BRANCH_SHA, candidate["head_sha"]): (200, {"status": "behind"}),
         }
     )
     assert reference.main(["resolve"], env=env, fetch=fake) == 0
@@ -746,22 +753,23 @@ def test_call_budget_not_found_le_6():
 
 
 def test_call_budget_found_le_4():
-    # Exact matcher: 1 runs-list + 1 artifact page + Task 4's compare call = 3,
-    # leaving headroom for the jobs probe (+1) within the amended found cap.
+    # Exact matcher: 1 runs-list + 1 artifact page + the branch-head ref +
+    # the on-branch compare = 4 (verification rides on top of the search calls).
     candidate = run(5, number=5)
     candidate["head_sha"] = "c0ffee000000000000000000000000000000000005"
     api, _ = api_for(
         {
             RUNS: (200, {"workflow_runs": [candidate]}),
             arts_path(5): (200, artifacts("My-Results", "My-Results-old")),
-            compare_path("main", candidate["head_sha"]): (200, {"status": "behind"}),
+            ref_path("main"): (200, {"object": {"sha": BRANCH_SHA}}),
+            compare_path(BRANCH_SHA, candidate["head_sha"]): (200, {"status": "behind"}),
         }
     )
     ref = reference.find_branch_reference(
         api, REPO, "ci.yml", "main", Matcher(exact="My-Results"), 9
     )
     assert ref is not None and ref.artifact_name == "My-Results"
-    assert api.calls == 3
+    assert api.calls == 4
 
 
 def test_release_call_budget_miss_le_6():
@@ -840,18 +848,20 @@ def test_rate_limit_floor_absent_or_unparsable_proceeds(resp_headers):
     candidate["head_sha"] = "c0ffee000000000000000000000000000000000005"
     routes = {RUNS: (200, {"workflow_runs": [candidate]}, dict(resp_headers))}
     routes[arts_path(5)] = (200, artifacts(PREFIX + "5"))
-    routes[compare_path("main", candidate["head_sha"])] = (200, {"status": "behind"})
+    routes[ref_path("main")] = (200, {"object": {"sha": BRANCH_SHA}})
+    routes[compare_path(BRANCH_SHA, candidate["head_sha"])] = (200, {"status": "behind"})
     api, _ = api_for(routes)
     ref = reference.find_branch_reference(api, REPO, "ci.yml", "main", Matcher(prefix=PREFIX), 9)
     assert ref is not None and ref.run_id == 5
-    assert api.calls == 3  # runs-list + artifact page + compare
+    assert api.calls == 4  # runs-list + artifact page + ref + compare
 
 
 class PagedFetch:
     """Serves one run's artifacts as pages; every page but the last links next."""
 
-    def __init__(self, pages: list[list[str]]):
+    def __init__(self, pages: list[list[str]], compare_status: str = "behind"):
         self.pages = pages
+        self.compare_status = compare_status
         self.calls: list[str] = []
 
     def __call__(self, url: str, headers: dict[str, str]):
@@ -861,8 +871,10 @@ class PagedFetch:
             candidate = run(5, number=5)
             candidate["head_sha"] = "c0ffee000000000000000000000000000000000005"
             return 200, {}, json.dumps({"workflow_runs": [candidate]}).encode()
+        if parts.path == ref_path("main"):
+            return 200, {}, json.dumps({"object": {"sha": BRANCH_SHA}}).encode()
         if "/compare/" in parts.path:
-            return 200, {}, json.dumps({"status": "behind"}).encode()
+            return 200, {}, json.dumps({"status": self.compare_status}).encode()
         page = int(parse_qs(parts.query).get("page", ["1"])[0])
         body = artifacts(*self.pages[page - 1])
         link: dict[str, str] = {}
@@ -873,16 +885,16 @@ class PagedFetch:
 
 
 def test_prefix_pagination_follows_link_up_to_5():
-    # A match on page 5 is found (1 runs-list + 5 pages + the compare); a match
-    # on page 6 is never reached: the 5-page cap is global to the lookup, then
-    # the lookup stops.
+    # A match on page 5 is found (1 runs-list + 5 pages + the branch-head ref
+    # + the compare); a match on page 6 is never reached: the 5-page cap is
+    # global to the lookup, then the lookup stops.
     pages = [[f"other-{p}-{i}" for i in range(3)] for p in range(1, 8)]
     pages[4] = [PREFIX + "5"]
     fetch = PagedFetch(pages)
     api = GitHubApi("https://api.github.com", "tok", fetch=fetch)
     ref = reference.find_branch_reference(api, REPO, "ci.yml", "main", Matcher(prefix=PREFIX), 9)
     assert ref is not None and ref.artifact_name == PREFIX + "5"
-    assert api.calls == 7  # 6 search calls + Task 4's documented-extra compare
+    assert api.calls == 8  # 6 search calls + the ref + the compare
 
     pages[4] = ["other-5-x"]
     pages[5] = [PREFIX + "5"]
@@ -903,7 +915,8 @@ def test_exact_uses_name_query():
         {
             RUNS: (200, {"workflow_runs": [candidate]}),
             arts_path(5): (200, artifacts("My-Results", "My-Results-old")),
-            compare_path("main", candidate["head_sha"]): (200, {"status": "behind"}),
+            ref_path("main"): (200, {"object": {"sha": BRANCH_SHA}}),
+            compare_path(BRANCH_SHA, candidate["head_sha"]): (200, {"status": "behind"}),
         }
     )
     ref = reference.find_branch_reference(
@@ -1085,9 +1098,10 @@ def test_release_exact_found_third_tag_run_le_6():
     assert api.calls == 6
 
 
-def test_resolve_implicit_branch_exact_found_third_run_le_6(tmp_path):
+def test_resolve_implicit_branch_exact_found_third_run_le_7(tmp_path):
     # Implicit branch outside a PR spends the repo call first: repo + runs-list
-    # + 3 first-pages + the compare = 6, found in the 3rd run.
+    # + 3 first-pages + the branch-head ref + the compare = 7, found in the
+    # 3rd run.
     env = resolve_env(
         tmp_path,
         GITHUB_EVENT_NAME="push",
@@ -1104,14 +1118,15 @@ def test_resolve_implicit_branch_exact_found_third_run_le_6(tmp_path):
             arts_path(8): (200, artifacts("other-report")),
             arts_path(7): (200, artifacts("other-report")),
             arts_path(6): (200, artifacts("My-Results")),
-            compare_path("trunk", candidate["head_sha"]): (200, {"status": "behind"}),
+            ref_path("trunk"): (200, {"object": {"sha": BRANCH_SHA}}),
+            compare_path(BRANCH_SHA, candidate["head_sha"]): (200, {"status": "behind"}),
         }
     )
     assert reference.main(["resolve"], env=env, fetch=fake) == 0
     out = outputs_of(env)
     assert out["found"] == "true" and out["run-id"] == "6"
     assert next(q for p, _, q in fake.calls if p == RUNS)["branch"] == ["trunk"]
-    assert len(fake.calls) == 6
+    assert len(fake.calls) == 7
 
 
 def test_release_no_asset_exact_found_third_run_le_5():
@@ -1183,6 +1198,13 @@ def compare_path(branch: str, sha: str) -> str:
     return f"/repos/{REPO}/compare/{branch}...{sha}"
 
 
+BRANCH_SHA = "b" * 40
+
+
+def ref_path(branch_quoted: str) -> str:
+    return f"/repos/{REPO}/git/ref/heads/{branch_quoted}"
+
+
 @pytest.mark.parametrize("tag_status", ["ahead", "diverged"])
 def test_tag_named_like_branch_ignored(capsys, tag_status):
     # Review Focus 2: a tag named "main" pollutes the branch lookup — the runs
@@ -1203,8 +1225,9 @@ def test_tag_named_like_branch_ignored(capsys, tag_status):
             arts_path(10): (200, artifacts()),
             arts_path(8): (200, artifacts(PREFIX + "8")),
             arts_path(7): (200, artifacts(PREFIX + "7")),
-            compare_path("main", tag_run["head_sha"]): (200, {"status": tag_status}),
-            compare_path("main", branch_run["head_sha"]): (200, {"status": "behind"}),
+            ref_path("main"): (200, {"object": {"sha": BRANCH_SHA}}),
+            compare_path(BRANCH_SHA, tag_run["head_sha"]): (200, {"status": tag_status}),
+            compare_path(BRANCH_SHA, branch_run["head_sha"]): (200, {"status": "behind"}),
         }
     )
     ref = reference.find_branch_reference(
@@ -1216,7 +1239,7 @@ def test_tag_named_like_branch_ignored(capsys, tag_status):
     assert "::warning" not in out
     compares = [p for p, _, _ in fake.calls if "/compare/" in p]
     assert len(compares) == 2  # tag-run rejected + branch-run accepted, miss unchecked
-    assert api.calls == 6  # 1 runs-list + 3 artifact pages + 2 compares
+    assert api.calls == 7  # 1 runs-list + 3 pages + the ref + 2 compares
 
 
 @pytest.mark.parametrize("status", ["identical", "behind"])
@@ -1224,7 +1247,8 @@ def test_tag_named_like_branch_ignored(capsys, tag_status):
 def test_branch_commit_accepted(status, branch):
     # A candidate whose head_sha is on the branch (compare says identical or
     # behind) is accepted — and only because the compare said so: the lookup
-    # must actually request the compare URL (slashed branch names included).
+    # must actually request the ref + compare URLs (slashed branch names
+    # included — slashes stay literal in the ref path).
     sha = "deadbeef0000000000000000000000000000000001"
     candidate = run(5, number=5)
     candidate["head_sha"] = sha
@@ -1232,13 +1256,15 @@ def test_branch_commit_accepted(status, branch):
         {
             RUNS: (200, {"workflow_runs": [candidate]}),
             arts_path(5): (200, artifacts(PREFIX + "5")),
-            compare_path(branch, sha): (200, {"status": status}),
+            ref_path(branch): (200, {"object": {"sha": BRANCH_SHA}}),
+            compare_path(BRANCH_SHA, sha): (200, {"status": status}),
         }
     )
     ref = reference.find_branch_reference(api, REPO, "ci.yml", branch, Matcher(prefix=PREFIX), 9)
     assert ref is not None and (ref.run_id, ref.artifact_name) == (5, PREFIX + "5")
     assert branch in ref.description
-    assert any(p == compare_path(branch, sha) for p, _, _ in fake.calls)
+    assert any(p == compare_path(BRANCH_SHA, sha) for p, _, _ in fake.calls)
+    assert any(p == ref_path(branch) for p, _, _ in fake.calls)
 
 
 @pytest.mark.parametrize("sha", ["<missing>", ""], ids=["missing", "empty"])
@@ -1282,3 +1308,217 @@ def test_resolve_budget_collision_is_none_error(tmp_path):
     assert out["status"] == "none-error"
     assert "budget" in out["description"]
     assert len(fetch.calls) == 6
+
+
+# --- fix round 2: branch-head ref resolution, quoting, 404-skip (R3.4) -------------
+
+
+class TagsFirstFetch:
+    """A fake whose compare endpoint resolves bare-name bases tags-first.
+
+    Any basehead whose base is not a 40-hex SHA answers `identical` (the
+    same-named tag wins, per the gitrevisions order the Critical finding warns
+    GitHub may follow); SHA baseheads answer truthfully from the tag and branch
+    SHAs. The branch head is served at the ref endpoint only.
+    """
+
+    def __init__(self, tag_sha: str, branch_sha: str):
+        self.tag_sha = tag_sha
+        self.branch_sha = branch_sha
+        self.calls: list[str] = []
+
+    def __call__(self, url: str, headers: dict[str, str]):
+        self.calls.append(url)
+        parts = urlsplit(url)
+        tag_run = run(8, number=8)
+        tag_run["head_sha"] = self.tag_sha
+        branch_run = run(7, number=7)
+        branch_run["head_sha"] = self.branch_sha
+        if parts.path == RUNS:
+            return 200, {}, json.dumps({"workflow_runs": [tag_run, branch_run]}).encode()
+        if parts.path == arts_path(8):
+            return 200, {}, json.dumps(artifacts(PREFIX + "8")).encode()
+        if parts.path == arts_path(7):
+            return 200, {}, json.dumps(artifacts(PREFIX + "7")).encode()
+        if parts.path == ref_path("main"):
+            return 200, {}, json.dumps({"object": {"sha": self.branch_sha}}).encode()
+        if "/compare/" in parts.path:
+            base, head = parts.path.rsplit("/compare/", 1)[1].split("...")
+            if re.fullmatch(r"[0-9a-f]{40}", base) is None:
+                status = "identical"  # bare name resolved to the tag: compares equal
+            elif head == self.tag_sha:
+                status = "ahead"  # the tag's commit is not on the branch
+            else:
+                status = "identical"  # branch head against itself
+            return 200, {}, json.dumps({"status": status}).encode()
+        return 404, {}, b"{}"
+
+
+def test_tags_first_compare_base_still_finds_branch_run(capsys):
+    # Critical, adversarial: if GitHub resolves a bare compare base tags-first,
+    # compare/main...<tag-sha> answers `identical`, so bare-name code accepts
+    # the tag's run (RF2 unfixed). Resolving the branch head through the
+    # branch-only ref endpoint and comparing SHAs is immune: the tag run is
+    # skipped and the branch run behind it is found.
+    tag_sha = "c0ffee000000000000000000000000000000000008"
+    fetch = TagsFirstFetch(tag_sha, BRANCH_SHA)
+    api = GitHubApi("https://api.github.com", "tok", fetch=fetch)
+    ref = reference.find_branch_reference(api, REPO, "ci.yml", "main", Matcher(prefix=PREFIX), 99)
+    assert ref is not None and (ref.run_id, ref.artifact_name) == (7, PREFIX + "7")
+    assert "run is not on branch main" in capsys.readouterr().out.splitlines()
+    assert sum(1 for u in fetch.calls if "/git/ref/heads/" in u) == 1
+
+
+def test_rejected_deep_match_miss_costs_7():
+    # The 7-shape: 1 runs-list + 4 artifact pages (match on page 4) + the
+    # branch-head ref + 1 compare, refused -> miss at exactly 7.
+    pages = [[f"other-{p}-{i}" for i in range(3)] for p in range(1, 4)]
+    pages.append([PREFIX + "5"])
+    fetch = PagedFetch(pages, compare_status="ahead")
+    api = GitHubApi("https://api.github.com", "tok", fetch=fetch)
+    assert (
+        reference.find_branch_reference(api, REPO, "ci.yml", "main", Matcher(prefix=PREFIX), 9)
+        is None
+    )
+    assert api.calls == 7
+
+
+def test_rejected_five_page_match_miss_costs_8():
+    # The true-max miss: 1 runs-list + 5 artifact pages (match on page 5) +
+    # the branch-head ref + 1 compare, refused -> miss at exactly 8. The ref
+    # and compare fire after the last page, so nothing is displaced: 8 (not 7)
+    # is the hard bound on every path (see the fix-2 report for the trace).
+    pages = [[f"other-{p}-{i}" for i in range(3)] for p in range(1, 5)]
+    pages.append([PREFIX + "5"])
+    fetch = PagedFetch(pages, compare_status="ahead")
+    api = GitHubApi("https://api.github.com", "tok", fetch=fetch)
+    assert (
+        reference.find_branch_reference(api, REPO, "ci.yml", "main", Matcher(prefix=PREFIX), 9)
+        is None
+    )
+    assert api.calls == 8
+
+
+def test_three_rejected_matches_miss_costs_6():
+    # Tier-2's literal 3-reject shape, superseded by the ref design: the lazy
+    # ref call spends the shared budget, so run 6's page no longer fits (1
+    # runs-list + page + ref + compare + page + compare = 6; run 6 gets zero
+    # pages and no compare) -> miss at exactly 6, not 7.
+    runs = []
+    for i in (8, 7, 6):
+        r = run(i, number=i)
+        r["head_sha"] = f"c0ffee{'0' * 32}{i:02d}"
+        runs.append(r)
+    routes = {RUNS: (200, {"workflow_runs": runs})}
+    for r in runs:
+        routes[arts_path(r["id"])] = (200, artifacts(PREFIX + str(r["id"])))
+        routes[compare_path(BRANCH_SHA, r["head_sha"])] = (200, {"status": "ahead"})
+    routes[ref_path("main")] = (200, {"object": {"sha": BRANCH_SHA}})
+    api, fake = api_for(routes)
+    assert (
+        reference.find_branch_reference(api, REPO, "ci.yml", "main", Matcher(prefix=PREFIX), 99)
+        is None
+    )
+    assert api.calls == 6
+    assert sum(1 for p, _, _ in fake.calls if "/compare/" in p) == 2
+    assert not any(p == arts_path(6) for p, _, _ in fake.calls)
+
+
+def test_branch_head_ref_resolved_once_per_lookup():
+    # The ref URL is identical for every match in a lookup, so two
+    # verifications cost exactly 1 ref call: run 8's match is rejected, run
+    # 7's accepted, run 6's match never reached (early return). A third
+    # verification is budget-impossible — two compares + the ref already spend
+    # 1 runs-list + 2 pages + 1 ref + 2 compares = 6 — so one ref is the max.
+    runs = []
+    for i in (8, 7, 6):
+        r = run(i, number=i)
+        r["head_sha"] = f"c0ffee{'0' * 32}{i:02d}"
+        runs.append(r)
+    routes = {RUNS: (200, {"workflow_runs": runs})}
+    statuses = {8: "ahead", 7: "behind", 6: "behind"}
+    for r in runs:
+        routes[arts_path(r["id"])] = (200, artifacts(PREFIX + str(r["id"])))
+        routes[compare_path(BRANCH_SHA, r["head_sha"])] = (200, {"status": statuses[r["id"]]})
+    routes[ref_path("main")] = (200, {"object": {"sha": BRANCH_SHA}})
+    api, fake = api_for(routes)
+    ref = reference.find_branch_reference(api, REPO, "ci.yml", "main", Matcher(prefix=PREFIX), 99)
+    assert ref is not None and (ref.run_id, ref.artifact_name) == (7, PREFIX + "7")
+    assert sum(1 for p, _, _ in fake.calls if p == ref_path("main")) == 1
+    assert sum(1 for p, _, _ in fake.calls if "/compare/" in p) == 2
+    assert api.calls == 6
+
+
+@pytest.mark.parametrize(
+    ("branch", "encoded"),
+    [
+        ("feat#1", "feat%231"),
+        ("a%2Fb", "a%252Fb"),
+        ("grüße", "gr%C3%BC%C3%9Fe"),
+        ("my branch", "my%20branch"),
+    ],
+)
+def test_branch_head_ref_quotes_special_characters(branch, encoded):
+    # The branch rides in the ref URL path: slashes stay literal (pinned by
+    # the release/2.x cases) while `#`/`%`/non-ASCII/spaces are percent-encoded
+    # — without quoting the `#` fragment is dropped and `%` decodes server-side
+    # to a different branch (mis-pairing). Only the encoded route is served, so
+    # any wrongly-encoded request 404s instead of pairing.
+    sha = "d" * 40
+    candidate = run(5, number=5)
+    candidate["head_sha"] = sha
+    api, fake = api_for(
+        {
+            RUNS: (200, {"workflow_runs": [candidate]}),
+            arts_path(5): (200, artifacts(PREFIX + "5")),
+            ref_path(encoded): (200, {"object": {"sha": BRANCH_SHA}}),
+            compare_path(BRANCH_SHA, sha): (200, {"status": "behind"}),
+        }
+    )
+    ref = reference.find_branch_reference(api, REPO, "ci.yml", branch, Matcher(prefix=PREFIX), 9)
+    assert ref is not None and ref.run_id == 5
+    requested = [p for p, _, _ in fake.calls if "/git/ref/heads/" in p]
+    assert requested == [ref_path(encoded)]
+
+
+def test_compare_404_skips_run(capsys):
+    # A compare 404 (orphan tag history, unknown SHA) means "not provably on
+    # the branch": the run is skipped with the off-branch reason — not
+    # propagated as a lookup-wide none-error — so the branch run behind it is
+    # still found.
+    tag_run = run(8, number=8)
+    tag_run["head_sha"] = "c0ffee000000000000000000000000000000000008"
+    branch_run = run(7, number=7)
+    branch_run["head_sha"] = "c0ffee000000000000000000000000000000000007"
+    api, _ = api_for(
+        {
+            RUNS: (200, {"workflow_runs": [tag_run, branch_run]}),
+            arts_path(8): (200, artifacts(PREFIX + "8")),
+            arts_path(7): (200, artifacts(PREFIX + "7")),
+            ref_path("main"): (200, {"object": {"sha": BRANCH_SHA}}),
+            compare_path(BRANCH_SHA, tag_run["head_sha"]): (
+                404,
+                {"message": "No common ancestor"},
+            ),
+            compare_path(BRANCH_SHA, branch_run["head_sha"]): (200, {"status": "behind"}),
+        }
+    )
+    ref = reference.find_branch_reference(api, REPO, "ci.yml", "main", Matcher(prefix=PREFIX), 99)
+    assert ref is not None and (ref.run_id, ref.artifact_name) == (7, PREFIX + "7")
+    assert "run is not on branch main" in capsys.readouterr().out.splitlines()
+
+
+def test_compare_non_404_error_propagates():
+    # Only the 404 skips: any other compare failure still aborts the lookup.
+    candidate = run(5, number=5)
+    candidate["head_sha"] = "d" * 40
+    api, _ = api_for(
+        {
+            RUNS: (200, {"workflow_runs": [candidate]}),
+            arts_path(5): (200, artifacts(PREFIX + "5")),
+            ref_path("main"): (200, {"object": {"sha": BRANCH_SHA}}),
+            compare_path(BRANCH_SHA, candidate["head_sha"]): (500, {"message": "boom"}),
+        }
+    )
+    with pytest.raises(reference.ApiError, match="HTTP 500"):
+        reference.find_branch_reference(api, REPO, "ci.yml", "main", Matcher(prefix=PREFIX), 9)

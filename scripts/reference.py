@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 # Only these runs may serve as a reference: never pull requests (untrusted code wrote them).
 TRUSTED_EVENTS = frozenset({"push", "schedule", "workflow_dispatch"})
@@ -299,14 +299,37 @@ def trusted_runs(
     ]
 
 
-def _commit_on_branch(api: GitHubApi, repo: str, branch: str, head_sha: str) -> bool:
-    """True when `head_sha` is on `branch` (R3.4): the runs API `branch` filter
-    matches `head_branch` as a string, so a same-named tag's runs pollute branch
-    lookups. With base=`branch` and head=`head_sha`, `identical` (same commit)
-    and `behind` (head is an ancestor of base) mean the commit is on the branch;
-    `ahead`/`diverged` mean it is not. The branch goes into the basehead raw:
-    the compare endpoint accepts slashes there."""
-    doc = api.get_json(f"/repos/{repo}/compare/{branch}...{head_sha}")
+def _branch_head_sha(api: GitHubApi, repo: str, branch: str) -> str:
+    """The HEAD commit SHA of `branch`, via the branch-only ref endpoint.
+
+    `git/ref/heads/{branch}` can only name a branch, never a same-named tag,
+    so the SHA it returns disambiguates by construction. The branch is
+    percent-encoded (`quote` with `/` safe: slashes stay literal, `#`/`%`/
+    non-ASCII/spaces are encoded) so every legal branch name fetches its own
+    ref instead of a fragment-dropped or server-decoded neighbor.
+    """
+    doc = api.get_json(f"/repos/{repo}/git/ref/heads/{quote(branch, safe='/')}")
+    return str(doc["object"]["sha"])
+
+
+def _commit_on_branch(api: GitHubApi, repo: str, branch_sha: str, head_sha: str) -> bool:
+    """True when `head_sha` is on the branch headed by `branch_sha` (R3.4).
+
+    The runs API `branch` filter matches `head_branch` as a string, so a
+    same-named tag's runs pollute branch lookups. With base=`branch_sha` and
+    head=`head_sha`, `identical` (same commit) and `behind` (head is an
+    ancestor of base) mean the commit is on the branch; `ahead`/`diverged`
+    mean it is not. Both ends are SHAs, so the comparison is unambiguous by
+    construction — no bare name for a same-named tag to win. A 404 (orphan
+    history, unknown SHA) means "not provably on the branch" and skips; any
+    other API error still propagates.
+    """
+    try:
+        doc = api.get_json(f"/repos/{repo}/compare/{branch_sha}...{head_sha}")
+    except ApiError as exc:
+        if exc.status == 404:
+            return False
+        raise
     return isinstance(doc, dict) and doc.get("status") in ("identical", "behind")
 
 
@@ -320,18 +343,22 @@ def find_branch_reference(
     max_runs: int = MAX_RUNS,
 ) -> Reference | None:
     trusted = trusted_runs(api, repo, workflow, branch, current_run_id)
+    branch_sha: str | None = None
     for run in trusted[:max_runs]:
         name = _newest_match(api, repo, int(run["id"]), match)
         if name:
-            # The compare runs only after an identity match, never speculatively
-            # per run: misses cost zero compares, so the miss cap holds
-            # structurally. A run without a head_sha cannot be proven on the
+            # Verification runs only after an identity match, never
+            # speculatively per run: no-match misses cost zero verification
+            # calls, and the branch head resolves once per lookup, on the
+            # first match. A run without a head_sha cannot be proven on the
             # branch, so it is skipped, not accepted unchecked (fail closed).
             head_sha = run.get("head_sha")
             if not head_sha:
                 print(f"run {run['id']} has no head_sha: cannot verify it is on branch {branch}")
                 continue
-            if not _commit_on_branch(api, repo, branch, str(head_sha)):
+            if branch_sha is None:
+                branch_sha = _branch_head_sha(api, repo, branch)
+            if not _commit_on_branch(api, repo, branch_sha, str(head_sha)):
                 print(f"run is not on branch {branch}")
                 continue
             return Reference("artifact", int(run["id"]), name, "", "", _describe(branch, run))
