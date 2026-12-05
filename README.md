@@ -168,7 +168,7 @@ What the action guarantees about your job:
 | Value | Meaning |
 |---|---|
 | `compared` | A reference report was found and compared against |
-| `none-first-run` | No reference exists yet: no earlier trusted run holds this check's report |
+| `none-first-run` | No usable reference yet: the first run, or no earlier match was usable (off-branch, expired) |
 | `none-identity-changed` | Another check or config of this job, OS and arch ran before (a sibling matrix leg or call, or this check with different inputs); nothing with this identity |
 | `none-no-permission` | The lookup got HTTP 401/403: grant `permissions: actions: read`. Also an `::error::` annotation; the step still passes |
 | `none-rate-limited` | The lookup hit the GitHub API rate limit |
@@ -247,15 +247,22 @@ itself: the report of the **same check** from an earlier, trusted run.
 - **Attested release evidence.** A reference downloaded from a release asset is checked with
   `gh attestation verify` when the `gh` CLI is available (it is on GitHub-hosted runners):
   the reference description says `attestation verified`, or `attestation unverified` when
-  `gh` is missing or no attestation is recorded for the asset (gh's HTTP 404). An asset
+  `gh` is missing, no attestation is recorded for the asset (gh's HTTP 404), or the token
+  cannot read attestations (HTTP 401/403 on the attestations API). An asset
   whose bytes fail verification (bad signature, anything unrecognized) is unusable — no
-  reference, never a failure. Threat model: an unattested asset still compares, but loudly
-  marked unverified — a downgrade an attacker could force by stripping the attestation, and
-  the marker is the mitigation; a wrongly signed asset is rejected outright. Verification
-  checks the attestation belongs to this repo (`--repo` accepts any workflow or ref in it);
-  pinning the expected signer workflow (`--signer-workflow`) is possible future hardening.
-  Run-artifact references are never verified. The check is a local CLI call, outside the
-  API-call budget below.
+  reference, never a failure. Without `attestations: read` (or on plans where attestations
+  do not exist), private-repo verifications report `unverified` — the comparison proceeds,
+  marked and warned — instead of failing the reference. Threat model: an unattested asset
+  still compares, but loudly marked unverified — a downgrade an attacker could force by
+  stripping the attestation, and the marker is the mitigation; a wrongly signed asset is
+  rejected outright. Verification checks the attestation belongs to this repo (`--repo`
+  accepts any workflow or ref in it); pinning the expected signer workflow
+  (`--signer-workflow`) is possible future hardening. Run-artifact references are never
+  verified. The check costs one more REST call on the same token — the attestations list
+  call in the common case; trust-root fetches are off-quota — within the 8-call cap below,
+  but not floor-gated (gh ignores the rate-limit floor). On non-github.com hosts (e.g.
+  data-residency `*.ghe.com`), gh is pointed at them via `GH_HOST`, derived from
+  `GITHUB_SERVER_URL`.
 - **Bounded cost.** Every lookup costs at most 8 API calls, hard, on every path,
   found or not. The search itself — runs lists, artifact pages, the
   identity-changed re-scan and the jobs probe — stops once 6 calls are spent
@@ -323,8 +330,9 @@ the calling job must add `id-token: write` and `attestations: write` itself, as 
 Attestations on Free, Pro and Team plans work for public repositories only; private or
 internal repositories need GitHub Enterprise Cloud — without it, `attest: true` fails the
 job after the upload. Consumer jobs using `baseline: release` against private repositories
-should grant `attestations: read` (harmless for public ones), as the `check` job does in
-[release-evidence.yml](examples/release-evidence.yml).
+should grant `attestations: read` (harmless for public ones), as the consumer jobs do in
+[release-evidence.yml](examples/release-evidence.yml) and
+[compare-over-time.yml](examples/compare-over-time.yml).
 
 ## Rollup across matrix legs (`rollup`)
 

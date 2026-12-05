@@ -17,6 +17,7 @@ on:
 permissions:
   contents: read
   actions: read # list earlier runs and download their report artifacts
+  attestations: read # verify the release attestation on the weekly run (private repos)
 
 jobs:
   check: # keep the job id and inputs the same as in release-evidence.yml

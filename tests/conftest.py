@@ -1,4 +1,11 @@
-"""Shared test helpers: scripts/ on sys.path, fixture paths, synthetic run writer."""
+"""Shared test helpers: scripts/ on sys.path, fixture paths, synthetic run writer.
+
+Asset-path tests MUST control PATH (a fake `gh` first on PATH, or a scrubbed
+PATH with no `gh` at all): an uncontrolled PATH would shell out to the real
+`gh` — network access, the 120s timeout, environment-dependent results. No
+autouse fixture provides this (deliberate — see Ruling T6-M4-decline), so
+every test that can reach the release-asset path sets PATH itself.
+"""
 
 from __future__ import annotations
 

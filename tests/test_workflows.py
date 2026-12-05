@@ -743,6 +743,17 @@ def test_release_evidence_example_attests():
     assert attach["with"]["attest"] is True
 
 
+def test_compare_over_time_example_reads_attestations():
+    # Final-review fix (I1): the weekly run consumes `baseline: release`, so
+    # the consumer needs `attestations: read` (private repos; harmless for
+    # public ones) — without it, verifications report unverified.
+    doc = _load_example("compare-over-time.yml")
+    top = doc.get("permissions") or {}
+    job = doc["jobs"]["check"]
+    perms = job.get("permissions", top)
+    assert perms.get("attestations") == "read"
+
+
 def test_dependabot_groups_configured():
     # RM.7: weekly triage stays under 30 minutes because each ecosystem arrives
     # as one combined Dependabot PR, and CONTRIBUTING documents the routine
