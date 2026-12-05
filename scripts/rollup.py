@@ -165,13 +165,13 @@ def main(env: Mapping[str, str] | None = None) -> int:
     if (root_path / "results.json").is_file() or (root_path / "verdict.json").is_file():
         # A single pattern match downloads DIRECTLY into `path` (v8.0.2:
         # `artifacts.length === 1 ? resolvedPath`), so the root holds one
-        # leg's report files instead of subdirs. The root is one additional
-        # leg, named by its identity= (fallback "(single)"); its loose
-        # files are that leg's content, not legs. Multi-match roots are
-        # bare by construction, so subdir behavior there is unchanged.
+        # leg's report files instead of subdirs. Exactly one artifact
+        # matched, so no other legs can exist: the root is the ONLY row,
+        # named by its identity= (fallback "(single)"); subdirs inside it
+        # are that leg's content, not legs, and are ignored.
         single = read_leg(root_path)
         single["name"] = single["identity"] or "(single)"
-        records = [read_leg(leg) for leg in entries if leg.is_dir()] + [single]
+        records = [single]
     else:
         # Files are single-file legs: they list as rows instead of being
         # silently skipped. An empty root keeps the "no legs matched"
