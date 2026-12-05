@@ -89,8 +89,19 @@ _POLL_S = 0.5
 # ours holds it" (wait) from "a leftover file with our pid" (stale): the
 # in-process set disambiguates, and the own-pid takeover only fires when no
 # thread here holds the lock.
+#
+# _HELD_GUARD is an RLock held across two regions: data_lock's whole acquire
+# (mkdir + pid write + registration) and _take_over_stale_lock's whole
+# decide-and-remove. A takeover must never delete a lock whose owner is
+# between mkdir and registration, so a rival takeover runs either fully
+# before an acquire or fully after it — never inside it. RLock, not Lock:
+# the takeover path re-enters the guard on the same thread via
+# _owner_is_stale, which must not deadlock; cross-thread exclusion is
+# unchanged. There is only one lock, so no lock ordering to get wrong; the
+# poll sleep stays outside the guard, and the release path needs only the
+# brief discard it already has.
 _HELD_LOCKS: set[Path] = set()
-_HELD_GUARD = threading.Lock()
+_HELD_GUARD = threading.RLock()
 
 
 def _held_key(lock_dir: Path) -> Path:
@@ -196,7 +207,8 @@ def _owner_is_stale(lock_dir: Path, pid_text: str) -> bool:
         # Our own pid: stale — UNLESS another thread of this process holds the
         # lock right now (threads share our pid, so the file may name a live
         # holder that is us). A leftover with our pid and no in-process holder
-        # is a crashed acquire: take it over.
+        # is a crashed acquire: take it over. (Nested inside the takeover's
+        # guard hold; the guard is an RLock so same-thread reentry is fine.)
         with _HELD_GUARD:
             if _held_key(lock_dir) in _HELD_LOCKS:
                 return False
@@ -214,7 +226,11 @@ def _take_over_stale_lock(lock_dir: Path, pid_file: Path) -> bool:
     _STALE_AFTER_S, so a holder between mkdir and the pid write is never
     robbed. A live owner pid: never stale. The pid file is re-read just before
     removal, so a rival that took over first is waited on instead, and a pid
-    reused between the two reads is waited on instead; two rivals taking over
+    reused between the two reads is waited on instead. In-process rivals are
+    serialized through _HELD_GUARD: this whole decide-and-remove runs under
+    it, as does data_lock's acquire, so a takeover can never delete a lock
+    whose owner is between mkdir and registration. Two rival PROCESSES
+    taking over
     within the same few syscalls of each other is a theoretical race this
     mkdir+pid design cannot close (normal acquisition is race-free through
     mkdir atomicity), accepted: takeovers only happen after a crash.
@@ -225,22 +241,27 @@ def _take_over_stale_lock(lock_dir: Path, pid_file: Path) -> bool:
     this namespace. Pod hostnames normally differ, so this needs deliberate
     effort to hit.
     """
-    try:
-        pid_text = pid_file.read_text(encoding="utf-8").strip()
-    except OSError:
-        pid_text = ""
-    if not _owner_is_stale(lock_dir, pid_text):
-        return False
-    try:
-        fresh = pid_file.read_text(encoding="utf-8").strip()
-    except OSError:
-        fresh = ""
-    if fresh != pid_text:
-        return False  # someone else acted since; wait on them instead
-    if fresh and not _owner_is_stale(lock_dir, fresh):
-        return False  # pid reused between the two reads; wait instead
-    shutil.rmtree(lock_dir, ignore_errors=True)
-    return True
+    # Atomic against in-process acquires (see _HELD_GUARD): the decision and
+    # the removal never straddle another thread's pid write + registration.
+    # The nested guard takes inside _owner_is_stale are same-thread reentry
+    # (hence the RLock), not cross-thread waits.
+    with _HELD_GUARD:
+        try:
+            pid_text = pid_file.read_text(encoding="utf-8").strip()
+        except OSError:
+            pid_text = ""
+        if not _owner_is_stale(lock_dir, pid_text):
+            return False
+        try:
+            fresh = pid_file.read_text(encoding="utf-8").strip()
+        except OSError:
+            fresh = ""
+        if fresh != pid_text:
+            return False  # someone else acted since; wait on them instead
+        if fresh and not _owner_is_stale(lock_dir, fresh):
+            return False  # pid reused between the two reads; wait instead
+        shutil.rmtree(lock_dir, ignore_errors=True)
+        return True
 
 
 def _holder_suffix(pid_file: Path) -> str:
@@ -297,12 +318,15 @@ def data_lock(path: Path, timeout_s: int = 600) -> Iterator[None]:
     held = _held_key(lock_dir)
     deadline = time.monotonic() + timeout_s
     while True:
-        with contextlib.suppress(FileExistsError):
-            lock_dir.mkdir()
-            pid_file.write_text(me, encoding="utf-8")
-            with _HELD_GUARD:
+        # Atomic against in-process takeovers (see _HELD_GUARD): a rival's
+        # decide-and-remove runs either fully before this acquire or fully
+        # after it, never between the pid write and the registration.
+        with _HELD_GUARD:
+            with contextlib.suppress(FileExistsError):
+                lock_dir.mkdir()
+                pid_file.write_text(me, encoding="utf-8")
                 _HELD_LOCKS.add(held)
-            break
+                break
         # The takeover path shares the deadline check + sleep below: a takeover
         # whose rmtree persistently fails (foreign-owned stale lock, read-only
         # dir, Windows handle lock) must still time out naming the path, never
