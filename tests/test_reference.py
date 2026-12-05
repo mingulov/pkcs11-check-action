@@ -1112,3 +1112,42 @@ def test_status_rate_limited_mid_lookup_403(tmp_path):
     assert out["found"] == "false"
     assert out["status"] == "none-rate-limited"
     assert len(fake.calls) == 2
+
+
+# --- fix round 3: memo-aware re-scan + budget-collision pin (R3.1) ----------------
+
+
+def test_resolve_miss_rescan_reuses_memoized_pages_at_spent_budget(tmp_path):
+    # Explicit branch, prefix matcher: the find phase spends the whole budget
+    # (1 runs-list + 2+2+1 pages = 6 calls) on misses, and run 8's fetched
+    # page 1 holds a sibling artifact (same job/OS/arch, another cfg8). The
+    # identity re-scan must reuse that memoized page (0 new calls) and report
+    # none-identity-changed instead of breaking before the free hit.
+    env = resolve_env(tmp_path)
+    runs = [run(8, number=8), run(7, number=7), run(6, number=6)]
+    sibling = "pkcs11-check-build-linux-x64-ffffffff--8"
+    pages = _miss_pages((8, 7), 2)
+    pages[6] = _miss_pages((6,), 1)[6]
+    pages[8][0][0] = sibling
+    fetch = PagedLookupFetch(runs, pages, [], [])
+    assert reference.main(["resolve"], env=env, fetch=fetch) == 0
+    assert outputs_of(env)["status"] == "none-identity-changed"
+    assert len(fetch.calls) == 6
+
+
+def test_resolve_budget_collision_is_none_error(tmp_path):
+    # Spent-budget multi-hit shape through resolve(): runs list + 5 pages with
+    # digit-suffix hits on the first and last page. The jobs probe is skipped
+    # and the lookup reports none-error with the budget named in the
+    # description — never silently paired.
+    env = resolve_env(tmp_path)
+    pages = [[f"other-{p}-{i}" for i in range(3)] for p in range(1, 6)]
+    pages[0] = [PREFIX + "101"]
+    pages[4] = [PREFIX + "102"]
+    fetch = PagedCollisionFetch(pages)
+    assert reference.main(["resolve"], env=env, fetch=fetch) == 0
+    out = outputs_of(env)
+    assert out["found"] == "false"
+    assert out["status"] == "none-error"
+    assert "budget" in out["description"]
+    assert len(fetch.calls) == 6
