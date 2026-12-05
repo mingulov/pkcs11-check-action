@@ -275,6 +275,10 @@ runs:
         P11CA_SOURCES: ${{ steps.vplan.outputs.sources }}
         P11CA_DATA_DIR: ${{ steps.vplan.outputs.data-dir }}
         P11CA_LOG: ${{ steps.prepare.outputs.work-dir }}/logs/vectors.log
+        P11CA_RESTORED_WYCHEPROOF: ${{ steps.vrestore-wycheproof.outputs.cache-hit }}
+        P11CA_RESTORED_CCTV: ${{ steps.vrestore-cctv.outputs.cache-hit }}
+        P11CA_RESTORED_ACVP: ${{ steps.vrestore-acvp.outputs.cache-hit }}
+        P11CA_RESTORED_X509_LIMBO: ${{ steps.vrestore-x509-limbo.outputs.cache-hit }}
       run: |
         mkdir -p "${P11CA_LOG%/*}"
         bash "$GITHUB_ACTION_PATH/scripts/pristine.sh" \

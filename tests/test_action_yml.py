@@ -238,6 +238,17 @@ def test_vector_cache_wiring():
         assert ids.index(f"vrestore-{name}") < ids.index("vfetch") < ids.index(f"vsave-{name}")
 
 
+def test_vfetch_restored_env_wiring():
+    # R3.3: the fetch learns per-source restore hits from the matching
+    # vrestore cache-hit outputs, so only restored entries pay for
+    # verification (present entries skip it).
+    by_id = {s.get("id"): s for s in STEPS}
+    env = by_id["vfetch"]["env"]
+    for name in VECTOR_SOURCES:
+        var = "P11CA_RESTORED_" + name.upper().replace("-", "_")
+        assert env[var] == "${{ steps.vrestore-" + name + ".outputs.cache-hit }}", var
+
+
 @needs_tool
 def test_vector_cache_pairs_match_manifest_sources():
     # One restore+save pair per known source: when the tool's manifest grows,
