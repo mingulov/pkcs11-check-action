@@ -1703,8 +1703,9 @@ def test_verify_attestation_empty_token_keeps_ambient_gh_token(tmp_path, monkeyp
     assert seen["env"]["GH_TOKEN"] == "ambient-token"
 
 
-def test_unverified_without_gh(tmp_path, monkeypatch):
+def test_unverified_without_gh(tmp_path, monkeypatch, capsys):
     # R3.5: no `gh` on PATH — the asset reference is found but marked unverified.
+    # R3.5 fix round 3 (M-a): every unverified-found path warns loudly, not silently.
     empty = tmp_path / "emptybin"
     empty.mkdir()
     monkeypatch.setenv("PATH", str(empty))
@@ -1714,6 +1715,7 @@ def test_unverified_without_gh(tmp_path, monkeypatch):
     out = outputs_of(env)
     assert out["found"] == "true" and out["source"] == "asset"
     assert "unverified" in out["description"]
+    assert "::warning title=pkcs11-check reference::" in capsys.readouterr().out
 
 
 def test_artifact_reference_never_invokes_gh(tmp_path, monkeypatch):
@@ -1785,3 +1787,70 @@ def test_verify_failure_logs_gh_stderr_tail(tmp_path, monkeypatch, capsys):
     assert markers[0] not in logged
     for value in outputs_of(env).values():
         assert "marker-" not in value
+
+
+def test_unverified_reference_warns_loudly(tmp_path, monkeypatch, capsys):
+    # R3.5 fix round 3 (M-a): found + unverified must shout — a forged
+    # unverified reference can hide crash failures, so the downgrade gets one
+    # ::warning line, not just a silent parenthetical. Warnings never fail the
+    # run: found stays true.
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _write_fake_gh(
+        bin_dir,
+        'echo "Error: HTTP 404: Not Found '
+        '(https://api.github.com/repos/o/r/attestations/sha256:abc)" >&2\n'
+        "exit 1\n",
+    )
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    env = _release_env(tmp_path)
+    fetch = _release_asset_fetch(_result_zip_bytes())
+    assert reference.main(["resolve"], env=env, fetch=fetch) == 0
+    out = outputs_of(env)
+    assert out["found"] == "true"
+    assert "unverified" in out["description"]
+    warnings = [
+        line
+        for line in capsys.readouterr().out.splitlines()
+        if line.startswith("::warning title=pkcs11-check reference::")
+    ]
+    assert len(warnings) == 1
+    assert "unverified" in warnings[0]
+
+
+def test_verified_reference_does_not_warn(tmp_path, monkeypatch, capsys):
+    # R3.5 fix round 3 (M-a): the warning fires exactly on unverified-found —
+    # a verified reference stays silent.
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _write_fake_gh(bin_dir, "exit 0\n")
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    env = _release_env(tmp_path)
+    fetch = _release_asset_fetch(_result_zip_bytes())
+    assert reference.main(["resolve"], env=env, fetch=fetch) == 0
+    out = outputs_of(env)
+    assert out["found"] == "true"
+    assert "verified" in out["description"]
+    assert "::warning" not in capsys.readouterr().out
+
+
+def test_reference_unusable_when_verify_404_elsewhere(tmp_path, monkeypatch):
+    # R3.5 fix round 3 (M-c): the 404 split stays strict by default — an HTTP
+    # 404 from any OTHER URL (here the trust root) still makes the asset
+    # unusable, never unverified-found.
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _write_fake_gh(
+        bin_dir,
+        'echo "Error: HTTP 404: Not Found '
+        '(https://tuf-repo-cdn.sigstore.dev/trusted_root.json)" >&2\n'
+        "exit 1\n",
+    )
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    env = _release_env(tmp_path)
+    fetch = _release_asset_fetch(_result_zip_bytes())
+    assert reference.main(["resolve"], env=env, fetch=fetch) == 0
+    out = outputs_of(env)
+    assert out["found"] == "false"
+    assert out["status"] == "none-error"
+    assert "unusable" in out["description"]

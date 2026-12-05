@@ -512,11 +512,12 @@ def verify_attestation(zip_path: Path, repo: str, token: str) -> bool | None:
         # "Nothing to verify" (absent attestation) is mechanistic REST
         # semantics — `Error: HTTP 404: Not Found
         # (.../attestations/sha256:...)`, exit 1 — matched on the numeric code
-        # plus the URL fragment, so locale rewordings cannot fake it, and any
-        # future rewording falls back to fail-safe False. Caveat: a
+        # plus the digest-endpoint fragment, so locale rewordings cannot fake
+        # it, a 404 from any other URL (the trust root) cannot fake it, and
+        # any future rewording falls back to fail-safe False. Caveat: a
         # permission-404 renders identically and also lands lenient; the
         # comparison is marked unverified and the README guides the permission.
-        if "HTTP 404" in stderr and "attestations/" in stderr:
+        if "HTTP 404" in stderr and "/attestations/sha256:" in stderr:
             return None
         return False
     return True
@@ -627,6 +628,7 @@ def resolve(env: Mapping[str, str], fetch: Fetch) -> int:
     reason = ""
     status = ""
     ref: Reference | None = None
+    attestation_unverified = False
     try:
         if kind == "branch":
             default = ""
@@ -690,6 +692,7 @@ def resolve(env: Mapping[str, str], fetch: Fetch) -> int:
                         status = "none-error"
                     else:
                         mark = "verified" if verified else "unverified"
+                        attestation_unverified = verified is None
                         ref = replace(ref, description=f"{ref.description} (attestation {mark})")
                         safe_extract(archive, Path(path))
                 except Exception as exc:  # any broken asset: no reference, never a failure
@@ -725,6 +728,15 @@ def resolve(env: Mapping[str, str], fetch: Fetch) -> int:
         )
         return 0
     print(f"Reference: {ref.artifact_name} from {ref.description}")
+    if attestation_unverified:
+        # A forged unverified reference can hide crash failures, so the
+        # downgrade shouts: one loud line on top of the description's
+        # parenthetical. Warnings never fail the run.
+        message = _escape(
+            f"reference {ref.artifact_name} is unverified "
+            "(its attestation could not be verified); comparisons against it prove less"
+        )
+        print(f"::warning title=pkcs11-check reference::{message}")
     _write_outputs(
         env,
         {

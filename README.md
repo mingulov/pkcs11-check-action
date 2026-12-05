@@ -250,9 +250,11 @@ itself: the report of the **same check** from an earlier, trusted run.
   whose bytes fail verification (bad signature, anything unrecognized) is unusable — no
   reference, never a failure. Threat model: an unattested asset still compares, but loudly
   marked unverified — a downgrade an attacker could force by stripping the attestation, and
-  the marker is the mitigation; a wrongly signed asset is rejected outright. Run-artifact
-  references are never verified. The check is a local CLI call, outside the API-call budget
-  below.
+  the marker is the mitigation; a wrongly signed asset is rejected outright. Verification
+  checks the attestation belongs to this repo (`--repo` accepts any workflow or ref in it);
+  pinning the expected signer workflow (`--signer-workflow`) is possible future hardening.
+  Run-artifact references are never verified. The check is a local CLI call, outside the
+  API-call budget below.
 - **Bounded cost.** Every lookup costs at most 8 API calls, hard, on every path,
   found or not. The search itself — runs lists, artifact pages, the
   identity-changed re-scan and the jobs probe — stops once 6 calls are spent
