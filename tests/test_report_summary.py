@@ -1052,3 +1052,26 @@ def test_no_pinless_notice_when_job_pin_set(monkeypatch, tmp_path, write_run, pi
                       P11CA_PIN_SET=pin_set, P11CA_JOB_PIN_SET=job_pin_set)
     assert report.main(["summarize"]) == 0
     assert "PIN-less run" not in summary.read_text(encoding="utf-8")
+
+
+def test_verdict_json_written(monkeypatch, tmp_path, write_run):
+    # R3.7: summarize leaves verdict.json (code, message, reference status)
+    # in the report dir for the rollup to read.
+    write_run(tmp_path, summary={"failed": 1, "total": 1})
+    _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1", P11CA_FAIL_ON_FINDINGS="true")
+    assert report.main(["summarize"]) == 0
+    assert json.loads((tmp_path / "verdict.json").read_text(encoding="utf-8")) == {
+        "code": 1,
+        "message": "findings (fail-on-findings is true)",
+        "reference": "",
+    }
+    # The reference status rides along when a keyword baseline was used.
+    _env(
+        monkeypatch, tmp_path, P11CA_EXIT_CODE="1", P11CA_FAIL_ON_FINDINGS="true",
+        P11CA_BASELINE_SPEC="branch:main", P11CA_REFERENCE_STATUS="none-first-run",
+        P11CA_REFERENCE_NOTE="no reference (none in the last 3 trusted runs)",
+    )
+    assert report.main(["summarize"]) == 0
+    doc = json.loads((tmp_path / "verdict.json").read_text(encoding="utf-8"))
+    assert doc["reference"] == "none-first-run"
+    assert doc["code"] == 0

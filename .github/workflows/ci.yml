@@ -28,7 +28,7 @@ jobs:
           pip install --quiet pyyaml
           python -c "
           import glob, yaml
-          for f in ['action.yml', 'compare/action.yml', 'attach/action.yml'] + glob.glob('.github/actions/*/action.yml') + glob.glob('.github/workflows/*.yml') + glob.glob('examples/*.yml'):
+          for f in ['action.yml', 'compare/action.yml', 'attach/action.yml', 'rollup/action.yml'] + glob.glob('.github/actions/*/action.yml') + glob.glob('.github/workflows/*.yml') + glob.glob('examples/*.yml'):
               yaml.safe_load(open(f))
               print('OK', f)
           "
@@ -91,7 +91,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         # Examples use readable @v1 / @vN tags on purpose (copy-paste templates); actionlint
         # covers them. Everything this repo runs is audited here.
-        run: pipx run zizmor==1.33.1 --min-severity medium action.yml compare/action.yml attach/action.yml .github/
+        run: pipx run zizmor==1.33.1 --min-severity medium action.yml compare/action.yml attach/action.yml rollup/action.yml .github/
 
   unit:
     # Unit tests for the scripts the action ships (scripts/*.py, scripts/*.sh).

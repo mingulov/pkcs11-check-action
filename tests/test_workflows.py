@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fnmatch
 import re
 
 import pytest
@@ -447,7 +448,12 @@ def test_scheduled_failure_reports_to_issue():
         job_id, report = reporters[0]
         cond = report.get("if", "")
         assert "== 'schedule'" in cond and "failure()" in cond, f"{name}: {cond}"
-        assert set(report["needs"]) == set(caller["jobs"]) - {job_id}, f"{name} needs"
+        # The provider-matrix rollup is not scheduled drift (Ruling T6-shape):
+        # a rollup-only failure stays a visible tooling bug, so the reporter
+        # does not wait on it. (No-op for workflows without a rollup job.)
+        assert set(report["needs"]) == set(caller["jobs"]) - {job_id} - {"rollup"}, (
+            f"{name} needs"
+        )
         assert "actions/runs" in report["with"]["run-url"]
         assert "github.run_id" in report["with"]["run-url"]
         assert report["with"]["workflow-name"] == "${{ github.workflow }}"
@@ -667,6 +673,7 @@ def test_user_facing_docs_claim_no_lost_coverage():
         ROOT / "action.yml",
         ROOT / "attach" / "action.yml",
         ROOT / "compare" / "action.yml",
+        ROOT / "rollup" / "action.yml",
         *sorted(EXAMPLES.glob("*.yml")),
     ]
     bad = sorted(
@@ -842,3 +849,23 @@ def test_vectors_job_asserts_tool_venv_reuse():
     run = asserts[0]["run"]
     assert "install: reused" in run
     assert asserts[0].get("if") == "always()"
+
+
+def test_provider_matrix_rollup_job():
+    # R3.7: a final job rolls the matrix legs' artifacts into one table. It
+    # runs whenever the legs ran (even on failure — that is when the table
+    # matters), downloads with the rollup sub-action, and matches the
+    # matrix-<provider>[-again] artifacts the legs upload.
+    job = _load("provider-matrix.yml")["jobs"]["rollup"]
+    assert job["needs"] == ["provider"]
+    assert job.get("if") == "${{ !cancelled() }}"
+    assert job["permissions"]["actions"] == "read"
+    steps = job["steps"]
+    assert any(
+        str(s.get("uses", "")).startswith("actions/checkout@") for s in steps
+    ), "the rollup job checks out the repo for the local ./rollup action"
+    (roll,) = [s for s in steps if s.get("uses") == "./rollup"]
+    pattern = roll["with"]["pattern"]
+    assert fnmatch.fnmatch("matrix-softhsm2-apt", pattern)
+    assert fnmatch.fnmatch("matrix-softhsm2-macos-again", pattern)
+    assert not fnmatch.fnmatch("pkcs11-check-build-linux-x64--123", pattern)

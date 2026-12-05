@@ -178,7 +178,8 @@ What the action guarantees about your job:
 
 The report directory holds `results.json` (summary, per-unit status, provenance),
 `report.jsonl` (one record per test phase), `quality.json` (skip reasons, data-quality
-warnings), `doctor.txt`, and `baseline-compare.txt` when a baseline is set.
+warnings), `doctor.txt`, `verdict.json` (the policy verdict, for `rollup`), and
+`baseline-compare.txt` when a baseline is set.
 
 ```yaml
 - uses: mingulov/pkcs11-check-action@v1
@@ -324,6 +325,46 @@ internal repositories need GitHub Enterprise Cloud — without it, `attest: true
 job after the upload. Consumer jobs using `baseline: release` against private repositories
 should grant `attestations: read` (harmless for public ones), as the `check` job does in
 [release-evidence.yml](examples/release-evidence.yml).
+
+## Rollup across matrix legs (`rollup`)
+
+`mingulov/pkcs11-check-action/rollup@v1` downloads one run's report artifacts and
+writes a single summary table across legs: each leg's verdict, its counts, and its
+reference status. The step outputs the worst verdict (`worst`) and the per-leg
+records as JSON (`legs`).
+
+| Input | Default | Meaning |
+|---|---|---|
+| `pattern` | `"pkcs11-check-*"` | Artifact name pattern to roll up |
+| `fail-on` | `"fail"` | Minimum worst verdict that fails the step: `fail`, `error` or `never` |
+
+Levels follow the policy exit codes: `0` is `pass` (clean or not gating), `1` is
+`fail` (findings, regressions, lost evidence), anything else is `error` (setup and
+usage errors, no evidence). `worst` is the maximum by `pass` < `fail` < `error`,
+and the step fails when `worst` reaches `fail-on`.
+
+```yaml
+jobs:
+  rollup:
+    needs: [provider]
+    if: ${{ !cancelled() }}
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: mingulov/pkcs11-check-action/rollup@v1
+        with:
+          pattern: matrix-*
+```
+
+A leg whose setup failed uploaded a partial artifact without `results.json` and is
+listed as `no report`, ranking as `error`. Legs with no artifact at all (the upload
+never ran) are invisible to a pattern download and cannot be listed — that is a
+limitation of the rollup, not a clean bill of health. When nothing matches the
+pattern, `worst` is `error` so a misconfigured pattern fails instead of passing
+vacuous; use `fail-on: never` for a purely informational table.
 
 ## Failure policy
 
@@ -504,6 +545,9 @@ On a `container:` job without a new-enough system Python, either install
 | `nss-arm64` | NSS softoken on `ubuntu-24.04-arm` (PIN-less, slot 1, crashers excluded with `match`) |
 | `softhsm2-macos` | Homebrew SoftHSM2 on `macos-latest` |
 | `softhsm2-windows` | Portable SoftHSM2 2.5.0 on `windows-latest` (pinned SHA-256, ctypes token init) |
+
+A final `rollup` job combines the legs' `matrix-*` artifacts into one verdict table
+(see [Rollup across matrix legs](#rollup-across-matrix-legs-rollup)).
 
 [ci.yml](.github/workflows/ci.yml) adds lint (actionlint, zizmor, shellcheck, ruff), unit tests
 for `scripts/`, and behavior tests: hostile PIN and paths, no leaks across two calls, unique

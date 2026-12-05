@@ -2,8 +2,8 @@
 
 Every ``uses:`` of this action in ``examples/*.yml`` and in README fenced code
 blocks is checked against the inputs of the matching action (main, compare,
-attach), and the README Inputs table is checked against ``action.yml`` names
-and defaults.
+attach, rollup), and the README Inputs table is checked against ``action.yml``
+names and defaults.
 """
 
 from __future__ import annotations
@@ -27,8 +27,8 @@ _INPUTS_BY_SUB = {
     "attach": set(ATTACH["inputs"]),
 }
 
-_LOCAL_USES_RE = re.compile(r"\./(?P<sub>compare|attach)?/?\Z")
-_REMOTE_USES_RE = re.compile(r"mingulov/pkcs11-check-action(?P<sub>/compare|/attach)?@.+\Z")
+_LOCAL_USES_RE = re.compile(r"\./(?P<sub>compare|attach|rollup)?/?\Z")
+_REMOTE_USES_RE = re.compile(r"mingulov/pkcs11-check-action(?P<sub>/compare|/attach|/rollup)?@.+\Z")
 # Local alternative is single-segment on purpose: unknown ./foo must be captured
 # (so _check_calls fails loud), while nested helpers (./.github/actions/...)
 # and third-party steps (no ./ prefix) stay out of scope.
@@ -40,6 +40,24 @@ _USES_LINE_RE = re.compile(
 _FENCE_RE = re.compile(r"^```(?P<lang>[^\n]*)\n(?P<body>.*?)^```[ \t]*$", re.MULTILINE | re.DOTALL)
 
 
+_ROLLUP_INPUTS: set[str] | None = None
+
+
+def _inputs_for_sub(sub: str | None) -> set[str]:
+    """Inputs of the main action (falsy sub) or one sub-action.
+
+    Rollup loads lazily so collecting this module never requires
+    rollup/action.yml to exist.
+    """
+    if sub == "rollup":
+        global _ROLLUP_INPUTS
+        if _ROLLUP_INPUTS is None:
+            doc = yaml.safe_load((ROOT / "rollup" / "action.yml").read_text(encoding="utf-8"))
+            _ROLLUP_INPUTS = set(doc["inputs"])
+        return _ROLLUP_INPUTS
+    return _INPUTS_BY_SUB.get(sub or "", MAIN_INPUTS)
+
+
 def _inputs_for_uses(uses: str) -> set[str] | None:
     """Inputs of the action a `uses:` value refers to; None when not ours."""
     if not isinstance(uses, str):
@@ -47,11 +65,10 @@ def _inputs_for_uses(uses: str) -> set[str] | None:
     uses = uses.strip()
     match = _LOCAL_USES_RE.match(uses)
     if match:
-        return _INPUTS_BY_SUB.get(match.group("sub"), MAIN_INPUTS)
+        return _inputs_for_sub(match.group("sub"))
     match = _REMOTE_USES_RE.match(uses)
     if match:
-        sub = (match.group("sub") or "").lstrip("/")
-        return _INPUTS_BY_SUB.get(sub, MAIN_INPUTS)
+        return _inputs_for_sub((match.group("sub") or "").lstrip("/"))
     return None
 
 
