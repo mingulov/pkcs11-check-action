@@ -27,7 +27,7 @@ permissions:
   actions: read
 jobs:
   check:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - name: Install SoftHSM2 and create a token
         run: |
@@ -358,7 +358,7 @@ jobs:
   rollup:
     needs: [provider]
     if: ${{ !cancelled() }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: mingulov/pkcs11-check-action/rollup@v1
         with:
@@ -555,7 +555,7 @@ On a `container:` job without a new-enough system Python, either install
 | `softhsm2-apt` | Baseline on system SoftHSM2 |
 | `softhsm2-fork` | [mingulov/SoftHSMv2](https://github.com/mingulov/SoftHSMv2) builds from source and serves a token |
 | `kryoptic-fork` | [mingulov/kryoptic](https://github.com/mingulov/kryoptic) builds and serves a token |
-| `nss-arm64` | NSS softoken on `ubuntu-24.04-arm` (PIN-less, slot 1, crashers excluded with `match`) |
+| `nss-arm64` | NSS softoken on `ubuntu-26.04-arm` (PIN-less, slot 1, crashers excluded with `match`) |
 | `softhsm2-macos` | Homebrew SoftHSM2 on `macos-latest` |
 | `softhsm2-windows` | Portable SoftHSM2 2.5.0 on `windows-latest` (pinned SHA-256, ctypes token init) |
 

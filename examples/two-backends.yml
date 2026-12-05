@@ -17,7 +17,7 @@ permissions:
 jobs:
   cpp:
     name: pkcs11-check (C++ engine smoke)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     env:
       PKG_CONFIG_PATH: /opt/openssl-3.6/lib64/pkgconfig:/opt/openssl-3.6/lib/pkgconfig
       LD_LIBRARY_PATH: /opt/openssl-3.6/lib64:/opt/openssl-3.6/lib
@@ -57,7 +57,7 @@ jobs:
 
   rust:
     name: pkcs11-check (Rust engine smoke)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
         with:
@@ -99,7 +99,7 @@ jobs:
     name: Compare C++ vs Rust results
     needs: [cpp, rust]
     if: always()
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/download-artifact@v8
         with:

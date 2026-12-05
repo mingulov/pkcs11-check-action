@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   nethsm:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # One run at a time against the shared HSM: at most one run waits, and a newer run
     # replaces the waiting one.
     concurrency:

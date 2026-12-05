@@ -43,7 +43,7 @@ jobs:
           - provider: softhsm2-apt
             skip-on-pr: false
             fetch-data: ""
-            os: ubuntu-24.04
+            os: ubuntu-26.04
             slot: 0
             pin: 1234
             marker: smoke
@@ -51,7 +51,7 @@ jobs:
           - provider: softhsm2-fork
             skip-on-pr: true
             fetch-data: ""
-            os: ubuntu-24.04
+            os: ubuntu-26.04
             slot: 0
             pin: 1234
             marker: smoke
@@ -59,7 +59,7 @@ jobs:
           - provider: kryoptic-fork
             skip-on-pr: true
             fetch-data: ""
-            os: ubuntu-24.04
+            os: ubuntu-26.04
             slot: 0
             pin: 1234
             marker: smoke
@@ -67,7 +67,7 @@ jobs:
           - provider: nss-arm64
             skip-on-pr: false
             fetch-data: ""
-            os: ubuntu-24.04-arm
+            os: ubuntu-26.04-arm
             slot: 1
             pin: ""
             marker: "not security"
@@ -327,7 +327,7 @@ jobs:
     # on cancellation. scheduled-failure deliberately does not need this job:
     # a rollup-only failure is a visible tooling bug, not scheduled drift.
     name: Rollup
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     needs: [provider]
     if: ${{ !cancelled() }}
     permissions:

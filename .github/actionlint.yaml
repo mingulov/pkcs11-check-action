@@ -6,3 +6,5 @@ self-hosted-runner:
     # built-in list predates it (used by examples/pqc.yml).
     # Drop this once the pinned actionlint knows the image.
     - ubuntu-26.04
+    # Same for the ARM64 image (provider-matrix nss-arm64 leg).
+    - ubuntu-26.04-arm

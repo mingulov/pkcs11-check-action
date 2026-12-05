@@ -513,9 +513,10 @@ def test_provider_upgrade_example_compares_two_reports():
 
 
 def test_provider_upgrade_example_tag_newer_than_distro():
-    # Ubuntu 24.04 (noble) ships softhsm2 2.6.1 frozen: the worked upgrade case
-    # must build a different (newer) source tag, or version A and version B
-    # are the same release and the example can never show an upgrade regression.
+    # The distro ships softhsm2 frozen at an older 2.x: the worked upgrade
+    # case must build a different (newer) source tag, or version A and
+    # version B are the same release and the example can never show an
+    # upgrade regression.
     doc = _load_example("provider-upgrade.yml")
     steps = [
         step
@@ -792,7 +793,7 @@ def test_ci_has_container_legs():
     gated = "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'"
 
     job = doc["jobs"]["containers"]
-    assert job["runs-on"] == "ubuntu-24.04"
+    assert job["runs-on"] == "ubuntu-26.04"
     assert job["if"] == gated
     assert job["strategy"]["fail-fast"] is False
     assert job["container"]["image"] == "${{ matrix.image }}"
@@ -831,7 +832,7 @@ def test_ci_has_container_legs():
 
     bare = doc["jobs"]["no-toolcache"]
     assert bare["name"] == "Explicit python input (self-hosted shape)"
-    assert bare["runs-on"] == "ubuntu-24.04"
+    assert bare["runs-on"] == "ubuntu-26.04"
     assert bare["if"] == gated
     # Ruling no-toolcache-reframe: the runner forces the real
     # RUNNER_TOOL_CACHE, so no override can simulate a bare runner. The leg
