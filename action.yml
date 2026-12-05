@@ -188,7 +188,7 @@ runs:
       if: inputs.cache == 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ${{ runner.temp }}/p11ca-venv
+        path: ${{ steps.install-plan.outputs.venv-root }}/p11ca-venv
         key: ${{ steps.install-plan.outputs.cache-key }}
 
     - name: Install pkcs11-check (private venv)
@@ -212,7 +212,7 @@ runs:
       continue-on-error: true
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ${{ runner.temp }}/p11ca-venv
+        path: ${{ steps.install-plan.outputs.venv-root }}/p11ca-venv
         key: ${{ steps.install-plan.outputs.cache-key }}
 
     - name: Plan test vectors
