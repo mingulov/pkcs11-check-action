@@ -1854,3 +1854,54 @@ def test_reference_unusable_when_verify_404_elsewhere(tmp_path, monkeypatch):
     assert out["found"] == "false"
     assert out["status"] == "none-error"
     assert "unusable" in out["description"]
+
+
+def test_extract_keeps_only_needed(tmp_path):
+    # R3.6: the comparison reads results.json + identity.txt (+ report.jsonl
+    # for the failing list); everything else in the archive stays packed.
+    archive = _zip(
+        tmp_path / "a.zip",
+        {
+            "results.json": b"{}",
+            "identity.txt": b"identity=x\n",
+            "report.jsonl": b"{}\n",
+            "doctor.txt": b"big",
+            "test.log": b"big",
+            "sub/notes.txt": b"big",
+        },
+    )
+    reference.safe_extract(archive, tmp_path / "out")
+    assert (tmp_path / "out" / "results.json").read_bytes() == b"{}"
+    assert (tmp_path / "out" / "identity.txt").read_bytes() == b"identity=x\n"
+    assert (tmp_path / "out" / "report.jsonl").read_bytes() == b"{}\n"
+    assert not (tmp_path / "out" / "doctor.txt").exists()
+    assert not (tmp_path / "out" / "test.log").exists()
+    assert not (tmp_path / "out" / "sub").exists()
+
+
+def test_extract_streaming_cap_enforced(tmp_path):
+    # R3.6: kept entries past the cap are refused (2 GiB by default) while
+    # skipped entries never count; the streaming copy itself counts actual
+    # bytes rather than trusting header claims.
+    archive = _zip(
+        tmp_path / "a.zip",
+        {"results.json": b"x" * 600, "identity.txt": b"y" * 300, "doctor.txt": b"z" * 900},
+    )
+    reference.safe_extract(archive, tmp_path / "out", cap=1024)
+    assert (tmp_path / "out" / "results.json").exists()
+    big = _zip(tmp_path / "b.zip", {"results.json": b"x" * 600, "identity.txt": b"y" * 600})
+    with pytest.raises(ValueError, match="too large"):
+        reference.safe_extract(big, tmp_path / "out2", cap=1024)
+    assert not (tmp_path / "out2" / "results.json").exists()
+    import io
+
+    dst = io.BytesIO()
+    with pytest.raises(ValueError, match="too large"):
+        reference._stream_capped(io.BytesIO(b"x" * 100), dst, cap=64, written=0)
+    assert dst.getvalue() == b""  # the over-cap chunk is never written
+    dst = io.BytesIO()
+    assert (
+        reference._stream_capped(io.BytesIO(b"x" * 100), dst, cap=128, written=0) == 100
+    )
+    assert dst.getvalue() == b"x" * 100
+    assert reference._stream_capped(io.BytesIO(b""), dst, cap=64, written=100) == 100

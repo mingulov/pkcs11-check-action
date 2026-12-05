@@ -321,6 +321,26 @@ jobs:
             echo "baseline and compare: no regressions between two identical runs"
           fi
 
+  rollup:
+    # One table across the legs' matrix-* artifacts (the rollup sub-action).
+    # Runs even when legs failed — that is when the table matters — but not
+    # on cancellation. scheduled-failure deliberately does not need this job:
+    # a rollup-only failure is a visible tooling bug, not scheduled drift.
+    name: Rollup
+    runs-on: ubuntu-24.04
+    needs: [provider]
+    if: ${{ !cancelled() }}
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./rollup
+        with:
+          # Matrix legs upload matrix-<provider>, plus matrix-<provider>-again
+          # for the non-Linux second runs: one pattern covers both.
+          pattern: matrix-*
+
   scheduled-failure:
     # On a scheduled failure, open or update the one tracking issue with the
     # run URL, so the weekly window never fails silently.

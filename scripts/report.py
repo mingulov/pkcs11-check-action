@@ -853,6 +853,24 @@ def _summarize(env: Mapping[str, str]) -> int:
         and env.get("P11CA_JOB_PIN_SET") != "true",
     )
 
+    # The rollup sub-action reads this (R3.7): the policy verdict plus the
+    # reference status, written before the upload step runs. No report dir
+    # (prepare failed) means nothing is uploaded either, so skip quietly.
+    try:
+        (report_dir / "verdict.json").write_text(
+            json.dumps(
+                {
+                    "code": ctx.verdict[0],
+                    "message": ctx.verdict[1],
+                    "reference": reference,
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+    except OSError:
+        pass
+
     lines = [f"{key}={value}" for key, value in counts.items()]
     lines += [
         f"result={result}",

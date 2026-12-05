@@ -21,7 +21,7 @@ import sys
 import urllib.error
 import urllib.request
 import zipfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, replace
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -36,7 +36,10 @@ MAX_RUNS = 3
 MAX_ARTIFACT_PAGES = 5  # artifact-list pages per lookup, across all inspected runs
 MAX_LOOKUP_CALLS = 6  # real GETs per lookup; pagination stops once these are spent
 RATE_LIMIT_FLOOR = 100  # stop before the next call once Remaining drops below this
-MAX_UNPACKED = 1 << 30  # a report archive larger than 1 GiB unpacked is refused
+# What the comparison reads from a reference archive (R3.6): everything else
+# stays packed. Matched by basename so nested layouts keep working.
+REFERENCE_KEEP = frozenset({"results.json", "identity.txt", "report.jsonl"})
+MAX_REFERENCE_UNPACKED = 2 << 30  # kept entries larger than 2 GiB unpacked are refused
 
 Fetch = Callable[[str, dict[str, str]], tuple[int, Mapping[str, str], bytes]]
 
@@ -523,13 +526,43 @@ def verify_attestation(zip_path: Path, repo: str, token: str) -> bool | None:
     return True
 
 
-def safe_extract(zip_path: Path, dest: Path) -> None:
-    """Unpack a report archive; refuse absolute paths, `..`, links and oversized content
-    before writing anything."""
+def _stream_capped(src: Any, dst: Any, cap: int, written: int) -> int:
+    """Copy src to dst in chunks; refuse once past `cap` total bytes.
+
+    Counts actual bytes, never header claims, so it holds however the
+    central directory reads. (CPython's reader additionally truncates each
+    entry to its claimed size, so through real zips the pre-sum already
+    bounds the total; this backstops the copy itself.)
+    """
+    while True:
+        chunk = src.read(65536)
+        if not chunk:
+            return written
+        written += len(chunk)
+        if written > cap:
+            raise ValueError("report archive too large")
+        dst.write(chunk)
+
+
+def safe_extract(
+    zip_path: Path,
+    dest: Path,
+    keep: Collection[str] = REFERENCE_KEEP,
+    cap: int = MAX_REFERENCE_UNPACKED,
+) -> None:
+    """Unpack a report archive's keep-set; refuse unsafe paths and over-cap content.
+
+    Every entry is checked for absolute paths, `..` and links (kept or not)
+    before anything is written; only entries whose basename is in `keep` are
+    unpacked. `cap` bounds the total unpacked bytes: a pre-sum over the kept
+    entries refuses honestly-large archives up front, and a byte count during
+    streaming refuses anything past `cap` however the headers read.
+    """
     dest.mkdir(parents=True, exist_ok=True)
     root = dest.resolve()
     with zipfile.ZipFile(zip_path) as zf:
         infos = zf.infolist()
+        kept: list[tuple[zipfile.ZipInfo, Path]] = []
         total = 0
         for info in infos:
             name = info.filename
@@ -543,17 +576,20 @@ def safe_extract(zip_path: Path, dest: Path) -> None:
             target = (root / name).resolve()
             if unsafe or (target != root and root not in target.parents):
                 raise ValueError(f"unsafe entry in report archive: {name!r}")
-            total += info.file_size
-        if total > MAX_UNPACKED:
+            if parts[-1] in keep and not info.is_dir():
+                kept.append((info, root / name))
+                total += info.file_size
+        if total > cap:
             raise ValueError("report archive too large")
-        for info in infos:
-            target = root / info.filename
-            if info.is_dir():
-                target.mkdir(parents=True, exist_ok=True)
-                continue
+        written = 0
+        for info, target in kept:
             target.parent.mkdir(parents=True, exist_ok=True)
-            with zf.open(info) as src, open(target, "wb") as dst:
-                shutil.copyfileobj(src, dst)
+            try:
+                with zf.open(info) as src, open(target, "wb") as dst:
+                    written = _stream_capped(src, dst, cap, written)
+            except ValueError:
+                target.unlink(missing_ok=True)
+                raise
 
 
 def classify(exc_or_reason: Exception | str) -> str:

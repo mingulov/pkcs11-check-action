@@ -407,7 +407,9 @@ def test_steps_pin_internal_knobs():
 
 
 @pytest.mark.skipif(shutil.which("shellcheck") is None, reason="shellcheck not installed")
-@pytest.mark.parametrize("action", ["action.yml", "compare/action.yml", "attach/action.yml"])
+@pytest.mark.parametrize(
+    "action", ["action.yml", "compare/action.yml", "attach/action.yml", "rollup/action.yml"]
+)
 def test_composite_run_bodies_pass_shellcheck(tmp_path, action):
     doc = yaml.safe_load((ROOT / action).read_text(encoding="utf-8"))
     for index, step in enumerate(doc["runs"]["steps"]):
@@ -551,3 +553,29 @@ def test_action_cache_steps_present_and_gated_by_input():
     assert "P11CA_WORK_DIR" not in install["env"]
     assert 'install.sh" "$P11CA_PY" "$P11CA_VERSION"' in install["run"]
     assert ACTION["outputs"]["tool-reused"]["value"] == "${{ steps.install.outputs.reused }}"
+
+
+def test_rollup_contract():
+    # R3.7: the action downloads (SHA-pinned download-artifact, one dir per
+    # artifact) and the script reads local files; legs/fail-on surface as
+    # documented in the README rollup section.
+    doc = yaml.safe_load((ROOT / "rollup" / "action.yml").read_text(encoding="utf-8"))
+    assert list(doc["inputs"]) == ["pattern", "fail-on"]
+    assert doc["inputs"]["pattern"]["default"] == "pkcs11-check-*"
+    assert doc["inputs"]["fail-on"]["default"] == "fail"
+    assert set(doc["outputs"]) == {"worst", "legs"}
+    steps = doc["runs"]["steps"]
+    for step in steps:
+        if "run" in step:
+            assert "${{" not in step["run"]
+            assert step["shell"] == "bash"
+    by_id = {s.get("id"): s for s in steps}
+    assert by_id["py"]["with"]["update-environment"] is False
+    dl = by_id["download"]
+    assert re.fullmatch(r"actions/download-artifact@[0-9a-f]{40}", dl["uses"])
+    assert dl["with"]["pattern"] == "${{ inputs.pattern }}"
+    assert dl["with"]["merge-multiple"] is False
+    assert "P11CA_ROLLUP_DIR" in by_id["rollup"]["env"]
+    assert by_id["rollup"]["env"]["P11CA_FAIL_ON"] == "${{ inputs.fail-on }}"
+    assert "../scripts/rollup.py" in by_id["rollup"]["run"]
+    assert "pristine.sh" in by_id["rollup"]["run"]
