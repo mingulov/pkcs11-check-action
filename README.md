@@ -89,7 +89,7 @@ for a minimal variant without a baseline.
 
 ## Profiles
 
-`marker` selects the profile. Counts are exact for pkcs11-check 0.3.2 (node ids
+`marker` selects the profile. Counts are exact for pkcs11-check 0.3.5 (node ids
 selected without a provider; mechanism-driven tests expand per mechanism at run
 time). Durations are rough, unmeasured estimates for the tests alone — install,
 vectors and doctor add minutes on top, and wall clock varies by provider and
@@ -103,7 +103,7 @@ runner.
 | `acvp` | 4 NIST ACVP known-answer tests (ECDH) | seconds |
 | `destructive` | 82 token-state-modifying tests (PIN, re-initialization, sessions); needs `--destructive` in `args`, never on a shared token | a few minutes |
 
-`marker: ""` runs the full collection (3,491 tests). Narrow any profile further
+`marker: ""` runs the full collection (3,492 tests). Narrow any profile further
 with `match`.
 
 ### Coming from pkcs11test

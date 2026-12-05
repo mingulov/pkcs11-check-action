@@ -292,6 +292,26 @@ def test_vectors_output_description_names_every_emitted_value():
     assert not missing, f"vectors description omits emitted value(s) {missing}: {description!r}"
 
 
+def test_profiles_counts_cite_tool_floor():
+    """Profiles counts must cite the minimum supported tool version.
+
+    The README Profiles section reports exact per-profile test counts for a
+    named pkcs11-check version; that version must equal MIN_TOOL_VERSION from
+    scripts/install.sh (the floor the action refuses to install below), so the
+    citation can never name a version the action will not run.
+    """
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    cited = re.search(r"exact for pkcs11-check (\d+\.\d+\.\d+)", readme)
+    assert cited, "Profiles section cites no pkcs11-check version"
+    install = (ROOT / "scripts" / "install.sh").read_text(encoding="utf-8")
+    floor = re.search(r"^MIN_TOOL_VERSION=(\S+)", install, re.MULTILINE)
+    assert floor, "MIN_TOOL_VERSION not found in scripts/install.sh"
+    assert cited.group(1) == floor.group(1), (
+        f"Profiles counts cite pkcs11-check {cited.group(1)} "
+        f"but the action minimum is {floor.group(1)}"
+    )
+
+
 def test_table_parser_handles_escaped_pipes():
     assert _split_table_row("| `a` | x\\|y | z |") == ["`a`", "x|y", "z"]
     assert _split_table_row("| `a|b` | c |") == ["`a", "b`", "c"]
