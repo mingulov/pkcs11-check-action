@@ -890,3 +890,91 @@ def test_resolve_miss_identity_scan_costs_no_new_calls(tmp_path):
     assert reference.main(["resolve"], env=env, fetch=fake) == 0
     assert outputs_of(env)["status"] == "none-identity-changed"
     assert len(fake.calls) == 2
+
+
+class PagedLookupFetch:
+    """Serves releases/tags/runs plus per-run paged artifacts; records fetch URLs."""
+
+    def __init__(self, runs: list, pages_per_run: dict, releases: list, tags: list[str]):
+        self.runs = runs
+        self.pages_per_run = pages_per_run
+        self.releases = releases
+        self.tags = tags
+        self.calls: list[str] = []
+
+    def __call__(self, url: str, headers: dict[str, str]):
+        self.calls.append(url)
+        parts = urlsplit(url)
+        if parts.path == RELEASES:
+            return 200, {}, json.dumps(self.releases).encode()
+        if parts.path == f"/repos/{REPO}/tags":
+            return 200, {}, json.dumps([{"name": t} for t in self.tags]).encode()
+        if parts.path == RUNS:
+            return 200, {}, json.dumps({"workflow_runs": self.runs}).encode()
+        run_id = int(parts.path.split("/runs/")[1].split("/")[0])
+        page = int(parse_qs(parts.query).get("page", ["1"])[0])
+        body = artifacts(*self.pages_per_run[run_id][page - 1])
+        link: dict[str, str] = {}
+        if page < len(self.pages_per_run[run_id]):
+            nxt = f"https://api.github.com{parts.path}?per_page=100&page={page + 1}"
+            link = {"Link": f'<{nxt}>; rel="next"'}
+        return 200, link, json.dumps(body).encode()
+
+
+def _tag_runs(*ids: int, tag: str = "v1.1.0") -> list:
+    runs = [run(i, number=i) for i in ids]
+    for r in runs:
+        r["head_branch"] = tag
+    return runs
+
+
+def _miss_pages(ids, n_pages: int = 7) -> dict:
+    return {
+        i: [[f"other-{i}-{p}-{j}" for j in range(3)] for p in range(1, n_pages + 1)] for i in ids
+    }
+
+
+def test_release_miss_with_pagination_capped_at_6():
+    # Probe B shape: 1 releases + 1 runs-list + pages of misses; pagination must
+    # stop once 6 calls are spent instead of filling the 5-page cap (7 total).
+    runs = _tag_runs(8, 7, 6)
+    fetch = PagedLookupFetch(
+        runs, _miss_pages((8, 7, 6)), [release("v1.1.0", "2026-11-01T00:00:00Z")], []
+    )
+    api = GitHubApi("https://api.github.com", "tok", fetch=fetch)
+    assert (
+        reference.find_release_reference(
+            api, REPO, "ci.yml", "v*", "", Matcher(prefix=PREFIX), ASSET
+        )
+        is None
+    )
+    assert api.calls <= 6
+
+
+def test_release_via_tags_miss_with_pagination_capped_at_6():
+    # Probe C shape: empty releases fall back to the tags list, so 1 releases +
+    # 1 tags + 1 runs-list + pages; still capped at 6 (8 without the guard).
+    runs = _tag_runs(8, 7, 6)
+    fetch = PagedLookupFetch(runs, _miss_pages((8, 7, 6)), [], ["v1.1.0"])
+    api = GitHubApi("https://api.github.com", "tok", fetch=fetch)
+    assert (
+        reference.find_release_reference(
+            api, REPO, "ci.yml", "v*", "", Matcher(prefix=PREFIX), ASSET
+        )
+        is None
+    )
+    assert api.calls <= 6
+
+
+def test_artifact_page_cap_shared_across_runs():
+    # 3 pages + 3 pages of misses: the 5-page cap is global to the lookup, so the
+    # second run contributes only 2 pages (1 runs-list + 5 pages = 6 calls).
+    runs = [run(8, number=8), run(7, number=7)]
+    fetch = PagedLookupFetch(runs, _miss_pages((8, 7), 3), [], [])
+    api = GitHubApi("https://api.github.com", "tok", fetch=fetch)
+    assert (
+        reference.find_branch_reference(api, REPO, "ci.yml", "main", Matcher(prefix=PREFIX), 9)
+        is None
+    )
+    assert api.calls == 6
+    assert sum(1 for u in fetch.calls if arts_path(7) in u) == 2
