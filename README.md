@@ -350,8 +350,6 @@ jobs:
   rollup:
     needs: [provider]
     if: ${{ !cancelled() }}
-    permissions:
-      actions: read
     runs-on: ubuntu-24.04
     steps:
       - uses: mingulov/pkcs11-check-action/rollup@v1
