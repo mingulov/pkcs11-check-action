@@ -1,6 +1,8 @@
 # Changelog
 
-## v1.0.0 (unreleased)
+## Unreleased
+
+## v1.0.0 (2026-12-06)
 
 First stable release: a small action around a smart tool. The action wires pkcs11-check into a
 job; testing logic stays in the tool. Comparisons over time, release evidence, and an early

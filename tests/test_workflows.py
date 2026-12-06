@@ -709,7 +709,12 @@ def test_security_and_contributing_exist():
 
 def test_changelog_single_unreleased_section():
     lines = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").splitlines()
-    headings = [line for line in lines if line.startswith("## ") and "(unreleased)" in line]
+    headings = [
+        line
+        for line in lines
+        if line.startswith("## ")
+        and (line.strip() == "## Unreleased" or "(unreleased)" in line)
+    ]
     assert len(headings) == 1
 
 
