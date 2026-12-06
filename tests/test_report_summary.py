@@ -350,13 +350,32 @@ def test_compare_summary_invalid(monkeypatch, tmp_path):
     assert _outputs(out)["regressions"] == ""
 
 
-def test_compare_summary_truncates_60_lines(monkeypatch, tmp_path):
-    text = "".join(f"line {i}\n" for i in range(100))
+def test_compare_summary_full_text_in_collapsed_details(monkeypatch, tmp_path):
+    text = "".join(f"line {i}\n" for i in range(100)) + "RESULT: REGRESSIONS DETECTED\n"
     _, summary = _compare_env(monkeypatch, tmp_path, "1", "false", text)
     report.main(["compare-summary"])
     body = summary.read_text(encoding="utf-8")
-    assert "line 59" in body
-    assert "line 60" not in body
+    assert "line 99" in body
+    assert "<details>" in body  # collapsed: no open attribute
+    assert "<summary>" in body
+    assert "</details>" in body
+
+
+def test_compare_summary_result_line_visible_outside_details(monkeypatch, tmp_path):
+    text = "some diff\nRESULT: NO REGRESSIONS\n"
+    _, summary = _compare_env(monkeypatch, tmp_path, "0", "true", text)
+    report.main(["compare-summary"])
+    body = summary.read_text(encoding="utf-8")
+    assert body.index("RESULT: NO REGRESSIONS") < body.index("<details>")
+    assert body.index("<details>") < body.rindex("RESULT: NO REGRESSIONS")
+
+
+def test_compare_summary_without_result_line_still_renders(monkeypatch, tmp_path):
+    _, summary = _compare_env(monkeypatch, tmp_path, "2", "false", "traceback line\n")
+    report.main(["compare-summary"])
+    body = summary.read_text(encoding="utf-8")
+    assert "traceback line" in body
+    assert "<details>" in body
 
 
 def test_failing_nodeids_survive_invalid_utf8(tmp_path, write_run):

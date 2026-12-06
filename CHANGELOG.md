@@ -11,6 +11,8 @@
 - The report gains `junit.xml` automatically when the installed pkcs11-check
   supports `--junit-file` (silently skipped on older tools), exposed as the
   new `junit-file` output for test-report integrations.
+- The compare summary shows the full comparison text in a collapsed block
+  instead of a 60-line excerpt, with the `RESULT` line kept visible above it.
 
 ## v1.0.0 (2026-12-06)
 
