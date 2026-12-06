@@ -12,7 +12,9 @@
   supports `--junit-file`, exposed as the new `junit-file` output for
   test-report integrations.
 - Requires pkcs11-check >= 0.3.6 (JUnit `--junit-file`). The default
-  `latest` already installs it; an explicit older pin must be bumped.
+  `latest` already installs it; an explicit 0.3.5 pin must be bumped to
+  0.3.6. Baselines recorded with 0.3.5 are then reported but do not gate
+  until refreshed with 0.3.6.
 - The compare summary shows the full comparison text in a collapsed block
   instead of a 60-line excerpt, with the `RESULT` line kept visible above it.
 

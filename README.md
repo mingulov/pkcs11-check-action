@@ -178,8 +178,7 @@ What the action guarantees about your job:
 The report directory holds `results.json` (summary, per-unit status, provenance),
 `report.jsonl` (one record per test phase), `quality.json` (skip reasons, data-quality
 warnings), `doctor.txt`, `verdict.json` (the policy verdict, for `rollup`),
-`baseline-compare.txt` when a baseline is set, and `junit.xml` when the installed
-pkcs11-check supports `--junit-file` (see below).
+`baseline-compare.txt` when a baseline is set, and `junit.xml` (see below).
 
 ```yaml
 - uses: mingulov/pkcs11-check-action@v1
@@ -196,10 +195,9 @@ pkcs11-check supports `--junit-file` (see below).
       "$REPORT_DIR/report.jsonl" | sort -u
 ```
 
-When the installed pkcs11-check supports `--junit-file`, the run also writes
-`junit.xml` into the report directory — it uploads with the artifact — and exposes
-its path as `junit-file` (gate any reporter step on it, in case a run produced
-no report):
+The run also writes `junit.xml` into the report directory — it uploads with
+the artifact — and exposes its path as `junit-file` (gate any reporter step
+on it, in case a run produced no report):
 
 ```yaml
 - uses: mingulov/pkcs11-check-action@v1

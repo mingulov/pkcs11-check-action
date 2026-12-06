@@ -443,7 +443,11 @@ def test_install_rejects_tool_below_minimum(tmp_path):
     assert "older than the minimum supported 0.3.6" in proc.stdout
 
 
-@pytest.mark.parametrize("version", ["0.3.6", "0.3.6+main.abc1234", "0.10.0", "1.0"])
+# "0.3.6rc1": a pre-release of the floor compares equal under version_lt
+# (leading numeric fields only) and is accepted by design.
+@pytest.mark.parametrize(
+    "version", ["0.3.6", "0.3.6rc1", "0.3.6+main.abc1234", "0.10.0", "1.0"]
+)
 def test_install_accepts_minimum_and_local_versions(tmp_path, version):
     proc, outputs, _ = fake_install(tmp_path, version)
     assert proc.returncode == 0, proc.stdout + proc.stderr
@@ -572,6 +576,23 @@ def test_install_rejects_0_3_5(tmp_path):
     proc, _, _ = fake_install(tmp_path, "0.3.5")
     assert proc.returncode == 2
     assert "older than the minimum supported 0.3.6" in proc.stdout
+
+
+def test_install_rejects_below_floor_pin_twice_without_reuse(tmp_path):
+    proc, _, _ = fake_install(tmp_path, "0.3.5", spec="0.3.5")
+    assert proc.returncode == 2
+    assert "older than the minimum supported 0.3.6" in proc.stdout
+    proc, _, _ = fake_install(tmp_path, "0.3.5", spec="0.3.5")
+    assert proc.returncode == 2
+    assert "older than the minimum supported 0.3.6" in proc.stdout
+    assert "install: reused" not in proc.stdout
+
+
+def test_install_rejects_below_floor_pin_without_pip(tmp_path):
+    proc, _, log = fake_install(tmp_path, "0.3.5", spec="0.3.5")
+    assert proc.returncode == 2
+    assert "older than the minimum supported 0.3.6" in proc.stdout
+    assert "pip-env:" not in log
 
 
 def test_install_explicit_version_above_cap_allowed(tmp_path):

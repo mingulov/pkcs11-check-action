@@ -150,10 +150,10 @@ def _venv_problem(
     installed = proc.stdout.strip()
     if not installed:
         return "pkcs11-check is not installed in the venv"
-    if expected:
-        if installed != expected:
-            return f"pkcs11-check {installed} does not match expected {expected}"
-        return None
+    if expected and installed != expected:
+        return f"pkcs11-check {installed} does not match expected {expected}"
+    # The floor applies even on an exact match, so a below-floor pin cached
+    # under an older floor (or left by a rejected install) cannot reuse.
     # Empty expected happens ONLY for latest-under-fallback: a pin always
     # carries its pin as the expectation, and a resolved `latest` carries
     # the version parsed from the pip report. There is no exact version to
@@ -170,8 +170,9 @@ def _venv_problem(
 
 def venv_ok(venv: Path, expected: str = "", min_version: str = "") -> bool:
     """True when the venv interpreter is executable, runs, and the installed
-    pkcs11-check matches `expected` — exactly when non-empty; when empty, at
-    or above `min_version` (any installed version when that too is empty)."""
+    pkcs11-check matches `expected` exactly when non-empty and, whenever
+    `min_version` is given, is at or above it (with empty `expected` and no
+    floor, any installed version reuses)."""
     return _venv_problem(venv, expected, min_version) is None
 
 
