@@ -656,6 +656,7 @@ def decide(
 _FAILING_SUMMARY_CAP = 20
 _FAILING_ANNOTATION_CAP = 10
 _EXCERPT_LINES = 60
+_COMPARE_DETAILS_CAP_BYTES = 512 * 1024
 
 
 @dataclass
@@ -1114,6 +1115,21 @@ def _baseline_check(path_arg: str, role: str = "baseline") -> int:
     return 2
 
 
+def _truncate_bytes(text: str, cap: int) -> tuple[str, int, int]:
+    """(display text, total bytes, shown bytes), keeping the start of `text`.
+
+    The byte cap (not a line cap) bounds the summary even for very long
+    lines. Decoding with errors="ignore" only drops the trailing incomplete
+    sequence: the source was a valid str, so all earlier bytes decode.
+    """
+    raw = text.encode("utf-8")
+    total = len(raw)
+    if total <= cap:
+        return text, total, total
+    shown_text = raw[:cap].decode("utf-8", errors="ignore").rstrip("\n")
+    return shown_text, total, len(shown_text.encode("utf-8"))
+
+
 def _compare_summary(env: Mapping[str, str]) -> int:
     """Outputs, summary section and one annotation for the compare sub-action."""
     code = env.get("P11CA_COMPARE_EXIT", "").strip()
@@ -1136,12 +1152,19 @@ def _compare_summary(env: Mapping[str, str]) -> int:
     )
     if results:
         body += f"{results[-1]}\n\n"
-    full = text.rstrip("\n")
+    display, total, shown = _truncate_bytes(
+        text.rstrip("\n"), _COMPARE_DETAILS_CAP_BYTES
+    )
     body += (
         "<details><summary>Full comparison output</summary>\n\n"
-        f"````text\n{full}\n````\n\n"
-        "</details>\n"
+        f"````text\n{display}\n````\n\n"
     )
+    if total > _COMPARE_DETAILS_CAP_BYTES:
+        body += (
+            f"… truncated ({total} bytes total, showing first {shown}); "
+            "full output in the Compare step log\n\n"
+        )
+    body += "</details>\n"
     _append(env.get("GITHUB_STEP_SUMMARY"), body)
     title = "pkcs11-check compare"
     message = f"{verdict}: {baseline} -> {current}"
