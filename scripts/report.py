@@ -311,22 +311,25 @@ def crashed_units(results_path: Path) -> bool:
 
 
 def _crash_signal(unit: dict) -> str:
-    """Human signal for a bad unit: timeout stays timeout, else from returncode.
+    """Human signal for a bad unit: status label first, else from returncode.
 
     Unit returncode is stored absolute (a SIGSEGV arrives as 11, a SIGABRT as
-    6); anything else renders as rc=<n>. A missing or non-integer code falls
-    back to the unit status.
+    6); anything else renders as rc=<n>. Timeout and crash-limited units keep
+    their status label: the tool writes returncode=0 for crash-limited units,
+    which would otherwise read as a clean exit. A missing, non-integer, or
+    zero code likewise falls back to the unit status.
     """
-    if unit.get("status") == "timeout":
-        return "timeout"
+    status = unit.get("status")
+    if status in ("timeout", "crash_limited"):
+        return status
     rc = unit.get("returncode")
-    if isinstance(rc, int) and not isinstance(rc, bool):
+    if isinstance(rc, int) and not isinstance(rc, bool) and rc != 0:
         if rc == 11:
             return "SIGSEGV"
         if rc == 6:
             return "SIGABRT"
         return f"rc={rc}"
-    return str(unit.get("status"))
+    return str(status)
 
 
 def crashed_unit_details(results_path: Path) -> list[tuple[str, str]]:

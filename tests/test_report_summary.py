@@ -1095,7 +1095,7 @@ def test_non_gating_crashes_warn_when_fail_on_findings_false(
              "returncode": 3},
             {"target": "/w/pkcs11_check/testcases/test_hang.py", "status": "timeout"},
             {"target": "/w/pkcs11_check/testcases/test_cl.py", "status": "crash_limited",
-             "returncode": 11},
+             "returncode": 0},
         ],
     )
     _, summary = _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1",
@@ -1112,7 +1112,7 @@ def test_non_gating_crashes_warn_when_fail_on_findings_false(
     assert "test_abrt.py (SIGABRT)" in out
     assert "test_rc.py (rc=3)" in out
     assert "test_hang.py (timeout)" in out
-    assert "test_cl.py (SIGSEGV)" in out
+    assert "test_cl.py (crash_limited)" in out
     # No exit-code changes: findings still pass the policy.
     assert report.main(["policy"]) == 0
 
@@ -1172,6 +1172,9 @@ def test_crashed_unit_details_signals_and_shape_tolerance(write_run, tmp_path):
         {"target": "d.py", "status": "timeout", "returncode": 11},
         {"target": "e.py", "status": "crashed"},
         {"target": "f.py", "status": "crashed", "returncode": True},
+        {"target": "h.py", "status": "crash_limited", "returncode": 0},
+        {"target": "i.py", "status": "crash_limited", "returncode": 11},
+        {"target": "j.py", "status": "crashed", "returncode": 0},
         {"target": "g.py", "status": "passed", "returncode": 11},
         {"status": "crashed", "returncode": 11},
         "not-a-dict",
@@ -1183,6 +1186,9 @@ def test_crashed_unit_details_signals_and_shape_tolerance(write_run, tmp_path):
         ("d.py", "timeout"),
         ("e.py", "crashed"),
         ("f.py", "crashed"),
+        ("h.py", "crash_limited"),
+        ("i.py", "crash_limited"),
+        ("j.py", "crashed"),
     ]
     assert report.crashed_unit_details(tmp_path / "missing.json") == []
 
