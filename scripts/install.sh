@@ -56,6 +56,10 @@ main() {
     *)
       spec="pkcs11-check==$version"
       expected=$version
+      if version_lt "$version" "$MIN_TOOL_VERSION"; then
+        echo "::error::pkcs11-check $version is older than the minimum supported $MIN_TOOL_VERSION"
+        exit 2
+      fi
       ;;
   esac
 
@@ -82,9 +86,10 @@ main() {
   fi
 
   # Reuse: the gate (toolcache.py check) is executable bit + `python -V` +
-  # version match — exact for a resolved expectation; when expected is empty
-  # (latest-under-fallback only: a pin always carries its pin), any installed
-  # version at or above MIN_TOOL_VERSION — plus the tool entry point itself
+  # version match — exact for a resolved expectation, and at or above
+  # MIN_TOOL_VERSION either way; when expected is empty (latest-under-fallback
+  # only: a pin always carries its pin), any installed version at or above
+  # MIN_TOOL_VERSION — plus the tool entry point itself
   # (`$tool --version`), which fails when a relocated venv's absolute shebang
   # points at a dead prefix. Any failure rebuilds, and nothing from the old
   # venv is used: the fresh install below wipes it first.
