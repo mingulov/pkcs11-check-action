@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
@@ -348,6 +349,57 @@ def crashed_unit_details(results_path: Path) -> list[tuple[str, str]]:
     return details
 
 
+_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b[@-_]")
+
+
+def strip_ansi(text: str) -> str:
+    """Text with ANSI escape sequences removed (CSI colors plus 2-char sequences)."""
+    return _ANSI_RE.sub("", text)
+
+
+_CRASH_STDERR_LINES = 10
+
+
+def crash_detail_rows(results_path: Path) -> list[tuple[str, str, list[str], list[str]]]:
+    """Per-unit crash rows: (target, signal, crashed test nodeids, stderr lines).
+
+    One row per crashed/timed-out/crash-limited unit with a string target, with
+    the signal from _crash_signal. Test nodeids are the unit's tests entries
+    with a bad outcome (uncapped here; the summary caps them like the failing
+    list). Stderr is the ANSI-stripped tail of up to _CRASH_STDERR_LINES lines,
+    or [] when absent, non-string, or blank.
+    """
+    doc = _read_json(results_path)
+    units = doc.get("units") if isinstance(doc, dict) else None
+    if not isinstance(units, list):
+        return []
+    rows = []
+    for unit in units:
+        if not isinstance(unit, dict):
+            continue
+        status, target = unit.get("status"), unit.get("target")
+        if status not in _BAD_UNIT_STATUSES or not isinstance(target, str):
+            continue
+        tests: list[str] = []
+        raw_tests = unit.get("tests")
+        if isinstance(raw_tests, list):
+            for entry in raw_tests:
+                if (
+                    isinstance(entry, dict)
+                    and entry.get("outcome") in _BAD_UNIT_STATUSES
+                    and isinstance(entry.get("nodeid"), str)
+                ):
+                    tests.append(entry["nodeid"])
+        stderr_lines: list[str] = []
+        stderr = unit.get("stderr")
+        if isinstance(stderr, str):
+            cleaned = strip_ansi(stderr).strip()
+            if cleaned:
+                stderr_lines = cleaned.splitlines()[-_CRASH_STDERR_LINES:]
+        rows.append((target, _crash_signal(unit), tests, stderr_lines))
+    return rows
+
+
 def non_gating_crash_reason(
     fail_on_findings: bool | str, reference_missing: bool
 ) -> str | None:
@@ -623,6 +675,7 @@ class SummaryContext:
     call_name: str = ""
     pinless: bool = False
     crash_banner: str = ""
+    crash_details: list[tuple[str, str, list[str], list[str]]] = field(default_factory=list)
 
 
 def _basename(path: str) -> str:
@@ -749,6 +802,25 @@ def build_summary(ctx: SummaryContext) -> str:
         if ctx.baseline_text:
             excerpt = "\n".join(ctx.baseline_text.splitlines()[:_EXCERPT_LINES])
             out += ["", "````text", excerpt, "````"]
+    if ctx.crash_details:
+        out += [
+            "",
+            f"<details><summary>Crashed/timed-out units ({len(ctx.crash_details)})</summary>",
+            "",
+        ]
+        for target, signal, tests, stderr_lines in ctx.crash_details:
+            shown = [_code(normalize_target(nodeid)) for nodeid in tests[:_FAILING_SUMMARY_CAP]]
+            if len(tests) > _FAILING_SUMMARY_CAP:
+                shown.append(f"… and {len(tests) - _FAILING_SUMMARY_CAP} more tests")
+            row = f"- {_code(normalize_target(target))} ({signal})"
+            if shown:
+                row += ": " + ", ".join(shown)
+            out.append(row)
+            if stderr_lines:
+                excerpt = "\n".join(stderr_lines)
+                fence = _fence_for(excerpt)
+                out += [f"{fence}text", excerpt, fence]
+        out += ["", "Full output: see the test step log.", "", "</details>"]
     return "\n".join(out) + "\n"
 
 
@@ -870,6 +942,7 @@ def _summarize(env: Mapping[str, str]) -> int:
         # A reference from another check is no reference at all: nothing was compared.
         baseline, baseline_exit = "", ""
     crash_details = crashed_unit_details(results)
+    crash_rows = crash_detail_rows(results)
     crash_reason = non_gating_crash_reason(
         env.get("P11CA_FAIL_ON_FINDINGS", "auto"),
         bool(baseline_spec) and not baseline,
@@ -924,6 +997,7 @@ def _summarize(env: Mapping[str, str]) -> int:
         pinless=env.get("P11CA_PIN_SET") != "true"
         and env.get("P11CA_JOB_PIN_SET") != "true",
         crash_banner=crash_banner,
+        crash_details=crash_rows,
     )
 
     # The rollup sub-action reads this (R3.7): the policy verdict plus the
