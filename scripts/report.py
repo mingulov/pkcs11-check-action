@@ -310,6 +310,61 @@ def crashed_units(results_path: Path) -> bool:
     )
 
 
+def _crash_signal(unit: dict) -> str:
+    """Human signal for a bad unit: timeout stays timeout, else from returncode.
+
+    Unit returncode is stored absolute (a SIGSEGV arrives as 11, a SIGABRT as
+    6); anything else renders as rc=<n>. A missing or non-integer code falls
+    back to the unit status.
+    """
+    if unit.get("status") == "timeout":
+        return "timeout"
+    rc = unit.get("returncode")
+    if isinstance(rc, int) and not isinstance(rc, bool):
+        if rc == 11:
+            return "SIGSEGV"
+        if rc == 6:
+            return "SIGABRT"
+        return f"rc={rc}"
+    return str(unit.get("status"))
+
+
+def crashed_unit_details(results_path: Path) -> list[tuple[str, str]]:
+    """(target, signal) for crashed/timed-out/crash-limited units with string targets."""
+    doc = _read_json(results_path)
+    units = doc.get("units") if isinstance(doc, dict) else None
+    if not isinstance(units, list):
+        return []
+    details = []
+    for unit in units:
+        if not isinstance(unit, dict):
+            continue
+        status, target = unit.get("status"), unit.get("target")
+        if status in _BAD_UNIT_STATUSES and isinstance(target, str):
+            details.append((target, _crash_signal(unit)))
+    return details
+
+
+def non_gating_crash_reason(
+    fail_on_findings: bool | str, reference_missing: bool
+) -> str | None:
+    """Why crashed units would not gate, or None when they gate normally.
+
+    Mirrors decide()'s inputs: a missing reference wins (decide checks it
+    first), then fail-on-findings false. Every other mode lets crashes fail
+    the verdict — directly, as regressions, or as lost evidence.
+    """
+    if reference_missing:
+        return "no baseline reference was found"
+    if isinstance(fail_on_findings, bool):
+        mode = "true" if fail_on_findings else "false"
+    else:
+        mode = str(fail_on_findings)
+    if mode == "false":
+        return "fail-on-findings is false"
+    return None
+
+
 def _provenance(results_path: Path) -> dict:
     doc = _read_json(results_path)
     prov = doc.get("provenance") if isinstance(doc, dict) else None
@@ -564,6 +619,7 @@ class SummaryContext:
     call_number: str = ""
     call_name: str = ""
     pinless: bool = False
+    crash_banner: str = ""
 
 
 def _basename(path: str) -> str:
@@ -593,6 +649,8 @@ def build_summary(ctx: SummaryContext) -> str:
         out = [f"### pkcs11-check: {status} — {ctx.verdict[1]}", ""]
     else:
         out = [f"### pkcs11-check: {status}", ""]
+    if ctx.crash_banner:
+        out += [ctx.crash_banner, ""]
     if ctx.failed_phase:
         out += [f"**Failed in: {ctx.failed_phase}**", ""]
         if ctx.failed_phase == "selection":
@@ -808,6 +866,17 @@ def _summarize(env: Mapping[str, str]) -> int:
     if mismatch:
         # A reference from another check is no reference at all: nothing was compared.
         baseline, baseline_exit = "", ""
+    crash_details = crashed_unit_details(results)
+    crash_reason = non_gating_crash_reason(
+        env.get("P11CA_FAIL_ON_FINDINGS", "auto"),
+        bool(baseline_spec) and not baseline,
+    )
+    crash_banner = (
+        f"⚠ {len(crash_details)} crashed/timed-out units — "
+        f"not gating because {crash_reason}"
+        if crash_details and crash_reason
+        else ""
+    )
     regressions = {"1": "true", "0": "false"}.get(baseline_exit, "") if baseline else ""
     requested = env.get("P11CA_FETCH_DATA", "").replace(",", " ").split()
     vectors = env.get("P11CA_VECTORS") or "none"
@@ -851,6 +920,7 @@ def _summarize(env: Mapping[str, str]) -> int:
         call_name=env.get("P11CA_ARTIFACT_NAME", ""),
         pinless=env.get("P11CA_PIN_SET") != "true"
         and env.get("P11CA_JOB_PIN_SET") != "true",
+        crash_banner=crash_banner,
     )
 
     # The rollup sub-action reads this (R3.7): the policy verdict plus the
@@ -901,6 +971,12 @@ def _summarize(env: Mapping[str, str]) -> int:
         _annotate("warning", "pkcs11-check failing tests", shown + suffix)
     if incomplete:
         _annotate("warning", "pkcs11-check incomplete run", "some evidence was lost or unverified")
+    if crash_details and crash_reason:
+        for target, signal in crash_details:
+            _annotate(
+                "warning", "pkcs11-check crashed units",
+                f"{normalize_target(target)} ({signal})",
+            )
     if reference == "none-no-permission":
         # A lookup problem, never a run failure: the step still passes (exit 0).
         _annotate(

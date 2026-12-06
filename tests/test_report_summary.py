@@ -1075,3 +1075,129 @@ def test_verdict_json_written(monkeypatch, tmp_path, write_run):
     doc = json.loads((tmp_path / "verdict.json").read_text(encoding="utf-8"))
     assert doc["reference"] == "none-first-run"
     assert doc["code"] == 0
+
+
+# --- v1.1.0 Task 1: loud crash signals when crashes don't gate ---
+
+
+def test_non_gating_crashes_warn_when_fail_on_findings_false(
+    monkeypatch, tmp_path, write_run, capsys
+):
+    write_run(
+        tmp_path,
+        summary={"crashed": 3, "timeout": 1, "total": 5},
+        units=[
+            {"target": "/w/pkcs11_check/testcases/test_segv.py", "status": "crashed",
+             "returncode": 11},
+            {"target": "/w/pkcs11_check/testcases/test_abrt.py", "status": "crashed",
+             "returncode": 6},
+            {"target": "/w/pkcs11_check/testcases/test_rc.py", "status": "crashed",
+             "returncode": 3},
+            {"target": "/w/pkcs11_check/testcases/test_hang.py", "status": "timeout"},
+            {"target": "/w/pkcs11_check/testcases/test_cl.py", "status": "crash_limited",
+             "returncode": 11},
+        ],
+    )
+    _, summary = _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1",
+                      P11CA_FAIL_ON_FINDINGS="false")
+    assert report.main(["summarize"]) == 0
+    text = summary.read_text(encoding="utf-8")
+    banner = ("⚠ 5 crashed/timed-out units — not gating because "
+              "fail-on-findings is false")
+    assert banner in text
+    assert text.index("crashed/timed-out units") < text.index("\n## pkcs11-check: findings")
+    out = capsys.readouterr().out
+    assert out.count("::warning title=pkcs11-check crashed units::") == 5
+    assert "test_segv.py (SIGSEGV)" in out
+    assert "test_abrt.py (SIGABRT)" in out
+    assert "test_rc.py (rc=3)" in out
+    assert "test_hang.py (timeout)" in out
+    assert "test_cl.py (SIGSEGV)" in out
+    # No exit-code changes: findings still pass the policy.
+    assert report.main(["policy"]) == 0
+
+
+def test_non_gating_crashes_warn_when_no_baseline_reference(
+    monkeypatch, tmp_path, write_run, capsys
+):
+    write_run(
+        tmp_path,
+        summary={"crashed": 1, "total": 1},
+        units=[{"target": "/w/pkcs11_check/testcases/test_segv.py", "status": "crashed",
+                "returncode": 11}],
+    )
+    _, summary = _env(
+        monkeypatch, tmp_path, P11CA_EXIT_CODE="1", P11CA_FAIL_ON_FINDINGS="true",
+        P11CA_BASELINE="", P11CA_BASELINE_SPEC="branch",
+        P11CA_REFERENCE_NOTE="no reference (none found)",
+    )
+    assert report.main(["summarize"]) == 0
+    assert ("⚠ 1 crashed/timed-out units — not gating because "
+            "no baseline reference was found") in summary.read_text(encoding="utf-8")
+    assert ("::warning title=pkcs11-check crashed units::"
+            "test_segv.py (SIGSEGV)") in capsys.readouterr().out
+    assert report.main(["policy"]) == 0
+
+
+@pytest.mark.parametrize("fail", ["auto", "true"])
+def test_crashes_silent_when_gating_normally(monkeypatch, tmp_path, write_run, capsys,
+                                             fail):
+    write_run(
+        tmp_path,
+        summary={"crashed": 1, "total": 1},
+        units=[{"target": "testcases/test_x.py", "status": "crashed", "returncode": 11}],
+    )
+    _, summary = _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1",
+                      P11CA_FAIL_ON_FINDINGS=fail)
+    assert report.main(["summarize"]) == 0
+    assert "not gating because" not in summary.read_text(encoding="utf-8")
+    assert "pkcs11-check crashed units" not in capsys.readouterr().out
+
+
+def test_no_crash_signals_without_bad_units(monkeypatch, tmp_path, write_run, capsys):
+    write_run(tmp_path, summary={"failed": 1, "total": 1},
+              records=[make_test_report("a::x", "failed")])
+    _, summary = _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1",
+                      P11CA_FAIL_ON_FINDINGS="false")
+    assert report.main(["summarize"]) == 0
+    assert "not gating because" not in summary.read_text(encoding="utf-8")
+    assert "pkcs11-check crashed units" not in capsys.readouterr().out
+
+
+def test_crashed_unit_details_signals_and_shape_tolerance(write_run, tmp_path):
+    write_run(tmp_path, units=[
+        {"target": "a.py", "status": "crashed", "returncode": 11},
+        {"target": "b.py", "status": "crashed", "returncode": 6},
+        {"target": "c.py", "status": "crashed", "returncode": 139},
+        {"target": "d.py", "status": "timeout", "returncode": 11},
+        {"target": "e.py", "status": "crashed"},
+        {"target": "f.py", "status": "crashed", "returncode": True},
+        {"target": "g.py", "status": "passed", "returncode": 11},
+        {"status": "crashed", "returncode": 11},
+        "not-a-dict",
+    ])
+    assert report.crashed_unit_details(tmp_path / "results.json") == [
+        ("a.py", "SIGSEGV"),
+        ("b.py", "SIGABRT"),
+        ("c.py", "rc=139"),
+        ("d.py", "timeout"),
+        ("e.py", "crashed"),
+        ("f.py", "crashed"),
+    ]
+    assert report.crashed_unit_details(tmp_path / "missing.json") == []
+
+
+@pytest.mark.parametrize(
+    ("mode", "ref_missing", "want"),
+    [
+        ("false", False, "fail-on-findings is false"),
+        (False, False, "fail-on-findings is false"),
+        ("true", True, "no baseline reference was found"),
+        ("false", True, "no baseline reference was found"),
+        ("true", False, None),
+        ("auto", False, None),
+        (True, False, None),
+    ],
+)
+def test_non_gating_crash_reason(mode, ref_missing, want):
+    assert report.non_gating_crash_reason(mode, ref_missing) == want
