@@ -9,8 +9,10 @@
 - The summary gains a collapsed `Crashed/timed-out units` block with per-unit
   signals, crashed test IDs and stderr excerpts.
 - The report gains `junit.xml` automatically when the installed pkcs11-check
-  supports `--junit-file` (silently skipped on older tools), exposed as the
-  new `junit-file` output for test-report integrations.
+  supports `--junit-file`, exposed as the new `junit-file` output for
+  test-report integrations.
+- Requires pkcs11-check >= 0.3.6 (JUnit `--junit-file`). The default
+  `latest` already installs it; an explicit older pin must be bumped.
 - The compare summary shows the full comparison text in a collapsed block
   instead of a 60-line excerpt, with the `RESULT` line kept visible above it.
 

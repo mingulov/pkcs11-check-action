@@ -28,7 +28,7 @@ MINOR_RE = re.compile(r"^(\d+)\.(\d+)$")
 # MAX_TOOL_VERSION_EXCL); this mirror keeps the plan's pip dry-run on the same
 # spec the install runs, and test_tool_spec_latest_matches_install_bounds
 # fails when the two drift apart.
-LATEST_MIN_VERSION = "0.3.5"
+LATEST_MIN_VERSION = "0.3.6"
 LATEST_MAX_VERSION_EXCL = "1.0"
 LATEST_SPEC = f"pkcs11-check>={LATEST_MIN_VERSION},<{LATEST_MAX_VERSION_EXCL}"
 
@@ -39,7 +39,7 @@ def tool_spec(version: str) -> str:
         return LATEST_SPEC
     if not VERSION_RE.fullmatch(version):
         raise ValueError(
-            "pkcs11-check-version must be 'latest' or a version such as 0.3.5, "
+            "pkcs11-check-version must be 'latest' or a version such as 0.3.6, "
             f"got '{version}'"
         )
     return f"pkcs11-check=={version}"

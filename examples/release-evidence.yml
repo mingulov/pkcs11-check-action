@@ -46,7 +46,7 @@ jobs:
           module: /usr/lib/softhsm/libsofthsm2.so
           baseline: release # the previous v* release; this tag is never its own reference
           fail-on-findings: false # evidence, not a gate
-          pkcs11-check-version: "0.3.5"
+          pkcs11-check-version: "0.3.6"
 
   evidence:
     runs-on: ubuntu-26.04

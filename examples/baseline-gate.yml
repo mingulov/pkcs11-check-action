@@ -31,4 +31,4 @@ jobs:
         with:
           module: /usr/lib/softhsm/libsofthsm2.so
           baseline: ci/pkcs11-check-baseline.json
-          pkcs11-check-version: "0.3.5"
+          pkcs11-check-version: "0.3.6"

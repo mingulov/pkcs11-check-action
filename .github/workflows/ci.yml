@@ -1006,14 +1006,14 @@ jobs:
         uses: ./
         with:
           module: /usr/lib/softhsm/libsofthsm2.so
-          pkcs11-check-version: "0.3.5"
+          pkcs11-check-version: "0.3.6"
           upload-artifacts: false
       - name: Assert tool-version equals the floor
         if: always()
         env:
           TOOL_VERSION: ${{ steps.run.outputs.tool-version }}
         run: |
-          test "$TOOL_VERSION" = "0.3.5" || { echo "::error::tool-version='$TOOL_VERSION', want 0.3.5"; exit 1; }
+          test "$TOOL_VERSION" = "0.3.6" || { echo "::error::tool-version='$TOOL_VERSION', want 0.3.6"; exit 1; }
 
   scheduled-failure:
     # On a scheduled failure, open or update the one tracking issue with the

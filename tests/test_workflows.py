@@ -585,13 +585,18 @@ def test_examples_have_no_pin_fallback():
 def test_examples_pin_minimum():
     # Task 4: examples pin the tool floor or take the default; nothing may
     # pin a tool older than the minimum the action supports.
+    floor = re.search(
+        r"^MIN_TOOL_VERSION=(\S+)",
+        (ROOT / "scripts" / "install.sh").read_text(encoding="utf-8"),
+        re.MULTILINE,
+    ).group(1)
     bad: dict[str, list[str]] = {}
     for path in sorted(EXAMPLES.glob("*.yml")):
         doc = yaml.safe_load(path.read_text(encoding="utf-8"))
         for job in (doc.get("jobs") or {}).values():
             for step in (job.get("steps") or []):
                 version = (step.get("with") or {}).get("pkcs11-check-version")
-                if version is not None and str(version) != "0.3.5":
+                if version is not None and str(version) != floor:
                     bad.setdefault(path.name, []).append(str(version))
     assert bad == {}
 

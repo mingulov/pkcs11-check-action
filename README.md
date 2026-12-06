@@ -42,7 +42,7 @@ jobs:
           module: /usr/lib/softhsm/libsofthsm2.so   # your .so / .dylib / .dll
           pin: ${{ secrets.TOKEN_PIN }}             # an unset secret is a PIN-less run
           baseline: branch                          # fail only on regressions
-          pkcs11-check-version: "0.3.5"             # pinned: comparisons gate on one version
+          pkcs11-check-version: "0.3.6"             # pinned: comparisons gate on one version
 ```
 
 Create a `TOKEN_PIN` repository secret holding `1234` (the setup step's user PIN) — without
@@ -57,7 +57,7 @@ Why each line is there:
 - `permissions: actions: read` lets `baseline: branch` download the target branch's report.
 - `baseline: branch` compares with the target branch, so the step fails only on regressions
   instead of on every finding.
-- `pkcs11-check-version: "0.3.5"` pins the tool, because a baseline from another tool
+- `pkcs11-check-version: "0.3.6"` pins the tool, because a baseline from another tool
   version is reported but never gates.
 - `pin: ${{ secrets.TOKEN_PIN }}` carries no fallback: an unset secret (or a fork pull
   request, which gets no secrets) is a PIN-less run, not a wrong-PIN login.
@@ -87,7 +87,7 @@ for a minimal variant without a baseline.
 
 ## Profiles
 
-`marker` selects the profile. Counts are exact for pkcs11-check 0.3.5 (node ids
+`marker` selects the profile. Counts are exact for pkcs11-check 0.3.6 (node ids
 selected without a provider; mechanism-driven tests expand per mechanism at run
 time). Durations are rough, unmeasured estimates for the tests alone — install,
 vectors and doctor add minutes on top, and wall clock varies by provider and
@@ -127,7 +127,7 @@ Known-answer suites additionally need their vectors via `fetch-data`.
 | `fail-on-findings` | `auto` | `auto` (default): crashes, timeouts and lost evidence fail; findings fail only as regressions against a baseline. `true`: any finding fails. `false`: findings never fail. Setup and usage errors always fail. |
 | `upload-artifacts` | `true` | `true` or `false`. |
 | `artifact-name` | `""` | Empty: a name unique per job, matrix leg and invocation. |
-| `pkcs11-check-version` | `latest` | A PyPI version such as `0.3.5` (the minimum supported), or `latest` for the newest `0.x` below `1.0`. Pin it for reproducible runs and when gating on a baseline. |
+| `pkcs11-check-version` | `latest` | A PyPI version such as `0.3.6` (the minimum supported), or `latest` for the newest `0.x` below `1.0`. Pin it for reproducible runs and when gating on a baseline. |
 | `python` | `""` | Path to a Python 3.12+ interpreter for the tool venv. Empty picks one automatically (see Where it runs). |
 | `cache` | `true` | Cache the tool venv across jobs. `false` still reuses it between calls in the same job. |
 
@@ -198,8 +198,8 @@ pkcs11-check supports `--junit-file` (see below).
 
 When the installed pkcs11-check supports `--junit-file`, the run also writes
 `junit.xml` into the report directory — it uploads with the artifact — and exposes
-its path as `junit-file` (empty on older tools such as 0.3.5, so gate any reporter
-step on it):
+its path as `junit-file` (gate any reporter step on it, in case a run produced
+no report):
 
 ```yaml
 - uses: mingulov/pkcs11-check-action@v1
@@ -604,8 +604,8 @@ The public interface is the inputs, the outputs, the artifact names and the
 identity format. Removing or renaming any of them needs a major version;
 deprecations warn for at least one minor release. `v1` moves to each `v1.x.y`.
 
-- **Minimum pkcs11-check: 0.3.5.** An older version fails the install step with a clear error.
-- **`latest` means the newest 0.x below 1.0, never 1.0.** It installs `pkcs11-check>=0.3.5,<1.0`:
+- **Minimum pkcs11-check: 0.3.6.** An older version fails the install step with a clear error.
+- **`latest` means the newest 0.x below 1.0, never 1.0.** It installs `pkcs11-check>=0.3.6,<1.0`:
   a new tool major can need an action change first, so it stays an explicit opt-in (pin
   `pkcs11-check-version: "1.0.0"`) instead of a surprise. An explicit pin above the cap is
   always allowed.

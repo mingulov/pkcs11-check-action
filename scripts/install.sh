@@ -9,7 +9,7 @@
 # output is tee'd there and the exit status is preserved through PIPESTATUS.
 set -euo pipefail
 
-MIN_TOOL_VERSION=0.3.5
+MIN_TOOL_VERSION=0.3.6
 MAX_TOOL_VERSION_EXCL=1.0
 
 # version_lt A B: true when release A < release B, comparing leading numeric fields
@@ -50,7 +50,7 @@ main() {
       expected=${P11CA_EXPECTED_VERSION-}
       ;;
     *[!0-9A-Za-z.+!_-]*)
-      echo "::error::pkcs11-check-version must be 'latest' or a version such as 0.3.5, got '$version'"
+      echo "::error::pkcs11-check-version must be 'latest' or a version such as 0.3.6, got '$version'"
       exit 2
       ;;
     *)
