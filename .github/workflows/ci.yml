@@ -815,7 +815,8 @@ jobs:
         uses: ./
         with:
           module: /usr/lib/softhsm/libsofthsm2.so
-          pkcs11-check-version: 0.0.0-does-not-exist
+          # Above the tool floor, so pip—not the floor gate—must fail.
+          pkcs11-check-version: 99.0.0
           upload-artifacts: false
 
       - name: Assert the bad version fails in install
