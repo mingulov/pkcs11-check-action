@@ -50,7 +50,12 @@ junit_supported() {
       return
     fi
   fi
-  help_text=$("$bin" test --help 2>/dev/null || true)
+  # Runners force color, so rich may style the flag mid-word (observed live:
+  # \x1b[1;36m-\x1b[0m\x1b[1;36m-junit\x1b[0m\x1b[1;36m-file\x1b[0m). Ask for no
+  # color AND strip ANSI CSI defensively, so the match never depends on styling.
+  esc=$(printf '\033')
+  help_text=$(NO_COLOR=1 "$bin" test --help 2>/dev/null || true)
+  help_text=$(printf '%s' "$help_text" | sed "s/${esc}\[[0-9;]*[A-Za-z]//g")
   case "$help_text" in
     *--junit-file*) cached_support=1 ;;
     *) cached_support=0 ;;
