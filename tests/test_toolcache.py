@@ -171,6 +171,7 @@ def test_venv_ok_without_expected_accepts_any_installed(tmp_path):
     ("0.3.2", "0.3.2", True),   # equal to the floor reuses
     ("0.9.9", "0.3.2", True),
     ("0.3.3+main.abc1234", "0.3.2", True),  # local suffix compares by release
+    ("0.3.5rc1", "0.3.5", True),  # pre-release of the floor compares equal
     ("0.10.0", "0.3.2", True),  # numeric, not lexical
     ("1.0", "0.3.2", True),
     ("0.3.1", "0.3.2", False),
@@ -183,12 +184,19 @@ def test_venv_ok_empty_expected_applies_floor(tmp_path, installed, floor, want):
     assert toolcache.venv_ok(venv, "", floor) is want
 
 
-def test_venv_ok_exact_match_ignores_floor(tmp_path):
+def test_venv_ok_exact_match_above_floor(tmp_path):
     """A resolved expectation still needs an exact match, even above the floor."""
     venv = tmp_path / "venv"
     write_venv_python(venv, "0.9.9")
     assert toolcache.venv_ok(venv, "0.3.2", "0.3.2") is False
     assert toolcache.venv_ok(venv, "0.9.9", "0.3.2") is True
+
+
+def test_venv_ok_exact_match_below_floor_is_rejected(tmp_path):
+    """Exact match does not bypass the floor (a below-floor pin cached earlier)."""
+    venv = tmp_path / "venv"
+    write_venv_python(venv, "0.3.4")
+    assert toolcache.venv_ok(venv, "0.3.4", "0.3.5") is False
 
 
 REPORT = {"version": "1", "install": [
