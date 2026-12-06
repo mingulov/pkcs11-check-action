@@ -1207,3 +1207,129 @@ def test_crashed_unit_details_signals_and_shape_tolerance(write_run, tmp_path):
 )
 def test_non_gating_crash_reason(mode, ref_missing, want):
     assert report.non_gating_crash_reason(mode, ref_missing) == want
+
+
+# --- v1.1.0 Task 2: structured crash details in the summary ---
+
+
+def test_strip_ansi_removes_escape_sequences():
+    assert report.strip_ansi("\x1b[31mred\x1b[0m plain") == "red plain"
+    assert report.strip_ansi("\x1b[1;32mok\x1b[0m") == "ok"
+    assert report.strip_ansi("no escapes") == "no escapes"
+
+
+def test_crash_detail_rows_tests_and_stderr(write_run, tmp_path):
+    write_run(tmp_path, units=[
+        {"target": "a.py", "status": "crashed", "returncode": 11,
+         "tests": [
+             {"nodeid": "a.py::t1", "outcome": "crashed"},
+             {"nodeid": "a.py::t2", "outcome": "timeout"},
+             {"nodeid": "a.py::t3", "outcome": "crash_limited"},
+             {"nodeid": "a.py::ok", "outcome": "passed"},
+             {"nodeid": "a.py::f", "outcome": "failed"},
+             {"nodeid": 123, "outcome": "crashed"},
+             {"outcome": "crashed"},
+             "not-a-dict",
+         ],
+         "stderr": "boom\ntraceback line\n"},
+        {"target": "b.py", "status": "passed"},
+        {"status": "crashed", "returncode": 11},
+        "not-a-dict",
+    ])
+    assert report.crash_detail_rows(tmp_path / "results.json") == [
+        ("a.py", "SIGSEGV", ["a.py::t1", "a.py::t2", "a.py::t3"],
+         ["boom", "traceback line"]),
+    ]
+    assert report.crash_detail_rows(tmp_path / "missing.json") == []
+
+
+def test_crash_details_block_lists_units_with_tests_and_stderr(
+    monkeypatch, tmp_path, write_run
+):
+    write_run(
+        tmp_path,
+        summary={"crashed": 1, "timeout": 1, "total": 2},
+        units=[
+            {"target": "/w/pkcs11_check/testcases/test_segv.py", "status": "crashed",
+             "returncode": 11,
+             "tests": [{"nodeid": "test_segv.py::test_x", "outcome": "crashed"}],
+             "stderr": "\x1b[31mFatal Python error\x1b[0m\nSegmentation fault\n"},
+            {"target": "/w/pkcs11_check/testcases/test_hang.py", "status": "timeout",
+             "tests": [{"nodeid": "test_hang.py::test_y", "outcome": "timeout"}]},
+        ],
+    )
+    _, summary = _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1",
+                      P11CA_FAIL_ON_FINDINGS="true")
+    assert report.main(["summarize"]) == 0
+    text = summary.read_text(encoding="utf-8")
+    assert "<details><summary>Crashed/timed-out units (2)</summary>" in text
+    assert "`test_segv.py` (SIGSEGV)" in text
+    assert "`test_hang.py` (timeout)" in text
+    assert "`test_segv.py::test_x`" in text
+    assert "`test_hang.py::test_y`" in text
+    assert "Fatal Python error" in text
+    assert "\x1b" not in text
+    assert "Full output: see the test step log." in text
+    assert "</details>" in text
+    # Appended after the failing-tests section, not prepended.
+    assert text.index("### Failing tests") < text.index("Crashed/timed-out units (2)")
+    # No exit-code changes: findings still gate the policy.
+    assert report.main(["policy"]) == 1
+
+
+def test_crash_details_block_absent_without_bad_units(monkeypatch, tmp_path, write_run):
+    write_run(tmp_path, summary={"failed": 1, "total": 1},
+              records=[make_test_report("a::x", "failed")])
+    _, summary = _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1")
+    assert report.main(["summarize"]) == 0
+    assert "Crashed/timed-out units" not in summary.read_text(encoding="utf-8")
+    assert "Crashed/timed-out units" not in report.build_summary(_ctx())
+
+
+def test_crash_details_missing_stderr_skipped_silently(monkeypatch, tmp_path, write_run):
+    write_run(
+        tmp_path,
+        summary={"crashed": 3, "total": 3},
+        units=[
+            {"target": "a.py", "status": "crashed", "returncode": 11},
+            {"target": "b.py", "status": "crashed", "returncode": 6, "stderr": ""},
+            {"target": "c.py", "status": "crashed", "returncode": 6, "stderr": ["x"]},
+        ],
+    )
+    _, summary = _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1")
+    assert report.main(["summarize"]) == 0
+    text = summary.read_text(encoding="utf-8")
+    assert "<details><summary>Crashed/timed-out units (3)</summary>" in text
+    assert "`a.py` (SIGSEGV)" in text
+    # No other section in this minimal run emits a fence; absent stderr adds none.
+    assert "````" not in text
+
+
+def test_crash_details_caps_ids_and_stderr(write_run, tmp_path):
+    ids = [{"nodeid": f"a.py::t{i}", "outcome": "crash_limited"} for i in range(25)]
+    write_run(tmp_path, units=[
+        {"target": "a.py", "status": "crash_limited", "returncode": 0,
+         "tests": ids, "stderr": "\n".join(f"line {i}" for i in range(15)) + "\n"},
+    ])
+    (target, signal, tests, stderr) = report.crash_detail_rows(
+        tmp_path / "results.json")[0]
+    assert (target, signal) == ("a.py", "crash_limited")
+    text = report.build_summary(_ctx(crash_details=[(target, signal, tests, stderr)]))
+    assert "`a.py::t19`" in text
+    assert "`a.py::t20`" not in text
+    assert "… and 5 more tests" in text
+    assert "line 5" in text
+    assert "line 4" not in text
+
+
+def test_crash_details_includes_crash_limited(monkeypatch, tmp_path, write_run):
+    write_run(
+        tmp_path,
+        summary={"total": 1},
+        units=[{"target": "a.py", "status": "crash_limited", "returncode": 0}],
+    )
+    _, summary = _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1")
+    assert report.main(["summarize"]) == 0
+    text = summary.read_text(encoding="utf-8")
+    assert "<details><summary>Crashed/timed-out units (1)</summary>" in text
+    assert "`a.py` (crash_limited)" in text
