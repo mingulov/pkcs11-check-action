@@ -31,6 +31,7 @@ OUTPUTS = {
     "exit-code", "result", "report-dir", "passed", "failed", "crashed", "timeout", "xfailed",
     "skipped", "total", "xpassed", "error", "incomplete", "regressions", "vectors",
     "tool-version", "tool-reused", "artifact-name", "artifact-url", "identity", "reference",
+    "junit-file",
 }
 
 _COND_TOKEN_RE = re.compile(r"\(|\)|&&|\|\||==|!=|'[^']*'|\"[^\"]*\"|[A-Za-z0-9_.-]+")
@@ -368,6 +369,14 @@ def test_action_output_reference_declared():
     assert ACTION["outputs"]["reference"]["value"] == "${{ steps.report.outputs.reference }}"
     by_id = {s.get("id"): s for s in STEPS}
     assert by_id["report"]["env"]["P11CA_REFERENCE_STATUS"] == "${{ steps.ref.outputs.status }}"
+
+
+def test_junit_file_output_declared():
+    # run.sh test writes junit-file (the report-dir path when the tool wrote
+    # junit.xml, empty otherwise); the action passes it straight through.
+    output = ACTION["outputs"]["junit-file"]
+    assert output["value"] == "${{ steps.test.outputs.junit-file }}"
+    assert "empty" in output["description"]
 
 
 COMPARE = yaml.safe_load((ROOT / "compare" / "action.yml").read_text(encoding="utf-8"))

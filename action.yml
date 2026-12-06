@@ -134,6 +134,9 @@ outputs:
   reference:
     description: "How the baseline branch/release reference resolved: compared, none-first-run, none-identity-changed, none-no-permission, none-rate-limited, none-error, unusable, mismatch; empty without a keyword baseline"
     value: ${{ steps.report.outputs.reference }}
+  junit-file:
+    description: Absolute path of junit.xml in the report directory (empty when the tool did not write one)
+    value: ${{ steps.test.outputs.junit-file }}
 
 runs:
   using: composite

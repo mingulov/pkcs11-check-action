@@ -1,6 +1,16 @@
 # Changelog
 
-## Unreleased
+## v1.1.0 (unreleased)
+
+- Crashes that don't gate are loud now: with `fail-on-findings: false` or no
+  usable baseline reference, each crashed file gets a `pkcs11-check crashed
+  units` warning naming its signal, and the summary carries a banner. No
+  exit-code changes.
+- The summary gains a collapsed `Crashed/timed-out units` block with per-unit
+  signals, crashed test IDs and stderr excerpts.
+- The report gains `junit.xml` automatically when the installed pkcs11-check
+  supports `--junit-file` (silently skipped on older tools), exposed as the
+  new `junit-file` output for test-report integrations.
 
 ## v1.0.0 (2026-12-06)
 
