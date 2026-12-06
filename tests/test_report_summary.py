@@ -1218,6 +1218,20 @@ def test_strip_ansi_removes_escape_sequences():
     assert report.strip_ansi("no escapes") == "no escapes"
 
 
+def test_strip_ansi_removes_full_escape_set():
+    # tput/ncurses sgr0 shape: charset select + bare SGR reset.
+    assert report.strip_ansi("\x1b(B\x1b[mplain") == "plain"
+    # OSC 8 hyperlink (BEL-terminated), open + close.
+    assert (
+        report.strip_ansi("\x1b]8;;https://example.com\x07link\x1b]8;;\x07")
+        == "link"
+    )
+    # Bare ESC + Fp byte (save cursor).
+    assert report.strip_ansi("\x1b7saved") == "saved"
+    # Leftover carriage return stripped, newline kept.
+    assert report.strip_ansi("line1\r\nline2") == "line1\nline2"
+
+
 def test_crash_detail_rows_tests_and_stderr(write_run, tmp_path):
     write_run(tmp_path, units=[
         {"target": "a.py", "status": "crashed", "returncode": 11,
