@@ -16,8 +16,9 @@
 - The compare summary shows the full comparison text in a collapsed block
   instead of a 60-line excerpt, with the `RESULT` line kept visible above it.
 - A `pkcs11-check-version` pin below the minimum supported tool version is
-  now rejected before anything runs, including when a cached older tool
-  could have been reused instead of failing.
+  now rejected at the start of the install step, before pip runs or an
+  existing venv is reused (for example, one left by an earlier call in the
+  same job).
 
 ## v1.0.0 (2026-12-06)
 
