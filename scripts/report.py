@@ -1129,13 +1129,20 @@ def _compare_summary(env: Mapping[str, str]) -> int:
     _append(env.get("GITHUB_OUTPUT"), f"regressions={regressions}\nexit-code={code}\n")
 
     verdict = {"0": "no regressions", "1": "regressions found"}.get(code, "comparison invalid")
-    excerpt = "\n".join(text.splitlines()[:_EXCERPT_LINES])
-    _append(
-        env.get("GITHUB_STEP_SUMMARY"),
+    results = [line for line in text.splitlines() if line.startswith("RESULT:")]
+    body = (
         f"## pkcs11-check compare: {verdict}\n\n"
         f"Baseline {_code(baseline)} vs current {_code(current)} (exit {code or 'n/a'})\n\n"
-        f"````text\n{excerpt}\n````\n",
     )
+    if results:
+        body += f"{results[-1]}\n\n"
+    full = text.rstrip("\n")
+    body += (
+        "<details><summary>Full comparison output</summary>\n\n"
+        f"````text\n{full}\n````\n\n"
+        "</details>\n"
+    )
+    _append(env.get("GITHUB_STEP_SUMMARY"), body)
     title = "pkcs11-check compare"
     message = f"{verdict}: {baseline} -> {current}"
     if code == "0":
