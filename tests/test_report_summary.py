@@ -378,6 +378,20 @@ def test_compare_summary_without_result_line_still_renders(monkeypatch, tmp_path
     assert "<details>" in body
 
 
+def test_compare_summary_truncates_oversized_details_block(monkeypatch, tmp_path):
+    cap = 512 * 1024
+    # One very long line: a line cap would not bound this, a byte cap must.
+    text = "x" * (cap + 100_000) + "\nRESULT: REGRESSIONS DETECTED\n"
+    _, summary = _compare_env(monkeypatch, tmp_path, "1", "false", text)
+    report.main(["compare-summary"])
+    body = summary.read_text(encoding="utf-8")
+    assert "truncated" in body
+    assert "Compare step log" in body
+    assert len(body.encode("utf-8")) < cap + 8192
+    # RESULT comes from the pre-truncation text, so it stays visible outside.
+    assert body.index("RESULT: REGRESSIONS DETECTED") < body.index("<details>")
+
+
 def test_failing_nodeids_survive_invalid_utf8(tmp_path, write_run):
     write_run(tmp_path, records=[make_test_report("t::ok", "failed")])
     with (tmp_path / "report.jsonl").open("ab") as fh:
