@@ -1,6 +1,8 @@
 # Changelog
 
-## v1.1.0 (unreleased)
+## Unreleased
+
+## v1.1.0 (2026-12-06)
 
 - Crashes that don't gate are loud now: with `fail-on-findings: false` or no
   usable baseline reference, each crashed file gets a `pkcs11-check crashed
@@ -13,6 +15,9 @@
   new `junit-file` output for test-report integrations.
 - The compare summary shows the full comparison text in a collapsed block
   instead of a 60-line excerpt, with the `RESULT` line kept visible above it.
+- A `pkcs11-check-version` pin below the minimum supported tool version is
+  now rejected before anything runs, including when a cached older tool
+  could have been reused instead of failing.
 
 ## v1.0.0 (2026-12-06)
 
