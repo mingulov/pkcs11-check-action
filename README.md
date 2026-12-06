@@ -1,7 +1,5 @@
 # pkcs11-check-action
 
-Not yet released: use `@main` or a commit SHA until v1.0.0 is tagged.
-
 Run [pkcs11-check](https://github.com/mingulov/pkcs11-check), a broad, vendor-neutral PKCS#11
 behavioral test client, against your PKCS#11 module in GitHub Actions. The action installs
 pkcs11-check into a private environment, makes known-answer vectors available (cached),
