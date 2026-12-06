@@ -171,6 +171,7 @@ def test_venv_ok_without_expected_accepts_any_installed(tmp_path):
     ("0.3.2", "0.3.2", True),   # equal to the floor reuses
     ("0.9.9", "0.3.2", True),
     ("0.3.3+main.abc1234", "0.3.2", True),  # local suffix compares by release
+    ("0.3.6rc1", "0.3.6", True),  # pre-release of the floor compares equal
     ("0.10.0", "0.3.2", True),  # numeric, not lexical
     ("1.0", "0.3.2", True),
     ("0.3.1", "0.3.2", False),

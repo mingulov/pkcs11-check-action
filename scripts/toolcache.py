@@ -335,7 +335,7 @@ def main(argv: list[str] | None = None) -> int:
         return _plan(os.environ)
     if command == "check":
         return _check(args)
-    print("usage: toolcache.py plan | check VENV EXPECTED", file=sys.stderr)
+    print("usage: toolcache.py plan | check VENV EXPECTED [MIN_VERSION]", file=sys.stderr)
     return 2
 
 

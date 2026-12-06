@@ -595,6 +595,27 @@ def test_install_rejects_below_floor_pin_without_pip(tmp_path):
     assert "pip-env:" not in log
 
 
+def test_install_rejects_below_floor_pin_with_live_venv(tmp_path):
+    """Cross-run cache case: a live below-floor venv already sits under the
+    key (seeded here by a latest install that lands 0.3.5 and is rejected
+    after building it). The pin must still fail before reuse and pip."""
+    proc, _, log = fake_install(tmp_path, "0.3.5", spec="latest")
+    assert proc.returncode == 2
+    pip_calls = log.count("pip-env:")
+    assert pip_calls == 1
+    proc, _, log = fake_install(tmp_path, "0.3.5", spec="0.3.5")
+    assert proc.returncode == 2
+    assert "older than the minimum supported 0.3.6" in proc.stdout
+    assert "install: reused" not in proc.stdout
+    assert log.count("pip-env:") == pip_calls
+
+
+def test_install_accepts_prerelease_of_floor_pin(tmp_path):
+    proc, outputs, _ = fake_install(tmp_path, "0.3.6rc1", spec="0.3.6rc1")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "tool-version=0.3.6rc1" in outputs
+
+
 def test_install_explicit_version_above_cap_allowed(tmp_path):
     """An explicit pin above the cap is the opt-in to the next major."""
     proc, outputs, _ = fake_install(tmp_path, "1.0.0", spec="1.0.0")
