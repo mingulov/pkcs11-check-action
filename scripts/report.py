@@ -349,12 +349,26 @@ def crashed_unit_details(results_path: Path) -> list[tuple[str, str]]:
     return details
 
 
-_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b[@-_]")
+_ANSI_RE = re.compile(
+    r"\x1b\][^\x07\x1b]*(?:\x1b\\|\x07)"  # OSC, BEL- or ST-terminated
+    r"|\x9d[^\x07\x1b]*(?:\x1b\\|\x07)"  # 8-bit OSC
+    r"|\x1b\[[0-?]*[ -/]*[@-~]"  # CSI: params, intermediates, final
+    r"|\x9b[0-?]*[ -/]*[@-~]"  # 8-bit CSI
+    r"|\x1b[ -/]+[0-~]"  # ESC + intermediates + final, e.g. ESC(B
+    r"|\x1b[0-~]"  # bare ESC + one Fp/Fe/Fs byte, e.g. ESC7 ESC= ESC>
+)
+
+_C0_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 
 def strip_ansi(text: str) -> str:
-    """Text with ANSI escape sequences removed (CSI colors plus 2-char sequences)."""
-    return _ANSI_RE.sub("", text)
+    """Text with ANSI escape sequences and leftover controls removed.
+
+    Covers full 7- and 8-bit CSI, BEL- or ST-terminated OSC, and bare ESC
+    sequences; a safety net then strips leftover C0 controls (except tab
+    and newline, which the stderr excerpt keeps) plus DEL.
+    """
+    return _C0_RE.sub("", _ANSI_RE.sub("", text))
 
 
 _CRASH_STDERR_LINES = 10
