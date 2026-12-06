@@ -942,23 +942,31 @@ def test_shell_tests_honor_test_bash(tmp_path, monkeypatch):
 
 def junit_fake_tool(path: Path, log: Path, *, supported: bool,
                     write_junit: bool = True, code: int = 1,
-                    probe_code: int = 0) -> str:
+                    probe_code: int = 0, color: bool = False) -> str:
     """A fake pkcs11-check that answers `test --help` and records test argv.
 
     Every invocation appends its argv to `log`. The `--help` probe prints a
     `--junit-file` option only when `supported` (and exits `probe_code`). A
     real run writes results.json to the `--output-file` value and, when
     `write_junit`, JUnit XML to the `--junit-file` value, then exits `code`.
+    With `color`, the flag is wrapped in ANSI SGR runs exactly as rich renders
+    it when runners force color (observed live on 0.3.6rc1).
     """
     if supported:
         help_line = "  --junit-file PATH  Write JUnit XML to PATH."
+        if color:
+            e = "\x1b"
+            help_line = (
+                f"  {e}[1;36m-{e}[0m{e}[1;36m-junit{e}[0m"
+                f"{e}[1;36m-file{e}[0m PATH  Write JUnit XML to PATH."
+            )
     else:
         help_line = "  --output TEXT  Output format (json)."
     body = (
         "#!/usr/bin/env bash\n"
         f'echo "argv: $*" >>"{log}"\n'
         'if [ "${1-}" = test ] && [ "${2-}" = --help ]; then\n'
-        f"  echo {help_line!r}\n"
+        f"  echo -e {help_line!r}\n"
         f"  exit {probe_code}\n"
         "fi\n"
         'out=""; junit=""; prev=""\n'
@@ -1009,6 +1017,22 @@ def test_run_sh_passes_junit_file_when_supported(tmp_path):
     assert (report_dir / "junit.xml").is_file()
     assert f"junit-file={report_dir}/junit.xml" in outputs.splitlines()
     assert "exit-code=1" in outputs.splitlines()
+    assert "::debug::" not in proc.stdout
+
+
+def test_run_sh_detects_junit_file_in_colored_help(tmp_path):
+    # Runners force color, so rich styles the flag mid-word and the literal
+    # "--junit-file" never appears; detection must still match.
+    report_dir = tmp_path / "report"
+    report_dir.mkdir()
+    log = tmp_path / "argv.log"
+    tool = junit_fake_tool(tmp_path / "tool", log, supported=True, color=True)
+    proc, outputs = junit_run(tmp_path, tool, report_dir)
+    assert proc.returncode == 0, proc.stderr
+    lines = log.read_text(encoding="utf-8").splitlines()
+    assert f"--junit-file {report_dir}/junit.xml" in lines[1]
+    assert (report_dir / "junit.xml").is_file()
+    assert f"junit-file={report_dir}/junit.xml" in outputs.splitlines()
     assert "::debug::" not in proc.stdout
 
 
