@@ -2,6 +2,9 @@
 # run.sh doctor|test: run pkcs11-check against the provider with env-only inputs.
 #   doctor: output tee'd to REPORT_DIR/doctor.txt; the doctor's exit code is preserved.
 #   test:   records the exit code as the exit-code output and exits 0 (policy decides later).
+# When the tool's `test --help` names --junit-file, test also passes
+# --junit-file REPORT_DIR/junit.xml and records that path as the junit-file
+# output; otherwise the output is empty (one ::debug:: line, never a warning).
 # When P11CA_LOG is set, the combined output is also tee'd there (the exit code still
 # comes through PIPESTATUS), and a run that selected 0 tests appends a marker line
 # containing "0 tests" so the report step can name the selection failure.
@@ -27,6 +30,38 @@ fi
 
 common=(--module "${P11CA_MODULE:?P11CA_MODULE is not set}" --slot "${P11CA_SLOT:-0}")
 
+# junit_supported: true when `<bin> test --help` names --junit-file.
+# The answer is cached per tool (bin path plus 0/1) under RUNNER_TEMP, so a
+# job probes once however many times it calls test; without RUNNER_TEMP the
+# cache lives in the report dir. Detection reads the --help output only: it
+# never compares versions and never re-runs a failed test. A failed probe
+# (missing or broken tool) reads as unsupported, never as an error.
+junit_supported() {
+  cache="$report_dir/.junit-support"
+  if [ -n "${RUNNER_TEMP-}" ]; then
+    cache="$RUNNER_TEMP/pkcs11-check-action/.junit-support"
+  fi
+  if [ -f "$cache" ]; then
+    cached_bin=""
+    cached_support=""
+    { read -r cached_bin; read -r cached_support; } <"$cache" 2>/dev/null || true
+    if [ "$cached_bin" = "$bin" ] && [ -n "$cached_support" ]; then
+      [ "$cached_support" = "1" ]
+      return
+    fi
+  fi
+  help_text=$("$bin" test --help 2>/dev/null || true)
+  case "$help_text" in
+    *--junit-file*) cached_support=1 ;;
+    *) cached_support=0 ;;
+  esac
+  case "$cache" in
+    */*) mkdir -p "${cache%/*}" 2>/dev/null || true ;;
+  esac
+  { printf '%s\n%s\n' "$bin" "$cached_support"; } >"$cache" 2>/dev/null || true
+  [ "$cached_support" = "1" ]
+}
+
 case "$mode" in
   doctor)
     argv=(doctor "${common[@]}")
@@ -51,6 +86,15 @@ case "$mode" in
       --output-file "$report_dir/results.json"
       --state-file "$report_dir/.pkcs11-check-isolation-state.json"
       --policy-file "$report_dir/.pkcs11-check-isolation-policy.json")
+    # JUnit rides along when the tool offers it; dry runs print the argv
+    # without executing anything, so they never probe.
+    if [ "${P11CA_DRY_RUN-}" != 1 ]; then
+      if junit_supported; then
+        argv+=(--junit-file "$report_dir/junit.xml")
+      else
+        echo "::debug::pkcs11-check does not support --junit-file; skipping JUnit output"
+      fi
+    fi
     if [ -n "${P11CA_MARKER-}" ]; then argv+=(--marker "$P11CA_MARKER"); fi
     if [ -n "${P11CA_MATCH-}" ]; then argv+=(--match "$P11CA_MATCH"); fi
     argv+=(${extra[@]+"${extra[@]}"})
@@ -117,3 +161,8 @@ elif [ ! -s "$report_dir/results.json" ] && [ -n "${P11CA_LOG-}" ] \
   echo "$note" >>"$P11CA_LOG"
 fi
 echo "exit-code=$code" >>"${GITHUB_OUTPUT:?GITHUB_OUTPUT is not set}"
+if [ -f "$report_dir/junit.xml" ]; then
+  echo "junit-file=$report_dir/junit.xml" >>"$GITHUB_OUTPUT"
+else
+  echo "junit-file=" >>"$GITHUB_OUTPUT"
+fi

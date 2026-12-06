@@ -160,6 +160,7 @@ What the action guarantees about your job:
 | `artifact-name`, `artifact-url` | The uploaded report |
 | `identity` | This check's stable identity: the same check in another run has the same one (see below) |
 | `reference` | Why there is (or is not) a usable reference: see the values below; empty without a `branch`/`release` baseline |
+| `junit-file` | Absolute path of `junit.xml` in the report directory, when the tool wrote it; empty otherwise |
 
 `reference` values (empty when no keyword baseline is used):
 
@@ -176,8 +177,9 @@ What the action guarantees about your job:
 
 The report directory holds `results.json` (summary, per-unit status, provenance),
 `report.jsonl` (one record per test phase), `quality.json` (skip reasons, data-quality
-warnings), `doctor.txt`, `verdict.json` (the policy verdict, for `rollup`), and
-`baseline-compare.txt` when a baseline is set.
+warnings), `doctor.txt`, `verdict.json` (the policy verdict, for `rollup`),
+`baseline-compare.txt` when a baseline is set, and `junit.xml` when the installed
+pkcs11-check supports `--junit-file` (see below).
 
 ```yaml
 - uses: mingulov/pkcs11-check-action@v1
@@ -193,6 +195,32 @@ warnings), `doctor.txt`, `verdict.json` (the policy verdict, for `rollup`), and
     jq -r 'select(."$report_type" == "TestReport" and .outcome == "failed") | .nodeid' \
       "$REPORT_DIR/report.jsonl" | sort -u
 ```
+
+When the installed pkcs11-check supports `--junit-file`, the run also writes
+`junit.xml` into the report directory — it uploads with the artifact — and exposes
+its path as `junit-file` (empty on older tools such as 0.3.5, so gate any reporter
+step on it):
+
+```yaml
+- uses: mingulov/pkcs11-check-action@v1
+  id: check
+  with:
+    module: ./build/libmyprovider.so
+- uses: dorny/test-reporter@v2
+  if: steps.check.outputs.junit-file != ''
+  with:
+    name: pkcs11-check
+    path: ${{ steps.check.outputs.junit-file }}
+    reporter: java-junit
+```
+
+The reporter needs `permissions: checks: write`, and fails on pull requests from
+forks, whose token cannot create checks. In `junit.xml`, crashed, timed-out,
+crash-limited and error units render as `<error>`, while skipped and
+expected-failure (`xfailed`) tests render as `<skipped>` — the JUnit counts won't
+match the action's categories exactly. The action already passes `--output-file`,
+`--state-file`, `--policy-file` and `--junit-file` itself; do not repeat them in
+`args`.
 
 The job summary shows the counts, failing tests, top skip reasons, the vectors line, the
 baseline comparison and, when setup fails, the last lines of `doctor` output.

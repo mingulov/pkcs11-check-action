@@ -122,7 +122,7 @@ def test_run_sh_test_records_exit_code(tmp_path):
     }
     proc = sh("run.sh", "test", env=env)
     assert proc.returncode == 0
-    assert out.read_text(encoding="utf-8") == "exit-code=1\n"
+    assert out.read_text(encoding="utf-8") == "exit-code=1\njunit-file=\n"
 
 
 def test_run_sh_doctor_preserves_exit_and_tees(tmp_path):
@@ -753,7 +753,7 @@ def test_run_sh_tees_and_keeps_exit_code(tmp_path):
     }
     proc = sh("run.sh", "test", env=env)
     assert proc.returncode == 0
-    assert out.read_text(encoding="utf-8") == "exit-code=3\n"
+    assert out.read_text(encoding="utf-8") == "exit-code=3\njunit-file=\n"
     assert "tool stdout" in proc.stdout and "tool stderr" in proc.stdout
     logged = log.read_text(encoding="utf-8")
     assert "tool stdout" in logged and "tool stderr" in logged
@@ -838,7 +838,7 @@ def test_run_sh_marks_empty_selection_without_results(tmp_path):
     }
     proc = sh("run.sh", "test", env=env)
     assert proc.returncode == 0
-    assert out.read_text(encoding="utf-8") == "exit-code=2\n"
+    assert out.read_text(encoding="utf-8") == "exit-code=2\njunit-file=\n"
     assert not (report_dir / "results.json").exists()
     assert MARKER in proc.stdout.splitlines()
     assert MARKER in log.read_text(encoding="utf-8").splitlines()
@@ -860,7 +860,7 @@ def test_run_sh_no_marker_without_empty_signal(tmp_path):
     }
     proc = sh("run.sh", "test", env=env)
     assert proc.returncode == 0
-    assert out.read_text(encoding="utf-8") == "exit-code=2\n"
+    assert out.read_text(encoding="utf-8") == "exit-code=2\njunit-file=\n"
     assert MARKER not in proc.stdout.splitlines()
     assert MARKER not in log.read_text(encoding="utf-8").splitlines()
 
@@ -879,7 +879,7 @@ def test_run_sh_empty_signal_without_log_is_silent(tmp_path):
     }
     proc = sh("run.sh", "test", env=env)
     assert proc.returncode == 0
-    assert out.read_text(encoding="utf-8") == "exit-code=2\n"
+    assert out.read_text(encoding="utf-8") == "exit-code=2\njunit-file=\n"
     assert MARKER not in proc.stdout.splitlines()
 
 
@@ -936,6 +936,188 @@ def test_shell_tests_honor_test_bash(tmp_path, monkeypatch):
     assert proc.returncode == 0, proc.stderr
     assert log.exists(), "scripts were not run through P11CA_TEST_BASH"
     assert log.read_text(encoding="utf-8").splitlines() == [f"{SCRIPTS}/pristine.sh true"]
+
+
+# --- run.sh: automatic JUnit XML ---
+
+def junit_fake_tool(path: Path, log: Path, *, supported: bool,
+                    write_junit: bool = True, code: int = 1,
+                    probe_code: int = 0) -> str:
+    """A fake pkcs11-check that answers `test --help` and records test argv.
+
+    Every invocation appends its argv to `log`. The `--help` probe prints a
+    `--junit-file` option only when `supported` (and exits `probe_code`). A
+    real run writes results.json to the `--output-file` value and, when
+    `write_junit`, JUnit XML to the `--junit-file` value, then exits `code`.
+    """
+    if supported:
+        help_line = "  --junit-file PATH  Write JUnit XML to PATH."
+    else:
+        help_line = "  --output TEXT  Output format (json)."
+    body = (
+        "#!/usr/bin/env bash\n"
+        f'echo "argv: $*" >>"{log}"\n'
+        'if [ "${1-}" = test ] && [ "${2-}" = --help ]; then\n'
+        f"  echo {help_line!r}\n"
+        f"  exit {probe_code}\n"
+        "fi\n"
+        'out=""; junit=""; prev=""\n'
+        'for word in "$@"; do\n'
+        '  if [ "$prev" = --output-file ]; then out=$word; fi\n'
+        '  if [ "$prev" = --junit-file ]; then junit=$word; fi\n'
+        '  prev=$word\n'
+        "done\n"
+        'if [ -n "$out" ]; then\n'
+        "  printf '%s' '{\"summary\":{\"total\":2},\"units\":[]}' >\"$out\"\n"
+        "fi\n"
+    )
+    if write_junit:
+        body += (
+            'if [ -n "$junit" ]; then\n'
+            "  printf '%s\\n' '<testsuite name=\"smoke\" tests=\"2\"/>' >\"$junit\"\n"
+            "fi\n"
+        )
+    body += f"exit {code}\n"
+    path.write_text(body, encoding="utf-8")
+    path.chmod(path.stat().st_mode | stat.S_IEXEC)
+    return str(path)
+
+
+def junit_run(tmp_path: Path, tool: str, report_dir: Path,
+              out_name: str = "out.txt", **env: str):
+    out = tmp_path / out_name
+    values = {
+        "P11CA_BIN": tool, "P11CA_MODULE": "m.so", "P11CA_SLOT": "0",
+        "P11CA_REPORT_DIR": str(report_dir), "GITHUB_OUTPUT": str(out),
+    } | env
+    proc = sh("run.sh", "test", env=values)
+    return proc, out.read_text(encoding="utf-8") if out.exists() else ""
+
+
+def test_run_sh_passes_junit_file_when_supported(tmp_path):
+    report_dir = tmp_path / "report"
+    report_dir.mkdir()
+    log = tmp_path / "argv.log"
+    tool = junit_fake_tool(tmp_path / "tool", log, supported=True)
+    proc, outputs = junit_run(tmp_path, tool, report_dir)
+    assert proc.returncode == 0, proc.stderr
+    lines = log.read_text(encoding="utf-8").splitlines()
+    # Detection probes `test --help` once, before the run — never a retry after it.
+    assert lines[0] == "argv: test --help"
+    assert len(lines) == 2
+    assert f"--junit-file {report_dir}/junit.xml" in lines[1]
+    assert (report_dir / "junit.xml").is_file()
+    assert f"junit-file={report_dir}/junit.xml" in outputs.splitlines()
+    assert "exit-code=1" in outputs.splitlines()
+    assert "::debug::" not in proc.stdout
+
+
+def test_run_sh_skips_junit_file_when_unsupported(tmp_path):
+    report_dir = tmp_path / "report"
+    report_dir.mkdir()
+    log = tmp_path / "argv.log"
+    tool = junit_fake_tool(tmp_path / "tool", log, supported=False)
+    proc, outputs = junit_run(tmp_path, tool, report_dir)
+    assert proc.returncode == 0, proc.stderr
+    runs = [line for line in log.read_text(encoding="utf-8").splitlines()
+            if "test --help" not in line]
+    assert len(runs) == 1
+    assert "--junit-file" not in runs[0]
+    assert "junit-file=" in outputs.splitlines()
+    assert "exit-code=1" in outputs.splitlines()
+    debug = [line for line in proc.stdout.splitlines() if line.startswith("::debug::")]
+    assert len(debug) == 1
+    assert "--junit-file" in debug[0]
+    assert "::warning::" not in proc.stdout
+
+
+def test_run_sh_junit_file_empty_when_tool_writes_nothing(tmp_path):
+    report_dir = tmp_path / "report"
+    report_dir.mkdir()
+    log = tmp_path / "argv.log"
+    tool = junit_fake_tool(tmp_path / "tool", log, supported=True, write_junit=False)
+    proc, outputs = junit_run(tmp_path, tool, report_dir)
+    assert proc.returncode == 0, proc.stderr
+    assert f"--junit-file {report_dir}/junit.xml" in log.read_text(encoding="utf-8")
+    assert not (report_dir / "junit.xml").exists()
+    assert "junit-file=" in outputs.splitlines()
+
+
+def test_run_sh_failed_junit_probe_skips_gracefully(tmp_path):
+    # A `test --help` that exits nonzero still detects by its output only: no
+    # flag named, no flag passed, and the run itself is unaffected.
+    report_dir = tmp_path / "report"
+    report_dir.mkdir()
+    log = tmp_path / "argv.log"
+    tool = junit_fake_tool(tmp_path / "tool", log, supported=False, probe_code=2)
+    proc, outputs = junit_run(tmp_path, tool, report_dir)
+    assert proc.returncode == 0, proc.stderr
+    runs = [line for line in log.read_text(encoding="utf-8").splitlines()
+            if "test --help" not in line]
+    assert len(runs) == 1
+    assert "--junit-file" not in runs[0]
+    assert "junit-file=" in outputs.splitlines()
+    assert "exit-code=1" in outputs.splitlines()
+
+
+def test_run_sh_caches_junit_detection_for_the_job(tmp_path):
+    # Two invocations sharing RUNNER_TEMP probe `test --help` once: the
+    # second call reuses the cached answer.
+    runner_temp = tmp_path / "rt"
+    runner_temp.mkdir()
+    log = tmp_path / "argv.log"
+    tool = junit_fake_tool(tmp_path / "tool", log, supported=True)
+    for name in ("one", "two"):
+        report_dir = tmp_path / name
+        report_dir.mkdir()
+        proc, outputs = junit_run(tmp_path, tool, report_dir, out_name=f"{name}.txt",
+                                  RUNNER_TEMP=str(runner_temp))
+        assert proc.returncode == 0, proc.stderr
+        assert f"junit-file={report_dir}/junit.xml" in outputs.splitlines()
+    lines = log.read_text(encoding="utf-8").splitlines()
+    assert len([line for line in lines if "test --help" in line]) == 1
+    runs = [line for line in lines if "test --help" not in line]
+    assert len(runs) == 2
+    assert all("--junit-file" in line for line in runs)
+
+
+def test_run_sh_junit_cache_is_per_tool(tmp_path):
+    # A job that installs two tool versions (different bins) probes each: a
+    # stale answer must never hand --junit-file to a tool without the flag.
+    runner_temp = tmp_path / "rt"
+    runner_temp.mkdir()
+    log = tmp_path / "argv.log"
+    new = junit_fake_tool(tmp_path / "new-tool", log, supported=True)
+    old = junit_fake_tool(tmp_path / "old-tool", log, supported=False)
+    first_report = tmp_path / "one"
+    first_report.mkdir()
+    proc, _ = junit_run(tmp_path, new, first_report, out_name="one.txt",
+                        RUNNER_TEMP=str(runner_temp))
+    assert proc.returncode == 0, proc.stderr
+    assert f"--junit-file {first_report}/junit.xml" in log.read_text(encoding="utf-8")
+    second_report = tmp_path / "two"
+    second_report.mkdir()
+    proc, outputs = junit_run(tmp_path, old, second_report, out_name="two.txt",
+                              RUNNER_TEMP=str(runner_temp))
+    assert proc.returncode == 0, proc.stderr
+    assert "junit-file=" in outputs.splitlines()
+    lines = log.read_text(encoding="utf-8").splitlines()
+    assert len([line for line in lines if "test --help" in line]) == 2
+    runs = [line for line in lines if "test --help" not in line]
+    assert len(runs) == 2
+    assert "--junit-file" in runs[0]
+    assert "--junit-file" not in runs[1]
+
+
+def test_run_sh_dry_run_never_probes_for_junit(tmp_path):
+    # Dry runs print the argv and execute nothing: no `test --help` probe, so
+    # no --junit-file line even when the tool supports it.
+    log = tmp_path / "argv.log"
+    tool = junit_fake_tool(tmp_path / "tool", log, supported=True)
+    argv = dry("test", tmp_path, P11CA_BIN=tool)
+    assert "--junit-file" not in argv
+    assert not log.exists()
+    assert not (tmp_path / ".junit-support").exists()
 
 
 # --- python.sh: interpreter selection ---
