@@ -87,6 +87,10 @@ for a minimal variant without a baseline.
 
 ## Profiles
 
+Here, a profile selects tests for a CI job. The installed version of
+`pkcs11-check` determines which tests can run. Selecting `v32` does not
+verify all requirements of a PKCS #11 provider profile.
+
 `marker` selects the profile. Counts are exact for pkcs11-check 0.3.5 (node ids
 selected without a provider; mechanism-driven tests expand per mechanism at run
 time). Durations are rough, unmeasured estimates for the tests alone — install,
@@ -626,6 +630,22 @@ shellcheck scripts/*.sh .github/scripts/*.sh
 
 `action.yml` only wires steps together; logic lives in `scripts/` (stdlib Python and bash,
 unit-tested in `tests/`). CI-only helpers live in `.github/scripts/`.
+
+## Standards
+
+This action runs pkcs11-check and summarizes its results. For a reproducible
+report, include the action revision, the installed checker version, the
+selected tests and the provider build.
+
+OASIS Open approved
+[PKCS #11 Specification Version 3.2](https://docs.oasis-open.org/pkcs11/pkcs11-spec/v3.2/os/pkcs11-spec-v3.2-os.html) and
+[PKCS #11 Profiles Version 3.2](https://docs.oasis-open.org/pkcs11/pkcs11-profiles/v3.2/os/pkcs11-profiles-v3.2-os.html)
+on 3 June 2026.
+
+The [OASIS trademark policy](https://www.oasis-open.org/policies-guidelines/trademark/)
+identifies “OASIS” and the names of its specifications as trademarks of OASIS Open.
+The cited standards are © 2026 OASIS Open. All rights reserved.
+This project is independent of OASIS Open.
 
 ## License
 
