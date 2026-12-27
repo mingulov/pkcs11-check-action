@@ -269,17 +269,13 @@ jobs:
     # Two matrix legs with identical inputs and the default artifact name must not collide.
     # The artifact service accepts one name from several jobs of a run, so the legs
     # succeed even with a fixed name; the defect is two same-named reports in one run
-    # (download-by-name picks one). Each leg uploads its report, then asserts both legs
-    # uploaded distinct default names.
+    # (download-by-name picks one). The reference job checks after both uploads.
     name: Default artifact names (${{ matrix.leg }})
     runs-on: ubuntu-26.04
     strategy:
       fail-fast: false
       matrix:
         leg: [one, two]
-    permissions:
-      contents: read
-      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Probe the job context inside a composite action
@@ -292,29 +288,6 @@ jobs:
         uses: ./
         with:
           module: /usr/lib/softhsm/libsofthsm2.so
-      - name: Assert the default names are distinct across legs
-        if: always()
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.run_id }}
-        run: |
-          # Same-run artifact listing lags the upload, and the two legs can start
-          # minutes apart under runner scarcity; poll for about ten minutes.
-          for attempt in $(seq 1 20); do
-            gh api "repos/$REPO/actions/runs/$RUN_ID/artifacts" --paginate --jq '.artifacts[].name' \
-              | grep '^pkcs11-check-matrix-names-' | sort > names.txt || true
-            count=$(wc -l < names.txt)
-            distinct=$(sort -u names.txt | wc -l)
-            if [ "$distinct" -ge 2 ] && [ "$count" -eq "$distinct" ]; then
-              cat names.txt
-              exit 0
-            fi
-            [ "$attempt" = 20 ] || sleep 30
-          done
-          cat names.txt
-          echo "::error::want one distinct default artifact name per leg, got $count name(s), $distinct distinct"
-          exit 1
 
   vectors:
     # First call fetches (or restores) cctv and saves it to the cache; a second call in
@@ -484,6 +457,7 @@ jobs:
 
   # End-to-end runs live in provider-matrix.yml (apt baseline + fork builds).
   reference:
+    needs: matrix-names
     # Report identity end to end: find this run's report through the REST API by identity,
     # download it by run id, and compare against it. Then `baseline: branch`: before a trusted
     # run on the target branch holds this check's report it warns and never gates; after one
@@ -495,6 +469,28 @@ jobs:
       actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Assert the default names are distinct across legs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          # Both uploads finished. Allow for eventual consistency in the listing.
+          for attempt in $(seq 1 20); do
+            gh api "repos/$REPO/actions/runs/$RUN_ID/artifacts" --paginate --jq '.artifacts[].name' \
+              | grep '^pkcs11-check-matrix-names-' | sort > names.txt || true
+            count=$(wc -l < names.txt)
+            distinct=$(sort -u names.txt | wc -l)
+            if [ "$distinct" -ge 2 ] && [ "$count" -eq "$distinct" ]; then
+              cat names.txt
+              exit 0
+            fi
+            [ "$attempt" = 20 ] || sleep 30
+          done
+          cat names.txt
+          echo "::error::want one distinct default artifact name per leg, got $count name(s), $distinct distinct"
+          exit 1
+
       - name: Init token
         uses: ./.github/actions/softhsm-token
       - name: Producer (uploads its report under its identity)

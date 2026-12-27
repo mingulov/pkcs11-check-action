@@ -25,6 +25,34 @@ inputs:
     description: 0-based index into the token-present slots (NOT the provider's slot ID).
     required: false
     default: "0"
+  worker-config:
+    description: TOML target list for independent tokens. Replaces slot and the separate doctor step.
+    required: false
+    default: ""
+  workers:
+    description: Maximum concurrent targets from worker-config. Empty uses the CLI default of one.
+    required: false
+    default: ""
+  shard-plan:
+    description: Restored plan bundle for one planned shard. Requires index, attempt, resource and runtime digest.
+    required: false
+    default: ""
+  shard-index:
+    description: Zero-based shard number in the plan.
+    required: false
+    default: ""
+  shard-attempt-id:
+    description: Unique ID of this execution of the shard.
+    required: false
+    default: ""
+  shard-resource-id:
+    description: Independent resource ID for this shard.
+    required: false
+    default: ""
+  runtime-equivalence-sha256:
+    description: Runtime evidence digest supplied to plan-shards.
+    required: false
+    default: ""
   marker:
     description: Pytest marker expression selecting the run profile, e.g. "smoke" or "not (wycheproof or acvp or cctv or stress or fuzz or slow)". Empty runs the full collection.
     required: false
@@ -58,7 +86,7 @@ inputs:
     required: false
     default: ""
   pkcs11-check-version:
-    description: pkcs11-check version from PyPI, or "latest" (default) to track the newest checks. Pin a version when runs must be reproducible.
+    description: pkcs11-check version from PyPI, "preview" for a pinned upstream snapshot, or "latest" (default) to track the newest checks. Pin a version when runs must be reproducible.
     required: false
     default: "latest"
   python:
@@ -159,6 +187,13 @@ runs:
         P11CA_MARKER: ${{ inputs.marker }}
         P11CA_MATCH: ${{ inputs.match }}
         P11CA_ARGS: ${{ inputs.args }}
+        P11CA_WORKER_CONFIG: ${{ inputs.worker-config }}
+        P11CA_WORKERS: ${{ inputs.workers }}
+        P11CA_SHARD_PLAN: ${{ inputs.shard-plan }}
+        P11CA_SHARD_INDEX: ${{ inputs.shard-index }}
+        P11CA_SHARD_ATTEMPT_ID: ${{ inputs.shard-attempt-id }}
+        P11CA_SHARD_RESOURCE_ID: ${{ inputs.shard-resource-id }}
+        P11CA_RUNTIME_EQUIVALENCE_SHA256: ${{ inputs.runtime-equivalence-sha256 }}
       run: bash "$GITHUB_ACTION_PATH/scripts/prepare.sh"
 
     - name: Pick a Python interpreter
@@ -329,6 +364,7 @@ runs:
 
     - name: Diagnose the setup (doctor)
       id: doctor
+      if: inputs.worker-config == '' && inputs.shard-plan == ''
       shell: bash
       env:
         P11CA_BIN: ${{ steps.install.outputs.bin }}
@@ -348,6 +384,13 @@ runs:
       id: test
       shell: bash
       env:
+        P11CA_WORKER_CONFIG: ${{ inputs.worker-config }}
+        P11CA_WORKERS: ${{ inputs.workers }}
+        P11CA_SHARD_PLAN: ${{ inputs.shard-plan }}
+        P11CA_SHARD_INDEX: ${{ inputs.shard-index }}
+        P11CA_SHARD_ATTEMPT_ID: ${{ inputs.shard-attempt-id }}
+        P11CA_SHARD_RESOURCE_ID: ${{ inputs.shard-resource-id }}
+        P11CA_RUNTIME_EQUIVALENCE_SHA256: ${{ inputs.runtime-equivalence-sha256 }}
         P11CA_BIN: ${{ steps.install.outputs.bin }}
         P11CA_MODULE: ${{ inputs.module }}
         P11CA_SLOT: ${{ inputs.slot }}
@@ -413,6 +456,8 @@ runs:
         P11CA_WORK_DIR: ${{ steps.prepare.outputs.work-dir }}
         P11CA_OUTCOME_INSTALL: ${{ steps.install.outcome }}
         P11CA_OUTCOME_VFETCH: ${{ steps.vfetch.outcome }}
+        P11CA_WORKER_CONFIG: ${{ inputs.worker-config }}
+        P11CA_SHARD_INDEX: ${{ inputs.shard-index }}
         P11CA_OUTCOME_DOCTOR: ${{ steps.doctor.outcome }}
         P11CA_OUTCOME_TEST: ${{ steps.test.outcome }}
         P11CA_EXIT_CODE: ${{ steps.test.outputs.exit-code }}
@@ -435,6 +480,9 @@ runs:
         P11CA_REFERENCE_STATUS: ${{ steps.ref.outputs.status }}
         P11CA_DOCTOR_OUTCOME: ${{ steps.doctor.outcome }}
       run: |
+        if [ -n "$P11CA_WORK_DIR" ] && [ -f "$P11CA_WORK_DIR/identity.txt" ]; then
+          mv "$P11CA_WORK_DIR/identity.txt" "$P11CA_REPORT_DIR/"
+        fi
         py=${P11CA_PY:-$(command -v python3 || command -v python)}
         bash "$GITHUB_ACTION_PATH/scripts/pristine.sh" "$py" "$GITHUB_ACTION_PATH/scripts/report.py" summarize
 

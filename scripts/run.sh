@@ -28,7 +28,12 @@ if [ -n "${P11CA_ARGS-}" ]; then
   read -r -d '' -a extra <<<"$P11CA_ARGS" || true
 fi
 
-common=(--module "${P11CA_MODULE:?P11CA_MODULE is not set}" --slot "${P11CA_SLOT:-0}")
+common=(--module "${P11CA_MODULE:?P11CA_MODULE is not set}")
+if [ -n "${P11CA_WORKER_CONFIG-}" ]; then
+  common+=(--worker-config "$P11CA_WORKER_CONFIG" --workers "${P11CA_WORKERS:-1}")
+else
+  common+=(--slot "${P11CA_SLOT:-0}")
+fi
 
 # junit_supported: true when `<bin> test --help` names --junit-file.
 # The answer is cached per tool (bin path plus 0/1) under RUNNER_TEMP, so a
@@ -88,12 +93,24 @@ case "$mode" in
   test)
     argv=(test "${common[@]}"
       --output json
-      --output-file "$report_dir/results.json"
-      --state-file "$report_dir/.pkcs11-check-isolation-state.json"
-      --policy-file "$report_dir/.pkcs11-check-isolation-policy.json")
+      --output-file "$report_dir/results.json")
+    if [ -n "${P11CA_SHARD_PLAN-}" ]; then
+      # The CLI owns state and policy here and rejects JUnit in planned mode.
+      # plan-shards defaults to file isolation, while test defaults to auto.
+      if ! [[ ${P11CA_ARGS-} =~ (^|[[:space:]])--isolation(=|[[:space:]]|$) ]]; then
+        argv+=(--isolation file)
+      fi
+      argv+=(--shard-plan "$P11CA_SHARD_PLAN" --shard-index "$P11CA_SHARD_INDEX"
+        --shard-attempt-id "$P11CA_SHARD_ATTEMPT_ID"
+        --shard-resource-id "$P11CA_SHARD_RESOURCE_ID"
+        --runtime-equivalence-sha256 "$P11CA_RUNTIME_EQUIVALENCE_SHA256")
+    else
+      argv+=(--state-file "$report_dir/.pkcs11-check-isolation-state.json"
+        --policy-file "$report_dir/.pkcs11-check-isolation-policy.json")
+    fi
     # JUnit rides along when the tool offers it; dry runs print the argv
     # without executing anything, so they never probe.
-    if [ "${P11CA_DRY_RUN-}" != 1 ]; then
+    if [ -z "${P11CA_SHARD_PLAN-}" ] && [ "${P11CA_DRY_RUN-}" != 1 ]; then
       if junit_supported; then
         argv+=(--junit-file "$report_dir/junit.xml")
       else

@@ -119,6 +119,13 @@ Known-answer suites additionally need their vectors via `fetch-data`.
 | `pin` | `1234` | User PIN, set as `P11TEST_PIN` for the doctor and test steps only. `""` uses your job's own `P11TEST_PIN`, if any (none = PIN-less). |
 | `so-pin` | `""` | SO PIN (`P11TEST_SO_PIN`), same scoping. |
 | `slot` | `0` | 0-based index into token-present slots, not the provider's slot ID. |
+| `worker-config` | `""` | TOML target list for independent tokens. Replaces slot and the separate doctor step. |
+| `workers` | `""` | Maximum concurrent targets from worker-config. Empty uses the CLI default of one. |
+| `shard-plan` | `""` | Restored plan bundle for one planned shard. Requires index, attempt, resource and runtime digest. |
+| `shard-index` | `""` | Zero-based shard number in the plan. |
+| `shard-attempt-id` | `""` | Unique ID of this execution of the shard. |
+| `shard-resource-id` | `""` | Independent resource ID for this shard. |
+| `runtime-equivalence-sha256` | `""` | Runtime evidence digest supplied to plan-shards. |
 | `marker` | `smoke` | Marker expression selecting the profile, e.g. `not (wycheproof or acvp or cctv or stress or fuzz or slow)`. `""` runs everything. |
 | `match` | `""` | Test-name expression (`-k`), e.g. `test_encrypt or test_sign`. |
 | `fetch-data` | `""` | Vector sources, separated by spaces or commas (`wycheproof cctv`), or `all`. |
@@ -127,7 +134,7 @@ Known-answer suites additionally need their vectors via `fetch-data`.
 | `fail-on-findings` | `auto` | `auto` (default): crashes, timeouts and lost evidence fail; findings fail only as regressions against a baseline. `true`: any finding fails. `false`: findings never fail. Setup and usage errors always fail. |
 | `upload-artifacts` | `true` | `true` or `false`. |
 | `artifact-name` | `""` | Empty: a name unique per job, matrix leg and invocation. |
-| `pkcs11-check-version` | `latest` | A PyPI version such as `0.3.5` (the minimum supported), or `latest` for the newest `0.x` below `1.0`. Pin it for reproducible runs and when gating on a baseline. |
+| `pkcs11-check-version` | `latest` | A PyPI version such as `0.3.5` (the minimum supported), `preview` for the pinned snapshot below, or `latest` for the newest `0.x` below `1.0`. Pin it for reproducible runs and when gating on a baseline. |
 | `python` | `""` | Path to a Python 3.12+ interpreter for the tool venv. Empty picks one automatically (see Where it runs). |
 | `cache` | `true` | Cache the tool venv across jobs. `false` still reuses it between calls in the same job. |
 
@@ -143,6 +150,77 @@ What the action guarantees about your job:
   downloads ignore `LD_LIBRARY_PATH`, `DYLD_LIBRARY_PATH`, `OPENSSL_CONF`, `OPENSSL_MODULES`,
   `PYTHONPATH` and `PYTHONHOME` so they cannot break HTTPS; proxy and CA-bundle variables are
   kept.
+
+### Workers and planned shards
+
+For the upcoming 0.5.0 CLI, `pkcs11-check-version: preview` installs
+[upstream 4aeb6824](https://github.com/mingulov/pkcs11-check/commit/4aeb6824db15bd0cce41367cbb3ecfca929b02cf)
+from GitHub. This snapshot reports 0.4.1. Pin the action revision as well
+when reproducing a run. Once 0.5.0 is published, use `"0.5.0"` for a release pin.
+Ordinary calls still use the latest compatible PyPI release.
+
+Use one independent disposable token per worker. For example, prepare two
+SoftHSM stores on the runner and point `workers.toml` at their configurations.
+
+```toml
+[[worker]]
+id = "a"
+slot = 0
+env = { SOFTHSM2_CONF = "/lab/a.conf" }
+
+[[worker]]
+id = "b"
+slot = 0
+env = { SOFTHSM2_CONF = "/lab/b.conf" }
+```
+
+With a common PIN, the normal `pin` input applies. For different PINs use
+`pin_env` in each entry and supply the named variables from secrets.
+Keep the TOML outside the report. The CLI checks the targets itself, so
+the action omits its default slot and skips the separate doctor invocation.
+
+```yaml
+- uses: mingulov/pkcs11-check-action@v1
+  with:
+    module: /usr/lib/softhsm/libsofthsm2.so
+    pkcs11-check-version: preview
+    worker-config: workers.toml
+    workers: "2"
+    args: --isolation file
+```
+
+To distribute the same selection across jobs, run `plan-shards` once.
+Restore the plan and the exact prepared corpus in every job. The following
+step assumes a smoke plan, file isolation, a zero-based matrix and an
+independent pair of stores per job. Omit the two worker inputs for a
+single token. Use the same CLI revision for planning, execution and merge.
+
+```yaml
+- uses: mingulov/pkcs11-check-action@v1
+  env:
+    PKCS11_CHECK_DATA_DIR: ${{ github.workspace }}/corpus
+  with:
+    module: /usr/lib/softhsm/libsofthsm2.so
+    pkcs11-check-version: preview
+    marker: smoke
+    worker-config: workers.toml
+    workers: "2"
+    shard-plan: plan-bundle
+    shard-index: ${{ matrix.shard }}
+    shard-attempt-id: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
+    shard-resource-id: store-pair-${{ matrix.shard }}
+    runtime-equivalence-sha256: ${{ needs.plan.outputs.runtime_digest }}
+    artifact-name: shard-attempt-${{ matrix.shard }}
+```
+
+Match the plan's selection (`marker: ""` for the whole suite), isolation
+(default `file` for shards) and runtime evidence. Leave `fetch-data` empty.
+The CLI owns the attempt directory and rejects JUnit in planned mode.
+Download the attempt artifacts into separate directories even on failure,
+then use `pkcs11-check merge-shards --plan plan-bundle attempts/* --output merged`.
+Check its exit code and completeness. The action runs one attempt per call.
+`rollup` summarizes verdicts and cannot validate shard receipts. See the
+[upstream CI contract](https://github.com/mingulov/pkcs11-check/blob/main/docs/ci-sharding.md).
 
 ## Outputs and report files
 
@@ -196,7 +274,7 @@ pkcs11-check supports `--junit-file` (see below).
       "$REPORT_DIR/report.jsonl" | sort -u
 ```
 
-When the installed pkcs11-check supports `--junit-file`, the run also writes
+Outside planned shards, when the installed pkcs11-check supports `--junit-file`, the run also writes
 `junit.xml` into the report directory — it uploads with the artifact — and exposes
 its path as `junit-file` (empty on older tools such as 0.3.5, so gate any reporter
 step on it):
@@ -547,8 +625,6 @@ under the key can recompute the record to match a tampered tree.
 |---|---|
 | [#128](https://github.com/mingulov/pkcs11-check/issues/128) disabled-file node ids | Caveat above removed |
 | [#132](https://github.com/mingulov/pkcs11-check/issues/132) fetch freshness, retry, JSON status | The action's own freshness check and retry go away |
-| [#133](https://github.com/mingulov/pkcs11-check/issues/133) native sharding | `shards` / `shard-index` inputs and a merge sub-action |
-| [#134](https://github.com/mingulov/pkcs11-check/issues/134) JUnit alongside JSON | JUnit XML in the report for test-report integrations |
 | [#138](https://github.com/mingulov/pkcs11-check/issues/138) provider and platform identity in `results.json` | Identity and summaries name the provider and its version, not only the module path |
 | [#139](https://github.com/mingulov/pkcs11-check/issues/139) `compare-results` JSON | Regressions decided from data, the new failures listed in the summary |
 | [#140](https://github.com/mingulov/pkcs11-check/issues/140) expected-failures list | A reviewed known-gaps file as an alternative to a baseline |
@@ -610,8 +686,8 @@ deprecations warn for at least one minor release. `v1` moves to each `v1.x.y`.
   `pkcs11-check-version: "1.0.0"`) instead of a surprise. An explicit pin above the cap is
   always allowed.
 - **Early warning.** A weekly [canary](.github/workflows/tool-canary.yml) runs this action
-  against pkcs11-check `main`, so a tool change that needs an action change is caught before
-  the tool is released.
+  against pkcs11-check `main` and the pinned preview. Changes to the action and its scripts
+  also trigger the canary on pull requests.
 - **Private package index.** pip honours `PIP_INDEX_URL`, `PIP_EXTRA_INDEX_URL`,
   `PIP_FIND_LINKS` and the usual proxy and CA variables from your job's environment, so the
   tool can come from a mirror or a local wheel (`pkcs11-check-version` then names that build).
