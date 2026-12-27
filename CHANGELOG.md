@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add a Docker/QEMU example comparing four SoftHSM2 operations on native
+  x86-64 and emulated IBM POWER (ppc64le) with prebuilt packages.
+
 - Support independent worker targets and one planned shard per invocation,
   including multiple workers within a shard. The CLI owns target preflight
   and shard receipts. Planned shards omit JUnit.

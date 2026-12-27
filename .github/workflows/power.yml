@@ -1,0 +1,70 @@
+name: SoftHSM2 on IBM POWER
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/power.yml
+      - examples/power.sh
+
+permissions:
+  contents: read
+
+jobs:
+  interop:
+    name: Compare x86-64 and emulated ppc64le
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: ppc64le
+      - name: Select the same four interoperability tests on both architectures
+        id: selection
+        run: bash examples/power.sh --selection >> "$GITHUB_OUTPUT"
+      - name: Create the native token
+        uses: ./.github/actions/softhsm-token
+        id: token
+      - name: Run the action on x86-64
+        id: native
+        uses: ./
+        with:
+          module: ${{ steps.token.outputs.module }}
+          pkcs11-check-version: ${{ steps.selection.outputs.version }}
+          marker: interop
+          match: ${{ steps.selection.outputs.match }}
+          fail-on-findings: true
+          artifact-name: interop-x86-64
+
+      - name: Run the same selection in Docker under QEMU
+        run: bash examples/power.sh "$RUNNER_TEMP/power"
+      - name: Save the POWER report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: interop-ppc64le
+          path: ${{ runner.temp }}/power
+          if-no-files-found: warn
+      - name: Require all four checks on both platforms
+        env:
+          NATIVE: ${{ steps.native.outputs.report-dir }}
+        run: |
+          echo '### SoftHSM2 interoperability' >> "$GITHUB_STEP_SUMMARY"
+          for arch in x86-64 ppc64le; do
+            dir="$NATIVE"
+            if [ "$arch" = ppc64le ]; then dir="$RUNNER_TEMP/power"; fi
+            jq -e '.summary | .total == 4 and .passed == 4 and .incomplete == false' "$dir/results.json"
+            echo "#### $arch" >> "$GITHUB_STEP_SUMMARY"
+            jq -r 'select(."$report_type" == "TestReport" and .when == "call" and .outcome == "passed")
+              | "- " + (.nodeid | split("::") | last)' "$dir/report.jsonl" | sort | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+      - name: Compare POWER against x86-64
+        uses: ./compare
+        with:
+          pkcs11-check-version: ${{ steps.selection.outputs.version }}
+          baseline: ${{ steps.native.outputs.report-dir }}
+          current: ${{ runner.temp }}/power
+          fail-on-regressions: true
