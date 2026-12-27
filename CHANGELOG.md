@@ -7,8 +7,9 @@
   and shard receipts. Planned shards omit JUnit.
 - Add an opt-in `preview` snapshot of pkcs11-check for pre-release testing.
   Keep the existing PyPI default and test worker runs against preview and main.
-- Check artifact names after both matrix jobs finish. Pin the Rust setup
-  action for the Kryoptic CI build independently of the stable toolchain.
+- Check artifact names after both matrix jobs finish. Use packaged
+  SoftHSM2 and Kryoptic on pull requests and scheduled runs. Remove source
+  builds of provider forks and OpenSSL from CI.
 
 ## v1.1.0 (2026-12-06)
 

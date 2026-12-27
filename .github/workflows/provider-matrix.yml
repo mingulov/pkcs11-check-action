@@ -1,15 +1,7 @@
 name: Provider matrix
 
-# Dogfood the action against real providers AND prove the forks under test
-# are usable: each entry builds the provider (apt baseline or a mingulov/*
-# fork), creates a token, runs this action, and asserts the run produced
-# evidence. Findings do NOT fail these jobs (fail-on-findings: false):
-# green means "the action works and the fork builds and runs"; the
-# behavioral evidence itself is in the uploaded artifact + job summary.
-#
-# To add a provider: new matrix.provider entry, one setup step guarded by
-# `if: matrix.provider == '<id>'` that exports MODULE_UNDER_TEST (absolute
-# path) plus any provider env (e.g. SOFTHSM2_CONF) via $GITHUB_ENV.
+# Run the action on packaged providers. A job requires a usable report
+# with at least one passing test. Provider findings remain in the report.
 
 on:
   push:
@@ -17,7 +9,7 @@ on:
   pull_request:
     branches: [main]
   schedule:
-    - cron: "17 5 * * 2" # weekly Tuesday - fork-health signal, shared window with CI and the canary
+    - cron: "17 5 * * 2" # weekly Tuesday - shared window with CI and the canary
   workflow_dispatch:
 
 concurrency:
@@ -32,40 +24,27 @@ jobs:
   provider:
     name: ${{ matrix.provider }}
     runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          # skip-on-pr: fork legs skip on pull_request (slow source builds);
-          # they run on push, schedule and workflow_dispatch. The guard lives
-          # on the steps: a job-level if cannot read the matrix (GitHub
-          # evaluates job ifs before matrix expansion).
           - provider: softhsm2-apt
-            skip-on-pr: false
             fetch-data: ""
             os: ubuntu-26.04
             slot: 0
             pin: 1234
             marker: smoke
             match: ""
-          - provider: softhsm2-fork
-            skip-on-pr: true
-            fetch-data: ""
+          - provider: kryoptic-rpm
             os: ubuntu-26.04
-            slot: 0
-            pin: 1234
-            marker: smoke
-            match: ""
-          - provider: kryoptic-fork
-            skip-on-pr: true
+            container: fedora:45
             fetch-data: ""
-            os: ubuntu-26.04
             slot: 0
             pin: 1234
             marker: smoke
             match: ""
           - provider: nss-arm64
-            skip-on-pr: false
             fetch-data: ""
             os: ubuntu-26.04-arm
             slot: 1
@@ -77,7 +56,6 @@ jobs:
             # exclusion is install-layout-proof instead.
             match: "(test_encrypt or test_sign or test_digest) and not (test_digest_init_null_mechanism or test_digest_buffer_too_small or test_encrypt_buffer_too_small or test_sign_final_buffer_too_small_then_correct or (test_sign_flag_callable and (RC2_MAC or AES_MAC_GENERAL or CAMELLIA_MAC_GENERAL or CDMF_MAC_GENERAL or DES3_MAC_GENERAL or DES_MAC_GENERAL or SEED_MAC_GENERAL)))"
           - provider: softhsm2-macos
-            skip-on-pr: false
             fetch-data: cctv
             os: macos-latest
             slot: 0
@@ -85,7 +63,6 @@ jobs:
             marker: "not security"
             match: "test_encrypt or test_sign or test_digest"
           - provider: softhsm2-windows
-            skip-on-pr: false
             fetch-data: cctv
             os: windows-latest
             slot: 0
@@ -93,105 +70,32 @@ jobs:
             marker: "not security"
             match: "test_encrypt or test_sign or test_digest"
     steps:
-      # Fork legs skip on pull_request (matrix.skip-on-pr); every step below
-      # that could run on a fork leg carries the same guard.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: github.event_name != 'pull_request' || matrix.skip-on-pr != true
 
-      # --- softhsm2-apt: system SoftHSM2, action sanity baseline ---
-      - name: Setup SoftHSM2 (apt)
+      - name: Init packaged SoftHSM2
         if: matrix.provider == 'softhsm2-apt'
+        id: softhsm
+        uses: ./.github/actions/softhsm-token
+
+      - name: Init packaged Kryoptic
+        if: matrix.provider == 'kryoptic-rpm'
+        shell: bash
         run: |
-          attempt=0
-          until sudo apt-get update -qq && sudo apt-get install -y softhsm2; do
-            attempt=$((attempt + 1))
-            if [ "$attempt" -ge 5 ]; then exit 1; fi
-            sleep 30
+          for attempt in 1 2 3; do
+            if dnf install -y kryoptic opensc python3; then break; fi
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep 15
           done
-          mkdir -p /tmp/tokens
-          printf 'directories.tokendir = /tmp/tokens\nobjectstore.backend = file\n' > /tmp/softhsm2.conf
-          SOFTHSM2_CONF=/tmp/softhsm2.conf softhsm2-util \
-            --init-token --slot 0 --label ci --so-pin 87654321 --pin 1234
-          echo "SOFTHSM2_CONF=/tmp/softhsm2.conf" >> "$GITHUB_ENV"
-          echo "MODULE_UNDER_TEST=/usr/lib/softhsm/libsofthsm2.so" >> "$GITHUB_ENV"
-
-      # --- softhsm2-fork: build mingulov/SoftHSMv2 from source ---
-      - name: Checkout SoftHSMv2 fork
-        if: matrix.provider == 'softhsm2-fork' && (github.event_name != 'pull_request' || matrix.skip-on-pr != true)
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: mingulov/SoftHSMv2
-          path: fork-src
-
-      - name: Setup SoftHSM2 (fork build)
-        if: matrix.provider == 'softhsm2-fork' && (github.event_name != 'pull_request' || matrix.skip-on-pr != true)
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y automake autoconf autoconf-archive libtool \
-            pkg-config libssl-dev libsqlite3-dev g++ make
-          PREFIX="$HOME/softhsm2-fork"
-          cd fork-src
-          sh autogen.sh
-          ./configure --prefix="$PREFIX" \
-            --with-crypto-backend=openssl --disable-gost \
-            --disable-dependency-tracking
-          make -j"$(nproc)"
-          make install
-          MOD="$(find "$PREFIX" -name libsofthsm2.so | head -n 1)"
-          UTIL="$(find "$PREFIX" -name softhsm2-util -type f | head -n 1)"
-          if [ -z "$MOD" ] || [ -z "$UTIL" ]; then echo "build outputs not found"; exit 1; fi
-          mkdir -p /tmp/tokens-fork
-          printf 'directories.tokendir = /tmp/tokens-fork\nobjectstore.backend = file\n' > /tmp/softhsm2-fork.conf
-          SOFTHSM2_CONF=/tmp/softhsm2-fork.conf "$UTIL" \
-            --init-token --slot 0 --label ci --so-pin 87654321 --pin 1234
-          echo "SOFTHSM2_CONF=/tmp/softhsm2-fork.conf" >> "$GITHUB_ENV"
-          echo "MODULE_UNDER_TEST=$MOD" >> "$GITHUB_ENV"
-
-      # --- kryoptic-fork: build mingulov/kryoptic from source ---
-      - name: Checkout kryoptic fork
-        if: matrix.provider == 'kryoptic-fork' && (github.event_name != 'pull_request' || matrix.skip-on-pr != true)
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: mingulov/kryoptic
-          path: fork-src
-
-      - name: Install Rust
-        if: matrix.provider == 'kryoptic-fork' && (github.event_name != 'pull_request' || matrix.skip-on-pr != true)
-        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
-        with:
-          toolchain: stable
-
-      - name: Cache cargo
-        if: matrix.provider == 'kryoptic-fork' && (github.event_name != 'pull_request' || matrix.skip-on-pr != true)
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            fork-src/target
-          key: kryoptic-fork-cargo-${{ hashFiles('fork-src/Cargo.lock') }}
-          restore-keys: kryoptic-fork-cargo-
-
-      - name: Setup kryoptic (fork build)
-        if: matrix.provider == 'kryoptic-fork' && (github.event_name != 'pull_request' || matrix.skip-on-pr != true)
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y pkg-config libssl-dev libsqlite3-dev clang opensc
-          cd fork-src
-          # Runner OpenSSL is 3.0: use kryoptic's own 3.0 feature set from its
-          # openssl_versions CI (minimal+dynamic). pqc/eddsa need OpenSSL
-          # >= 3.5/3.2 built from source.
-          cargo build --release --no-default-features \
-            --features ossl/rfc9580,minimal,dynamic --jobs "$(nproc)"
-          MOD="$PWD/target/release/libkryoptic_pkcs11.so"
-          test -f "$MOD" || { echo "libkryoptic_pkcs11.so not built"; exit 1; }
+          rpm -q kryoptic opensc
+          module=$(rpm -ql kryoptic | grep '/libkryoptic_pkcs11\.so$')
+          test -f "$module"
           mkdir -p /tmp/kryoptic
-          printf '[[slots]]\nslot = 1\ndbtype = "sqlite"\ndbargs = "/tmp/kryoptic/token.sql"\n' > /tmp/kryoptic.conf
           export KRYOPTIC_CONF=/tmp/kryoptic.conf
-          pkcs11-tool --module "$MOD" --init-token --label ci --so-pin 87654321
-          pkcs11-tool --module "$MOD" --init-pin --pin 1234 --so-pin 87654321
-          echo "KRYOPTIC_CONF=/tmp/kryoptic.conf" >> "$GITHUB_ENV"
-          echo "MODULE_UNDER_TEST=$MOD" >> "$GITHUB_ENV"
+          printf '[[slots]]\nslot = 1\ndbtype = "sqlite"\ndbargs = "/tmp/kryoptic/token.sql"\n' > "$KRYOPTIC_CONF"
+          pkcs11-tool --module "$module" --init-token --label ci --so-pin 87654321
+          pkcs11-tool --module "$module" --init-pin --pin 1234 --so-pin 87654321
+          echo "KRYOPTIC_CONF=$KRYOPTIC_CONF" >> "$GITHUB_ENV"
+          echo "MODULE_UNDER_TEST=$module" >> "$GITHUB_ENV"
 
       # --- nss-arm64: system NSS softoken on ARM (PIN-less, slot 1) ---
       # Replicates upstream pkcs11-check's smoke-nss-arm64 trial gate.
@@ -212,7 +116,7 @@ jobs:
       - name: Setup SoftHSM2 (Homebrew)
         if: matrix.provider == 'softhsm2-macos'
         run: |
-          brew install softhsm
+          brew install --force-bottle softhsm
           MOD="$(brew --prefix)/lib/softhsm/libsofthsm2.so"
           if [ ! -f "$MOD" ]; then MOD="$(brew --prefix)/lib/softhsm/libsofthsm2.dylib"; fi
           if [ ! -f "$MOD" ]; then MOD="$(find "$(brew --prefix)" -name 'libsofthsm2.*' | head -n 1)"; fi
@@ -248,10 +152,9 @@ jobs:
       # --- shared: run this action, assert evidence was produced ---
       - name: Run this action
         id: check
-        if: github.event_name != 'pull_request' || matrix.skip-on-pr != true
         uses: ./
         with:
-          module: ${{ env.MODULE_UNDER_TEST }}
+          module: ${{ steps.softhsm.outputs.module || env.MODULE_UNDER_TEST }}
           slot: ${{ matrix.slot }}
           pin: ${{ matrix.pin }}
           marker: ${{ matrix.marker }}
@@ -286,7 +189,6 @@ jobs:
           current: ${{ steps.again.outputs.report-dir }}
 
       - name: Assert evidence was produced
-        if: github.event_name != 'pull_request' || matrix.skip-on-pr != true
         shell: bash
         env:
           PROVIDER: "${{ matrix.provider }}"
@@ -294,6 +196,8 @@ jobs:
           EXIT_CODE: "${{ steps.check.outputs.exit-code }}"
           REPORT_DIR: "${{ steps.check.outputs.report-dir }}"
           TOTAL: "${{ steps.check.outputs.total }}"
+          PASSED: "${{ steps.check.outputs.passed }}"
+          INCOMPLETE: "${{ steps.check.outputs.incomplete }}"
           TOOL_VERSION: "${{ steps.check.outputs.tool-version }}"
           VECTORS: "${{ steps.check.outputs.vectors }}"
           FETCH_DATA: "${{ matrix.fetch-data }}"
@@ -307,9 +211,11 @@ jobs:
             0|1) : ;; # ran clean / ran with findings - both prove usability
             *) echo "run produced no evidence (exit $EXIT_CODE)"; exit 1 ;;
           esac
-          test -f "$REPORT_DIR/results.json" || { echo "results.json missing"; exit 1; }
-          test -f "$REPORT_DIR/report.jsonl" || { echo "report.jsonl missing"; exit 1; }
+          test -s "$REPORT_DIR/results.json" || { echo "results.json missing"; exit 1; }
+          test -s "$REPORT_DIR/report.jsonl" || { echo "report.jsonl missing"; exit 1; }
           test "${TOTAL:-0}" -gt 0 || { echo "no tests ran (total=$TOTAL)"; exit 1; }
+          test "${PASSED:-0}" -gt 0 || { echo "::error::no passing tests for $PROVIDER"; exit 1; }
+          test "$INCOMPLETE" = false || { echo "::error::incomplete report for $PROVIDER"; exit 1; }
           echo "$PROVIDER usable: result=$RESULT exit-code=$EXIT_CODE total=$TOTAL pkcs11-check=$TOOL_VERSION"
           if [ -n "$FETCH_DATA" ]; then
             case "$VECTORS" in

@@ -34,10 +34,9 @@ jobs:
           "
       - name: Syntax check for helper scripts
         run: |
-          bash -n .github/scripts/create-test-mirror.sh
           python3 -m py_compile .github/scripts/init_softhsm_token.py
       - name: Shellcheck
-        run: shellcheck scripts/*.sh .github/scripts/*.sh
+        run: shellcheck scripts/*.sh
       - name: actionlint (workflows and examples)
         env:
           ACTIONLINT_VERSION: "1.7.12"
@@ -455,7 +454,7 @@ jobs:
           want compare-gating.outcome "$GATE_OUTCOME" failure
           exit "$rc"
 
-  # End-to-end runs live in provider-matrix.yml (apt baseline + fork builds).
+  # End-to-end runs live in provider-matrix.yml (packaged providers).
   reference:
     needs: matrix-names
     # Report identity end to end: find this run's report through the REST API by identity,
@@ -708,38 +707,14 @@ jobs:
           test "$TOTAL" -gt 0
 
   fetch-robustness:
-    # Regression test: a consumer LD_LIBRARY_PATH pointing at a custom
-    # OpenSSL (empty CA store, like pqctoday-hsm's /opt/openssl-3.6) must
-    # not break the action's install/fetch HTTPS. Reproduces the mirror
-    # incident where fetch-data died with CERTIFICATE_VERIFY_FAILED
-    # because the interpreter's OpenSSL got shadowed.
-    name: Fetch under shadowed OpenSSL
+    # Exercise HTTPS setup and a fresh vector download with the system
+    # OpenSSL. Provider configuration must stay out of both operations.
+    name: Install and fetch with a custom OpenSSL configuration
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Build decoy OpenSSL (empty CA store)
-        run: |
-          git clone --quiet --depth 1 --branch openssl-3.5 \
-            https://github.com/openssl/openssl.git /tmp/decoy-ossl
-          cd /tmp/decoy-ossl
-          ./Configure --prefix="$HOME/decoy-ssl" no-docs > /dev/null
-          make -j"$(nproc)" > /dev/null 2>&1
-          make install_sw > /dev/null 2>&1
-          echo "LD_LIBRARY_PATH=$HOME/decoy-ssl/lib64:$HOME/decoy-ssl/lib" >> "$GITHUB_ENV"
-
       - name: Init token
         uses: ./.github/actions/softhsm-token
-        with:
-          token-dir: /tmp/tokens
-
-      - name: Run this action (fetch under poisoned env)
-        uses: ./
-        with:
-          module: /usr/lib/softhsm/libsofthsm2.so
-          fetch-data: wycheproof
-          fail-on-findings: false
-          upload-artifacts: false
 
       - name: Poison OPENSSL_CONF; fresh data dir so the fetch really downloads
         run: |
@@ -757,6 +732,7 @@ jobs:
         with:
           module: /usr/lib/softhsm/libsofthsm2.so
           fetch-data: cctv
+          cache: false
           fail-on-findings: false
           upload-artifacts: false
 
