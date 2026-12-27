@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Remove macOS runners from repository CI to avoid queue delays. The action
+  still supports macOS.
+
 - Add a Docker/QEMU example comparing four SoftHSM2 operations on native
   x86-64 and emulated IBM POWER (ppc64le) with prebuilt packages.
 

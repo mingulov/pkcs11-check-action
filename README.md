@@ -686,7 +686,6 @@ reported separately and can appear in a green job.
 | `softhsm2-apt` | Baseline on system SoftHSM2 |
 | `kryoptic-rpm` | Fedora 45 Kryoptic RPM with a disposable SQLite token |
 | `nss-arm64` | NSS softoken on `ubuntu-26.04-arm` (PIN-less, slot 1, crashers excluded with `match`) |
-| `softhsm2-macos` | Homebrew SoftHSM2 on `macos-latest` |
 | `softhsm2-windows` | Portable SoftHSM2 2.5.0 on `windows-latest` (pinned SHA-256, ctypes token init) |
 
 A final `rollup` job combines the legs' `matrix-*` artifacts into one verdict table

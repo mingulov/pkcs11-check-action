@@ -15,7 +15,7 @@ Every change to the shipped action (`action.yml`, `compare/`, `attach/`,
   with `$`, quotes, backticks or spaces arrives verbatim.
 - **Bash 3.2.** The composite steps run under `/bin/bash` on macOS, so shell
   code must avoid Bash 4 features (associative arrays, `mapfile`, ...).
-  `shellcheck` covers the syntax; the macOS CI leg covers the rest.
+  To check locally on macOS, run `P11CA_TEST_BASH=/bin/bash pytest -q tests/test_shell.py`.
 - **Stdlib-only Python.** `scripts/*.py` import only the standard library, so
   the action installs nothing extra into its venv.
 - **SHA pins.** Every third-party action this repo runs is pinned to a full

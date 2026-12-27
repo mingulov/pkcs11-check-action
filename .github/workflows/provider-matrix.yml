@@ -55,13 +55,6 @@ jobs:
             # so repo-relative entries silently match nothing. -k test-name
             # exclusion is install-layout-proof instead.
             match: "(test_encrypt or test_sign or test_digest) and not (test_digest_init_null_mechanism or test_digest_buffer_too_small or test_encrypt_buffer_too_small or test_sign_final_buffer_too_small_then_correct or (test_sign_flag_callable and (RC2_MAC or AES_MAC_GENERAL or CAMELLIA_MAC_GENERAL or CDMF_MAC_GENERAL or DES3_MAC_GENERAL or DES_MAC_GENERAL or SEED_MAC_GENERAL)))"
-          - provider: softhsm2-macos
-            fetch-data: cctv
-            os: macos-latest
-            slot: 0
-            pin: 1234
-            marker: "not security"
-            match: "test_encrypt or test_sign or test_digest"
           - provider: softhsm2-windows
             fetch-data: cctv
             os: windows-latest
@@ -112,22 +105,6 @@ jobs:
           test -n "$MOD" || { echo "libsoftokn3.so not found"; exit 1; }
           echo "MODULE_UNDER_TEST=$MOD" >> "$GITHUB_ENV"
 
-      # --- softhsm2-macos: Homebrew SoftHSM2 (recipe mirrors upstream meta-macos) ---
-      - name: Setup SoftHSM2 (Homebrew)
-        if: matrix.provider == 'softhsm2-macos'
-        run: |
-          brew install --force-bottle softhsm
-          MOD="$(brew --prefix)/lib/softhsm/libsofthsm2.so"
-          if [ ! -f "$MOD" ]; then MOD="$(brew --prefix)/lib/softhsm/libsofthsm2.dylib"; fi
-          if [ ! -f "$MOD" ]; then MOD="$(find "$(brew --prefix)" -name 'libsofthsm2.*' | head -n 1)"; fi
-          if [ -z "$MOD" ] || [ ! -f "$MOD" ]; then echo "libsofthsm2 not found"; exit 1; fi
-          CONF="$PWD/softhsm2.conf"
-          mkdir -p "$PWD/tokens"
-          printf 'directories.tokendir = %s/tokens\nobjectstore.backend = file\nlog.level = ERROR\n' "$PWD" > "$CONF"
-          SOFTHSM2_CONF="$CONF" softhsm2-util --init-token --slot 0 --label ci --so-pin 87654321 --pin 1234
-          echo "MODULE_UNDER_TEST=$MOD" >> "$GITHUB_ENV"
-          echo "SOFTHSM2_CONF=$CONF" >> "$GITHUB_ENV"
-
       # --- softhsm2-windows: disig portable zip (recipe mirrors upstream smoke-windows) ---
       - name: Setup SoftHSM2 (Windows portable)
         if: matrix.provider == 'softhsm2-windows'
@@ -163,11 +140,11 @@ jobs:
           fail-on-findings: false
           artifact-name: matrix-${{ matrix.provider }}
 
-      # macOS and Windows: also the baseline path and the compare sub-action, on the same
+      # Windows: also the baseline path and the compare sub-action, on the same
       # provider (a second identical run must show no regressions against the first).
       - name: Run again with the first report as baseline
         id: again
-        if: runner.os != 'Linux'
+        if: runner.os == 'Windows'
         uses: ./
         with:
           module: ${{ env.MODULE_UNDER_TEST }}
@@ -182,7 +159,7 @@ jobs:
 
       - name: Compare the two runs (compare sub-action)
         id: parity
-        if: runner.os != 'Linux'
+        if: runner.os == 'Windows'
         uses: ./compare
         with:
           baseline: ${{ steps.check.outputs.report-dir }}
@@ -246,7 +223,7 @@ jobs:
         id: rollup
         with:
           # Matrix legs upload matrix-<provider>, plus matrix-<provider>-again
-          # for the non-Linux second runs: one pattern covers both.
+          # for the second Windows run: one pattern covers both.
           pattern: matrix-*
 
       # Legs run with fail-on-findings: false, so a failure outside the
