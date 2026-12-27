@@ -80,6 +80,7 @@ for a minimal variant without a baseline.
 | Hardware HSM on a self-hosted runner | [self-hosted-hsm.yml](examples/self-hosted-hsm.yml) |
 | Network HSM (NetHSM in a service container) | [network-hsm.yml](examples/network-hsm.yml) |
 | PIN-less provider (NSS softoken) | [pinless-nss.yml](examples/pinless-nss.yml) |
+| Compare native x86-64 with IBM POWER under QEMU | [POWER demo](#softhsm2-on-ibm-power) |
 | Linux, macOS and Windows | [multi-os.yml](examples/multi-os.yml) |
 | Compare two installed provider versions on one test runner | [provider-upgrade.yml](examples/provider-upgrade.yml) |
 | Post-quantum mechanisms (PKCS#11 3.2 PQC) | [pqc.yml](examples/pqc.yml) |
@@ -645,6 +646,33 @@ modified.
 Override with `python: /usr/bin/python3` (it must run and report 3.12+).
 On a `container:` job without a new-enough system Python, either install
 `python3` from the distro or let the uv fallback handle it.
+
+## SoftHSM2 on IBM POWER
+
+Run [SoftHSM2 on IBM POWER](.github/workflows/power.yml) from the Actions
+tab or run the POWER half locally from the repository root with Docker
+and QEMU binfmt support for `linux/ppc64le`. Choose a new output directory.
+
+```bash
+bash examples/power.sh ./power-report
+```
+
+The workflow runs this action on x86-64. In Docker, QEMU runs the
+action's [doctor and test script](scripts/run.sh) with Debian's POWER
+Python, SoftHSM2 and psutil. The remaining packages come from binary
+wheels. Both runs use pkcs11-check 0.3.5 and independent disposable tokens.
+
+| Operation | What the test checks |
+|---|---|
+| RSA-PSS and ECDSA P-256 | SoftHSM2 signs and Python cryptography verifies |
+| AES-GCM | SoftHSM2 encrypts and cryptography decrypts and checks the tag |
+| HMAC-SHA256 | Both implementations compute the same MAC |
+
+All four tests must pass on both platforms before `compare` compares the
+reports. Download `interop-x86-64` and `interop-ppc64le` for the results.
+The POWER report includes `platform.txt` with the architecture and library
+versions. This exercises the emulated Linux userspace. It does not measure
+real POWER performance or hardware acceleration.
 
 ## Provider matrix (this repo's own CI)
 
