@@ -26,7 +26,7 @@ sys.path.insert(0, str(SCRIPTS))
 def shell_under_test() -> str:
     """Interpreter the shell tests run scripts under.
 
-    P11CA_TEST_BASH overrides the default so CI can run the same tests
+    P11CA_TEST_BASH overrides the default to run the same tests locally
     under macOS /bin/bash 3.2.
     """
     return os.environ.get("P11CA_TEST_BASH", "bash")

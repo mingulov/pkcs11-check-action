@@ -127,22 +127,21 @@ def _assert_comparison(cond, lhs, op, rhs):
     )
 
 
-def test_matrix_non_linux_legs_exercise_vectors_baseline_and_compare():
+def test_matrix_windows_leg_exercises_vectors_baseline_and_compare():
     doc = _load("provider-matrix.yml")
     legs = {
         leg["provider"]: leg for leg in doc["jobs"]["provider"]["strategy"]["matrix"]["include"]
     }
-    assert legs["softhsm2-macos"]["fetch-data"] == "cctv"
     assert legs["softhsm2-windows"]["fetch-data"] == "cctv"
     steps = doc["jobs"]["provider"]["steps"]
     check = next(s for s in steps if s.get("id") == "check")
     assert check["with"]["fetch-data"] == "${{ matrix.fetch-data }}"
     again = next(s for s in steps if s.get("id") == "again")
-    _assert_comparison(again["if"], "runner.os", "!=", "Linux")
+    _assert_comparison(again["if"], "runner.os", "==", "Windows")
     assert again["with"]["baseline"] == "${{ steps.check.outputs.report-dir }}"
     parity = next(s for s in steps if s.get("id") == "parity")
     assert parity["uses"] == "./compare"
-    _assert_comparison(parity["if"], "runner.os", "!=", "Linux")
+    _assert_comparison(parity["if"], "runner.os", "==", "Windows")
 
 
 def _is_own_branch_baseline(value):
@@ -908,7 +907,7 @@ def test_provider_matrix_rollup_job():
     (roll,) = [s for s in steps if s.get("uses") == "./rollup"]
     pattern = roll["with"]["pattern"]
     assert fnmatch.fnmatch("matrix-softhsm2-apt", pattern)
-    assert fnmatch.fnmatch("matrix-softhsm2-macos-again", pattern)
+    assert fnmatch.fnmatch("matrix-softhsm2-windows-again", pattern)
     assert not fnmatch.fnmatch("pkcs11-check-build-linux-x64--123", pattern)
 
 

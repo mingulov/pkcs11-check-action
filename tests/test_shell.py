@@ -965,7 +965,7 @@ def test_prepare_reports_job_pin_presence(tmp_path):
 
 
 def test_shell_tests_honor_test_bash(tmp_path, monkeypatch):
-    # RM.3: the macOS leg runs these tests under /bin/bash 3.2 via P11CA_TEST_BASH.
+    # Allow local checks with a specific Bash version, including macOS /bin/bash 3.2.
     log = tmp_path / "bash-args.log"
     fake = tmp_path / "fake-bash"
     fake.write_text(
