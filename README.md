@@ -72,8 +72,7 @@ for a minimal variant without a baseline.
 | Scenario | Example |
 |---|---|
 | Smoke check on every push | [smoke.yml](examples/smoke.yml) |
-| Build your own provider, provision a token, check it | [build-your-own.yml](examples/build-your-own.yml) |
-| Two engines of one provider (C++ and Rust) plus a parity report | [two-backends.yml](examples/two-backends.yml) |
+| Check a preinstalled provider on a test runner | [build-your-own.yml](examples/build-your-own.yml) |
 | Nightly known-answer tests (Wycheproof, CCTV, ACVP) | [nightly-kats.yml](examples/nightly-kats.yml) |
 | Compare each PR with its target branch, the weekly run with the last release | [compare-over-time.yml](examples/compare-over-time.yml) |
 | Store each release's report on its GitHub Release | [release-evidence.yml](examples/release-evidence.yml) |
@@ -82,7 +81,7 @@ for a minimal variant without a baseline.
 | Network HSM (NetHSM in a service container) | [network-hsm.yml](examples/network-hsm.yml) |
 | PIN-less provider (NSS softoken) | [pinless-nss.yml](examples/pinless-nss.yml) |
 | Linux, macOS and Windows | [multi-os.yml](examples/multi-os.yml) |
-| Compare provider version A with version B in one job | [provider-upgrade.yml](examples/provider-upgrade.yml) |
+| Compare two installed provider versions on one test runner | [provider-upgrade.yml](examples/provider-upgrade.yml) |
 | Post-quantum mechanisms (PKCS#11 3.2 PQC) | [pqc.yml](examples/pqc.yml) |
 
 ## Profiles
@@ -306,8 +305,7 @@ baseline comparison and, when setup fails, the last lines of `doctor` output.
 ## Comparing two runs (`compare`)
 
 `mingulov/pkcs11-check-action/compare@v1` runs `pkcs11-check compare-results` on two reports,
-for example two engines of one provider downloaded from earlier jobs
-([two-backends.yml](examples/two-backends.yml)). It is report-only by default.
+for example two [installed versions of one provider](examples/provider-upgrade.yml). It is report-only by default.
 
 | Input | Default | Meaning |
 |---|---|---|
@@ -650,13 +648,15 @@ On a `container:` job without a new-enough system Python, either install
 
 ## Provider matrix (this repo's own CI)
 
-[provider-matrix.yml](.github/workflows/provider-matrix.yml) runs the action on every push:
+[provider-matrix.yml](.github/workflows/provider-matrix.yml) runs on pull requests and pushes to `main`, weekly and on demand.
+Every job uses an installed package or a prebuilt binary. The matrix requires
+a complete report and at least one passing test per provider. Findings are
+reported separately and can appear in a green job.
 
 | Entry | What it proves |
 |---|---|
 | `softhsm2-apt` | Baseline on system SoftHSM2 |
-| `softhsm2-fork` | [mingulov/SoftHSMv2](https://github.com/mingulov/SoftHSMv2) builds from source and serves a token |
-| `kryoptic-fork` | [mingulov/kryoptic](https://github.com/mingulov/kryoptic) builds and serves a token |
+| `kryoptic-rpm` | Fedora 45 Kryoptic RPM with a disposable SQLite token |
 | `nss-arm64` | NSS softoken on `ubuntu-26.04-arm` (PIN-less, slot 1, crashers excluded with `match`) |
 | `softhsm2-macos` | Homebrew SoftHSM2 on `macos-latest` |
 | `softhsm2-windows` | Portable SoftHSM2 2.5.0 on `windows-latest` (pinned SHA-256, ctypes token init) |
@@ -666,7 +666,7 @@ A final `rollup` job combines the legs' `matrix-*` artifacts into one verdict ta
 
 [ci.yml](.github/workflows/ci.yml) adds lint (actionlint, zizmor, shellcheck, ruff), unit tests
 for `scripts/`, and behavior tests: hostile PIN and paths, no leaks across two calls, unique
-matrix artifact names, setup failure, vectors (fetch, present, restored, poisoned OpenSSL),
+matrix artifact names, setup failure, vectors (fetch, present, restored, custom OpenSSL configuration),
 baseline gating, the compare sub-action, reference lookup by identity, `baseline: branch`,
 `attach` against a missing release, and a NetHSM network HSM in a service container.
 

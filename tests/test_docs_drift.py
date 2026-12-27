@@ -233,7 +233,6 @@ def test_uses_line_matcher_scope():
     foreign = [
         "actions/checkout@v7",
         "actions/download-artifact@v8",
-        "dtolnay/rust-toolchain@stable",
         "docker://alpine:3.21",
         "./.github/actions/setup-openssl",
     ]

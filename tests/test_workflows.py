@@ -383,38 +383,25 @@ def test_single_weekly_cron(name):
     assert [entry["cron"] for entry in schedules] == ["17 5 * * 2"]
 
 
-def test_fork_legs_not_on_pull_request():
-    # RM.1: fork provider legs skip on pull_request only; they run on push,
-    # schedule and workflow_dispatch. Each leg carries a skip-on-pr matrix
-    # flag, and every step that could run on a fork leg is guarded by it.
-    # (A job-level if cannot read the matrix: GitHub evaluates job ifs before
-    # matrix expansion, so the guard lives on the steps.)
-    doc = _load("provider-matrix.yml")
-    job = doc["jobs"]["provider"]
+def test_provider_jobs_use_packages_and_run_on_pull_requests():
+    job = _load("provider-matrix.yml")["jobs"]["provider"]
     legs = {leg["provider"]: leg for leg in job["strategy"]["matrix"]["include"]}
-    assert all("skip-on-pr" in leg for leg in legs.values())
-    forks = {name for name, leg in legs.items() if leg["skip-on-pr"] is True}
-    assert forks == {"softhsm2-fork", "kryoptic-fork"}
-    # Guard assumption: fork legs are Linux, so the non-Linux-only steps
-    # (second run, compare) already skip there without their own guard.
-    assert all(
-        str(leg["os"]).startswith("ubuntu-") for name, leg in legs.items() if name in forks
-    )
-    for step in job["steps"]:
-        cond = str(step.get("if", ""))
-        if "skip-on-pr" in cond:
-            assert "pull_request" in cond and "!=" in cond and "||" in cond, cond
-            assert "schedule" not in cond and "push" not in cond and "dispatch" not in cond, (
-                f"fork legs skip ONLY on pull_request: {cond}"
-            )
-            continue
-        provider = re.fullmatch(r"matrix\.provider == '([^']+)'", cond)
-        assert (provider and provider.group(1) not in forks) or cond == (
-            "runner.os != 'Linux'"
-        ), (
-            f"step {step.get('name', step.get('uses'))!r} can run on a fork leg "
-            f"with no PR guard: {cond!r}"
-        )
+    assert legs["kryoptic-rpm"]["container"] == "fedora:45"
+    assert job["container"] == "${{ matrix.container }}"
+    steps = job["steps"]
+    assert all("pull_request" not in step.get("if", "") for step in steps)
+    check = next(s for s in steps if s.get("id") == "check")
+    assert check["uses"] == "./" and "if" not in check
+    evidence = next(s for s in steps if s.get("name") == "Assert evidence was produced")
+    assert "if" not in evidence
+    assert evidence["env"]["PASSED"] == "${{ steps.check.outputs.passed }}"
+    assert evidence["env"]["INCOMPLETE"] == "${{ steps.check.outputs.incomplete }}"
+    for provider in legs:
+        assert any(s.get("if") == f"matrix.provider == '{provider}'" for s in steps)
+    for workflow in ("ci.yml", "provider-matrix.yml"):
+        for body in _all_run_bodies(_load(workflow)):
+            assert not re.search(r"(?m)^\s*(?:cargo build|git clone|make |cmake )", body)
+    assert not any(step.get("with", {}).get("repository") for step in steps)
 
 
 def test_scheduled_failure_reports_to_issue():
@@ -513,25 +500,11 @@ def test_provider_upgrade_example_compares_two_reports():
     assert steps.index(calls[1]) < steps.index(compare)
 
 
-def test_provider_upgrade_example_tag_newer_than_distro():
-    # The distro ships softhsm2 frozen at an older 2.x: the worked upgrade
-    # case must build a different (newer) source tag, or version A and
-    # version B are the same release and the example can never show an
-    # upgrade regression.
-    doc = _load_example("provider-upgrade.yml")
-    steps = [
-        step
-        for job in doc["jobs"].values()
-        for step in (job.get("steps") or [])
-        if isinstance(step, dict)
-    ]
-    tags = [
-        str(step["env"]["SOFTHSM_TAG"])
-        for step in steps
-        if "SOFTHSM_TAG" in (step.get("env") or {})
-    ]
-    assert len(tags) == 1
-    assert tags[0] != "2.6.1"
+def test_provider_upgrade_uses_distinct_prebuilt_modules():
+    steps = _load_example("provider-upgrade.yml")["jobs"]["upgrade"]["steps"]
+    modules = [step["with"]["module"] for step in steps if step.get("id") in ("old", "new")]
+    assert len(set(modules)) == 2
+    assert all(module.startswith("/opt/") for module in modules)
 
 
 def test_pqc_example_uses_pqc_marker():

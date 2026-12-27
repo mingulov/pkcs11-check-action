@@ -5,6 +5,8 @@ updates:
       - "/"
       - "/compare"
       - "/attach"
+      - "/rollup"
+      - "/.github/actions/softhsm-token"
       - "/.github/actions/context-probe"
     schedule:
       interval: weekly

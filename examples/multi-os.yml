@@ -27,7 +27,7 @@ jobs:
       - name: SoftHSM2 (macOS)
         if: runner.os == 'macOS'
         run: |
-          brew install softhsm
+          brew install --force-bottle softhsm
           echo "MODULE=$(brew --prefix)/lib/softhsm/libsofthsm2.so" >> "$GITHUB_ENV"
 
       - name: Token (Linux, macOS)
