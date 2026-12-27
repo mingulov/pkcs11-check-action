@@ -76,7 +76,11 @@ def test_tool_canary_targets_upstream_main():
     upstream = [s for s in steps if s.get("with", {}).get("repository") == "mingulov/pkcs11-check"]
     assert upstream and all(s["with"].get("persist-credentials") is False for s in upstream)
     calls = [s for s in steps if s.get("uses") == "./"]
-    assert calls and all("steps." in s["with"]["pkcs11-check-version"] for s in calls)
+    versions = {s["id"]: s["with"]["pkcs11-check-version"] for s in calls}
+    assert versions.pop("parallel") == "preview"
+    assert {"first", "second", "parallel-main"} <= versions.keys()
+    assert all(v == "${{ steps.build.outputs.version }}" for v in versions.values())
+    assert {"action.yml", "scripts/**"} <= set(doc["on"]["pull_request"]["paths"])
     e2e = doc["jobs"]["e2e"]
     assert "PIP_FIND_LINKS" in e2e["env"]
 
@@ -317,18 +321,15 @@ def test_matrix_names_two_legs_one_call_each():
 
 
 def test_matrix_names_assert_retries_listing():
-    # Each leg uploads, then asserts both legs' default names are distinct.
-    # Same-run artifact listing lags the upload, and the two legs can start
-    # minutes apart under runner scarcity: the step must poll the listing
-    # for about ten minutes (20 x 30s) with early exit on success before
-    # failing on too few names.
-    job = _load("ci.yml")["jobs"]["matrix-names"]
+    # Wait for both producers before polling the artifact API.
+    # Same-run listing can still lag completed uploads. Keep the bounded retry.
+    job = _load("ci.yml")["jobs"]["reference"]
+    assert job["needs"] == "matrix-names"
     step = next(
         s
         for s in job["steps"]
         if s.get("name") == "Assert the default names are distinct across legs"
     )
-    assert step.get("if") == "always()"
     run = step["run"]
     assert re.search(r"\b(for|while|until)\b", run), run
     assert "sleep 30" in run

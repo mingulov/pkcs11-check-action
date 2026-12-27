@@ -32,6 +32,34 @@ single_line() {
   esac
 }
 
+# Validate before any provider access. The CLI owns TOML and plan admission.
+parallel=""
+if [ -n "${P11CA_WORKER_CONFIG-}${P11CA_WORKERS-}" ]; then
+  [ -n "${P11CA_WORKER_CONFIG-}" ] || fail "workers requires worker-config"
+  single_line worker-config "$P11CA_WORKER_CONFIG"
+  [ "${P11CA_SLOT:-0}" = 0 ] || fail "worker-config replaces slot"
+  case "${P11CA_WORKERS-}" in
+    0* | *[!0-9]*) fail "workers must be a positive integer" ;;
+  esac
+  parallel="workers:$P11CA_WORKER_CONFIG:${P11CA_WORKERS:-1}"
+fi
+if [ -n "${P11CA_SHARD_PLAN-}${P11CA_SHARD_INDEX-}${P11CA_SHARD_ATTEMPT_ID-}${P11CA_SHARD_RESOURCE_ID-}${P11CA_RUNTIME_EQUIVALENCE_SHA256-}" ]; then
+  [ -n "${P11CA_SHARD_PLAN-}" ] && [ -n "${P11CA_SHARD_ATTEMPT_ID-}" ] &&
+    [ -n "${P11CA_SHARD_RESOURCE_ID-}" ] || fail "shard-plan, shard-attempt-id and shard-resource-id are required together"
+  single_line shard-plan "$P11CA_SHARD_PLAN"
+  case "${P11CA_SHARD_INDEX-}" in
+    "" | *[!0-9]*) fail "shard-index must be a non-negative integer" ;;
+  esac
+  [[ ${P11CA_RUNTIME_EQUIVALENCE_SHA256-} =~ ^[0-9a-f]{64}$ ]] ||
+    fail "runtime-equivalence-sha256 must be 64 lowercase hex digits"
+  [ -z "${P11CA_FETCH_DATA-}" ] || fail "restore the planned corpus instead of using fetch-data"
+  parallel="$parallel:plan:$P11CA_SHARD_PLAN:$P11CA_SHARD_INDEX:$P11CA_RUNTIME_EQUIVALENCE_SHA256"
+fi
+# Raw worker flags would run doctor against the wrong token before test.
+if [[ ${P11CA_ARGS-} =~ (^|[[:space:]])--(worker-config|workers|shard-plan|shard-index|shard-attempt-id|shard-resource-id|runtime-equivalence-sha256)(=|[[:space:]]|$) ]]; then
+  fail "use the dedicated worker and shard inputs instead of args"
+fi
+
 check_fail_on_findings "${P11CA_FAIL_ON_FINDINGS-}"
 check_bool upload-artifacts "${P11CA_UPLOAD-}"
 check_bool cache "${P11CA_CACHE-}"
@@ -114,7 +142,7 @@ if [ -z "$keyed" ]; then
   esac
 fi
 cfg=$(printf '%s\n' "$module_key" "${P11CA_SLOT-}" "${P11CA_MARKER-}" "${P11CA_MATCH-}" \
-  "${P11CA_ARGS-}" "${P11CA_LEG-}" "$n" "${P11CA_FETCH_DATA-}" "${P11CA_SO_PIN_SET-}" |
+  "${P11CA_ARGS-}${parallel:+$'\n'$parallel}" "${P11CA_LEG-}" "$n" "${P11CA_FETCH_DATA-}" "${P11CA_SO_PIN_SET-}" |
   sha256_hex | cut -c1-8)
 if [ -n "${P11CA_ARTIFACT_NAME-}" ]; then
   identity=$P11CA_ARTIFACT_NAME
@@ -129,7 +157,10 @@ else
   fi
   artifact="pkcs11-check-$identity--$unique"
 fi
-printf 'identity=%s\nconfig=%s\n' "$identity" "$cfg" >"$report_dir/identity.txt"
+# Planned shard admission requires an empty directory until the CLI starts.
+identity_dir=$report_dir
+if [ -n "${P11CA_SHARD_PLAN-}" ]; then identity_dir=$work_dir; fi
+printf 'identity=%s\nconfig=%s\n' "$identity" "$cfg" >"$identity_dir/identity.txt"
 
 # Whether the caller's job sets P11TEST_PIN. Presence only: ${var+x} expands to
 # "x" or nothing, so the value itself is never read, logged or persisted.

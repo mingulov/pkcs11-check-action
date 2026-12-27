@@ -688,6 +688,8 @@ class SummaryContext:
     failed_tail: str = ""
     call_number: str = ""
     call_name: str = ""
+    worker_mode: bool = False
+    shard_index: str = ""
     pinless: bool = False
     crash_banner: str = ""
     crash_details: list[tuple[str, str, list[str], list[str]]] = field(default_factory=list)
@@ -764,8 +766,11 @@ def build_summary(ctx: SummaryContext) -> str:
         ]
     out += [f"## pkcs11-check: {ctx.result} (exit {ctx.exit_code or 'n/a'})", ""]
     marker = ctx.marker or "(full collection)"
+    target = "worker targets" if ctx.worker_mode else f"slot {ctx.slot or '0'}"
+    if ctx.shard_index:
+        target += f" · shard {_code(ctx.shard_index)}"
     out += [
-        f"{_code(_basename(ctx.module))} · slot {ctx.slot or '0'} · marker {_code(marker)}"
+        f"{_code(_basename(ctx.module))} · {target} · marker {_code(marker)}"
         f" · pkcs11-check {ctx.tool_version or '?'} · vectors: {ctx.vectors}",
         "",
         "| outcome | count |",
@@ -1009,7 +1014,10 @@ def _summarize(env: Mapping[str, str]) -> int:
         failed_tail=failed_tail,
         call_number=env.get("P11CA_CALL", ""),
         call_name=env.get("P11CA_ARTIFACT_NAME", ""),
-        pinless=env.get("P11CA_PIN_SET") != "true"
+        worker_mode=bool(env.get("P11CA_WORKER_CONFIG")),
+        shard_index=env.get("P11CA_SHARD_INDEX", ""),
+        pinless=not env.get("P11CA_WORKER_CONFIG")
+        and env.get("P11CA_PIN_SET") != "true"
         and env.get("P11CA_JOB_PIN_SET") != "true",
         crash_banner=crash_banner,
         crash_details=crash_rows,

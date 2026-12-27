@@ -17,7 +17,7 @@ inputs:
     required: false
     default: "false"
   pkcs11-check-version:
-    description: pkcs11-check version from PyPI used for the comparison, or "latest".
+    description: pkcs11-check version from PyPI used for the comparison, "preview" for the pinned upstream snapshot, or "latest".
     required: false
     default: "latest"
 

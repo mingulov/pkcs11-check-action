@@ -7,8 +7,7 @@ on:
     - cron: "17 5 * * 2" # weekly Tuesday, shared window with CI and the provider matrix
   workflow_dispatch:
   pull_request:
-    # Changes to the canary itself, or to how the action installs the tool, run it too.
-    paths: [.github/workflows/tool-canary.yml, scripts/install.sh]
+    paths: [.github/workflows/tool-canary.yml, action.yml, compare/action.yml, "scripts/**"]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -39,6 +38,11 @@ jobs:
       - name: Test
         run: |
           pkcs11-check version
+          COLUMNS=240 NO_COLOR=1 pkcs11-check test --help > "$RUNNER_TEMP/test-help"
+          for flag in worker-config workers shard-plan shard-index shard-attempt-id \
+            shard-resource-id runtime-equivalence-sha256; do
+            grep -Fq -- "--$flag" "$RUNNER_TEMP/test-help"
+          done
           pytest -q
 
   e2e:
@@ -101,6 +105,48 @@ jobs:
           case "$FIRST" in pass | findings) ;; *) exit 1 ;; esac
           case "$SECOND" in pass | findings) ;; *) exit 1 ;; esac
           test "$REGRESSIONS" = false
+
+      - name: Prepare two independent SoftHSM stores
+        run: |
+          for id in a b; do
+            mkdir "$RUNNER_TEMP/store-$id"
+            conf="$RUNNER_TEMP/$id.conf"
+            printf 'directories.tokendir = %s/store-%s\n' "$RUNNER_TEMP" "$id" > "$conf"
+            SOFTHSM2_CONF="$conf" softhsm2-util --init-token --slot 0 --label "$id" \
+              --so-pin 87654321 --pin 1234
+            printf '[[worker]]\nid = "%s"\nslot = 0\nenv = { SOFTHSM2_CONF = "%s" }\n' \
+              "$id" "$conf" >> "$RUNNER_TEMP/workers.toml"
+          done
+      - name: Run two workers on upstream main
+        id: parallel-main
+        uses: ./
+        with:
+          pkcs11-check-version: ${{ steps.build.outputs.version }}
+          module: /usr/lib/softhsm/libsofthsm2.so
+          worker-config: ${{ runner.temp }}/workers.toml
+          workers: "2"
+          args: --isolation file
+          upload-artifacts: false
+      - name: Run two workers on the pinned preview
+        id: parallel
+        uses: ./
+        with:
+          pkcs11-check-version: preview
+          module: /usr/lib/softhsm/libsofthsm2.so
+          worker-config: ${{ runner.temp }}/workers.toml
+          workers: "2"
+          args: --isolation file
+          upload-artifacts: false
+      - name: Check worker evidence
+        env:
+          PREVIEW_REPORT: ${{ steps.parallel.outputs.report-dir }}
+          MAIN_REPORT: ${{ steps.parallel-main.outputs.report-dir }}
+        run: |
+          for report in "$MAIN_REPORT" "$PREVIEW_REPORT"; do
+            test ! -f "$report/doctor.txt"
+            jq -e '(.summary.total > 0) and (.summary.incomplete != true) and
+              ([.workers.targets[].id] | sort == ["a","b"])' "$report/results.json"
+          done
 
   scheduled-failure:
     # On a scheduled failure, open or update the one tracking issue with the

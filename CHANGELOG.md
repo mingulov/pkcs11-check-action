@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Support independent worker targets and one planned shard per invocation,
+  including multiple workers within a shard. The CLI owns target preflight
+  and shard receipts. Planned shards omit JUnit.
+- Add an opt-in `preview` snapshot of pkcs11-check for pre-release testing.
+  Keep the existing PyPI default and test worker runs against preview and main.
+- Check artifact names after both matrix jobs finish. Pin the Rust setup
+  action for the Kryoptic CI build independently of the stable toolchain.
+
 ## v1.1.0 (2026-12-06)
 
 - Crashes that don't gate are loud now: with `fail-on-findings: false` or no

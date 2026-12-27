@@ -398,7 +398,7 @@ echo "argv: $*" >> "$LOG"
 # toolcache.py needs a real interpreter: run it instead of impersonating it, so the
 # install tests exercise the real reuse gate through the fake venv interpreter.
 case "${1-} ${2-}" in
-  *toolcache.py\ check) exec python3 "$@" ;;
+  *toolcache.py\ check | *toolcache.py\ preview) exec python3 "$@" ;;
 esac
 if [ "${1-}" = -m ] && [ "${2-}" = venv ]; then
   mkdir -p "$3/bin"; cp "$0" "$3/bin/python"; cp "$0" "$3/bin/pkcs11-check"; exit 0
@@ -1490,3 +1490,69 @@ def test_missing_sha_tools_reports_error_text(tmp_path):
     combined = proc.stdout + proc.stderr
     assert "::error::" in combined, f"empty failure log: rc={proc.returncode}"
     assert "need sha256sum or shasum" in combined
+
+
+def test_preview_install_uses_fixed_source(tmp_path):
+    proc, _, log = fake_install(tmp_path, "0.4.1", "preview")
+    assert proc.returncode == 0
+    pattern = r"pip install .*github.com/mingulov/pkcs11-check/archive/[a-f0-9]{40}\.zip"
+    assert re.search(pattern, log)
+
+
+SHARD = {
+    "P11CA_SHARD_PLAN": "plan bundle", "P11CA_SHARD_INDEX": "0",
+    "P11CA_SHARD_RESOURCE_ID": "runner-a", "P11CA_SHARD_ATTEMPT_ID": "attempt-a",
+    "P11CA_RUNTIME_EQUIVALENCE_SHA256": "b" * 64,
+}
+WORKERS = {"P11CA_WORKER_CONFIG": "worker list.toml", "P11CA_WORKERS": "2"}
+
+
+@pytest.mark.parametrize("workers", [{}, WORKERS])
+def test_planned_shard(tmp_path, workers):
+    env = SHARD | workers
+    proc, outputs = prep(tmp_path, **env)
+    assert proc.returncode == 0
+    assert not list(Path(outputs["report-dir"]).iterdir())
+    assert (Path(outputs["work-dir"]) / "identity.txt").is_file()
+    argv = dry("test", tmp_path, **env)
+    assert argv[argv.index("--isolation") + 1] == "file"
+    override = dry("test", tmp_path, **env, P11CA_ARGS="--isolation=auto")
+    assert "--isolation" not in override and "--isolation=auto" in override
+    for key, value in env.items():
+        flag = "--" + key.removeprefix("P11CA_").lower().replace("_", "-")
+        assert argv[argv.index(flag) + 1] == value
+    assert ("--slot" in argv) == (not workers)
+    assert "--state-file" not in argv and "--policy-file" not in argv
+    assert "--output-file" in argv
+    tool = tmp_path / "tool"
+    tool.write_text('#!/bin/bash\necho "$@" >> argv\necho --junit-file\n')
+    tool.chmod(0o755)
+    proc = sh("run.sh", "test", cwd=tmp_path, env=env | {
+        "P11CA_BIN": str(tool), "P11CA_MODULE": "m.so",
+        "P11CA_REPORT_DIR": str(tmp_path), "GITHUB_OUTPUT": str(tmp_path / "out"),
+    })
+    assert proc.returncode == 0
+    assert (tmp_path / "argv").read_text().splitlines() == [" ".join(argv[1:])]
+
+
+def test_worker_defaults_and_identity(tmp_path):
+    argv = dry("test", tmp_path, P11CA_WORKER_CONFIG="w.toml")
+    assert "--slot" not in argv and "--state-file" in argv
+    assert argv[argv.index("--workers") + 1] == "1"
+    identities = [
+        prep(tmp_path, RUNNER_TEMP=str(tmp_path / str(i)),
+             **env)[1]["identity"]
+        for i, env in enumerate([{}, WORKERS, SHARD, SHARD | WORKERS])
+    ]
+    assert len(set(identities)) == 4
+
+
+@pytest.mark.parametrize("env", [
+    {"P11CA_WORKERS": "2"}, WORKERS | {"P11CA_WORKERS": "0"},
+    WORKERS | {"P11CA_SLOT": "1"}, {"P11CA_SHARD_INDEX": "1"},
+    SHARD | {"P11CA_RUNTIME_EQUIVALENCE_SHA256": "bad"},
+    SHARD | {"P11CA_SHARD_INDEX": "-1"}, SHARD | {"P11CA_FETCH_DATA": "all"},
+    {"P11CA_ARGS": "--worker-config=w.toml"}, {"P11CA_ARGS": "--shard-plan plan"},
+])
+def test_parallel_inputs_rejected_before_provider(tmp_path, env):
+    assert prep(tmp_path, **env)[0].returncode == 2

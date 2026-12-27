@@ -18,11 +18,15 @@ ACTION = yaml.safe_load((ROOT / "action.yml").read_text(encoding="utf-8"))
 STEPS = ACTION["runs"]["steps"]
 
 INPUTS = [
-    "module", "pin", "so-pin", "slot", "marker", "match", "fetch-data", "args", "baseline",
+    "module", "pin", "so-pin", "slot", "worker-config", "workers", "shard-plan", "shard-index",
+    "shard-attempt-id", "shard-resource-id", "runtime-equivalence-sha256",
+    "marker", "match", "fetch-data", "args", "baseline",
     "fail-on-findings", "upload-artifacts", "artifact-name", "pkcs11-check-version",
     "python", "cache",
 ]
 DEFAULTS = {
+    "worker-config": "", "workers": "", "shard-plan": "", "shard-index": "",
+    "shard-attempt-id": "", "shard-resource-id": "", "runtime-equivalence-sha256": "",
     "pin": "1234", "so-pin": "", "slot": "0", "marker": "smoke", "match": "", "fetch-data": "",
     "args": "", "baseline": "", "fail-on-findings": "auto", "upload-artifacts": "true",
     "artifact-name": "", "pkcs11-check-version": "latest", "python": "", "cache": "true",
@@ -132,7 +136,7 @@ def _assert_same_condition(actual, expected):
     )
 
 
-def test_inputs_exactly_fifteen_with_defaults():
+def test_inputs_with_defaults():
     assert list(ACTION["inputs"]) == INPUTS
     assert ACTION["inputs"]["module"]["required"] is True
     for name, default in DEFAULTS.items():
@@ -638,3 +642,13 @@ def test_rollup_contract():
     assert by_id["rollup"]["env"]["P11CA_FAIL_ON"] == "${{ inputs.fail-on }}"
     assert "../scripts/rollup.py" in by_id["rollup"]["run"]
     assert "pristine.sh" in by_id["rollup"]["run"]
+
+
+def test_parallel_inputs_reach_validation_and_execution():
+    steps = {step["id"]: step for step in STEPS if "id" in step}
+    assert steps["doctor"]["if"] == "inputs.worker-config == '' && inputs.shard-plan == ''"
+    for name in ("worker-config", "workers", "shard-plan", "shard-index", "shard-attempt-id",
+                 "shard-resource-id", "runtime-equivalence-sha256"):
+        key = "P11CA_" + name.upper().replace("-", "_")
+        for step in ("prepare", "test"):
+            assert steps[step]["env"][key] == "${{ inputs." + name + " }}"
