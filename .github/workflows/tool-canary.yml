@@ -38,11 +38,12 @@ jobs:
       - name: Test
         run: |
           pkcs11-check version
-          COLUMNS=240 NO_COLOR=1 pkcs11-check test --help > "$RUNNER_TEMP/test-help"
-          for flag in worker-config workers shard-plan shard-index shard-attempt-id \
-            shard-resource-id runtime-equivalence-sha256; do
-            grep -Fq -- "--$flag" "$RUNNER_TEMP/test-help"
-          done
+          # Parse the options before --help exits. Rich can wrap or truncate
+          # long option names in the rendered table.
+          pkcs11-check test --module example.so --worker-config workers.toml --workers 2 \
+            --shard-plan plan --shard-index 0 --shard-attempt-id attempt \
+            --shard-resource-id resource --runtime-equivalence-sha256 "$(printf '%064d' 0)" \
+            --help > /dev/null
           pytest -q
 
   e2e:
