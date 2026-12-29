@@ -64,6 +64,7 @@ def test_run_sh_test_argv(tmp_path):
         "--output", "json", "--output-file", f"{tmp_path}/results.json",
         "--state-file", f"{tmp_path}/.pkcs11-check-isolation-state.json",
         "--policy-file", f"{tmp_path}/.pkcs11-check-isolation-policy.json",
+        "--junit-file", f"{tmp_path}/junit.xml",
         "--marker", "not (slow or fuzz)", "--match", "test_a or test_b",
         "--timeout", "300", "--skip-slow",
     ]
@@ -440,13 +441,13 @@ def fake_install(tmp_path: Path, version: str, spec: str = "latest",
 def test_install_rejects_tool_below_minimum(tmp_path):
     proc, _, _ = fake_install(tmp_path, "0.3.1")
     assert proc.returncode == 2
-    assert "older than the minimum supported 0.3.5" in proc.stdout
+    assert "older than the minimum supported 0.5.0" in proc.stdout
 
 
-# "0.3.5rc1": a pre-release of the floor compares equal under version_lt
+# "0.5.0rc1": a pre-release of the floor compares equal under version_lt
 # (leading numeric fields only) and is accepted by design.
 @pytest.mark.parametrize(
-    "version", ["0.3.5", "0.3.5rc1", "0.3.5+main.abc1234", "0.10.0", "1.0"]
+    "version", ["0.5.0", "0.5.0rc1", "0.5.0+main.abc1234", "0.10.0", "1.0"]
 )
 def test_install_accepts_minimum_and_local_versions(tmp_path, version):
     proc, outputs, _ = fake_install(tmp_path, version)
@@ -455,18 +456,18 @@ def test_install_accepts_minimum_and_local_versions(tmp_path, version):
 
 
 def test_install_passes_pip_env_through(tmp_path):
-    _, _, log = fake_install(tmp_path, "0.3.5", PIP_FIND_LINKS="/w/dist",
+    _, _, log = fake_install(tmp_path, "0.5.0", PIP_FIND_LINKS="/w/dist",
                              PIP_INDEX_URL="https://mirror/simple")
     assert "pip-env: PIP_FIND_LINKS=/w/dist PIP_INDEX_URL=https://mirror/simple" in log
 
 
 def test_install_reuses_valid_venv(tmp_path):
-    proc, _, _ = fake_install(tmp_path, "0.3.5", spec="0.3.5")
+    proc, _, _ = fake_install(tmp_path, "0.5.0", spec="0.5.0")
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "install: installed 0.3.5" in proc.stdout.splitlines()
-    proc, outputs, log = fake_install(tmp_path, "0.3.5", spec="0.3.5")
+    assert "install: installed 0.5.0" in proc.stdout.splitlines()
+    proc, outputs, log = fake_install(tmp_path, "0.5.0", spec="0.5.0")
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "install: reused 0.3.5" in proc.stdout.splitlines()
+    assert "install: reused 0.5.0" in proc.stdout.splitlines()
     # The fake pip ran once (first call); the second call reused without it.
     assert log.count("pip-env:") == 1
     assert log.count("argv: -m venv ") == 1
@@ -475,23 +476,23 @@ def test_install_reuses_valid_venv(tmp_path):
     assert f"venv={venv}" in outputs
     assert "cache-key=testkey123" in outputs
     assert "reused=true" in outputs
-    assert "tool-version=0.3.5" in outputs
+    assert "tool-version=0.5.0" in outputs
 
 
 @pytest.mark.parametrize("breakage", ["missing", "not-executable", "version-mismatch"])
 def test_install_rebuilds_broken_venv(tmp_path, breakage):
-    proc, _, _ = fake_install(tmp_path, "0.3.5", spec="0.3.5")
+    proc, _, _ = fake_install(tmp_path, "0.5.0", spec="0.5.0")
     assert proc.returncode == 0, proc.stdout + proc.stderr
     venv = tmp_path / "rt" / "p11ca-venv" / "testkey123"
     interp = venv / "bin" / "python"
-    installed = "0.3.5"
+    installed = "0.5.0"
     if breakage == "missing":
         interp.unlink()
     elif breakage == "not-executable":
         interp.chmod(0o644)
     else:
-        installed = "0.3.6"  # the venv now reports a version the pin did not ask for
-    proc, outputs, log = fake_install(tmp_path, installed, spec="0.3.5")
+        installed = "0.5.1"  # the venv now reports a version the pin did not ask for
+    proc, outputs, log = fake_install(tmp_path, installed, spec="0.5.0")
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert f"install: installed {installed}" in proc.stdout.splitlines()
     assert "reused=false" in outputs
@@ -504,7 +505,7 @@ def test_install_rebuilds_relocated_venv(tmp_path, breakage):
     """A venv whose interpreter is fine but whose entry point is broken (a
     cache restored where RUNNER_TEMP differs: absolute shebang points at a
     dead prefix) must rebuild, not reuse."""
-    proc, _, _ = fake_install(tmp_path, "0.3.5", spec="0.3.5")
+    proc, _, _ = fake_install(tmp_path, "0.5.0", spec="0.5.0")
     assert proc.returncode == 0, proc.stdout + proc.stderr
     tool = tmp_path / "rt" / "p11ca-venv" / "testkey123" / "bin" / "pkcs11-check"
     if breakage == "bad-shebang":
@@ -515,11 +516,11 @@ def test_install_rebuilds_relocated_venv(tmp_path, breakage):
         tool.write_text("#!/bin/sh\necho 'tool is broken' >&2\nexit 3\n",
                         encoding="utf-8")
     tool.chmod(0o755)
-    proc, outputs, log = fake_install(tmp_path, "0.3.5", spec="0.3.5")
+    proc, outputs, log = fake_install(tmp_path, "0.5.0", spec="0.5.0")
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "install: installed 0.3.5" in proc.stdout.splitlines()
+    assert "install: installed 0.5.0" in proc.stdout.splitlines()
     assert "reused=false" in outputs
-    assert "tool-version=0.3.5" in outputs
+    assert "tool-version=0.5.0" in outputs
     assert log.count("pip-env:") == 2
 
 
@@ -527,13 +528,13 @@ def test_install_reuses_latest_fallback_above_min(tmp_path):
     """Latest-under-fallback (empty expectation): a restored venv at or above
     the floor reuses instead of throwing the daily cache away."""
     proc, _, _ = fake_install(
-        tmp_path, "0.3.5", spec="latest", P11CA_EXPECTED_VERSION="")
+        tmp_path, "0.5.0", spec="latest", P11CA_EXPECTED_VERSION="")
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "install: installed 0.3.5" in proc.stdout.splitlines()
+    assert "install: installed 0.5.0" in proc.stdout.splitlines()
     proc, outputs, log = fake_install(
-        tmp_path, "0.3.5", spec="latest", P11CA_EXPECTED_VERSION="")
+        tmp_path, "0.5.0", spec="latest", P11CA_EXPECTED_VERSION="")
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "install: reused 0.3.5" in proc.stdout.splitlines()
+    assert "install: reused 0.5.0" in proc.stdout.splitlines()
     assert "reused=true" in outputs
     assert log.count("pip-env:") == 1
 
@@ -542,7 +543,7 @@ def test_install_rebuilds_latest_fallback_below_min(tmp_path):
     """Latest-under-fallback (empty expectation): a restored venv below the
     floor rebuilds; the fresh install then reports its own version."""
     proc, _, _ = fake_install(
-        tmp_path, "0.3.5", spec="latest", P11CA_EXPECTED_VERSION="")
+        tmp_path, "0.5.0", spec="latest", P11CA_EXPECTED_VERSION="")
     assert proc.returncode == 0, proc.stdout + proc.stderr
     interp = tmp_path / "rt" / "p11ca-venv" / "testkey123" / "bin" / "python"
     interp.write_text(
@@ -554,11 +555,11 @@ def test_install_rebuilds_latest_fallback_below_min(tmp_path):
     )
     interp.chmod(0o755)
     proc, outputs, log = fake_install(
-        tmp_path, "0.3.5", spec="latest", P11CA_EXPECTED_VERSION="")
+        tmp_path, "0.5.0", spec="latest", P11CA_EXPECTED_VERSION="")
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "install: installed 0.3.5" in proc.stdout.splitlines()
+    assert "install: installed 0.5.0" in proc.stdout.splitlines()
     assert "reused=false" in outputs
-    assert "tool-version=0.3.5" in outputs
+    assert "tool-version=0.5.0" in outputs
     assert log.count("pip-env:") == 2
 
 
@@ -566,54 +567,54 @@ def test_install_rebuilds_latest_fallback_below_min(tmp_path):
 def test_install_latest_spec_is_capped(tmp_path, spec):
     """`latest` installs the newest release from the floor below the next
     major — never 1.0, which users opt into with an explicit pin."""
-    proc, _, log = fake_install(tmp_path, "0.3.5", spec=spec)
+    proc, _, log = fake_install(tmp_path, "0.5.0", spec=spec)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     (pip_line,) = [line for line in log.splitlines() if " -m pip install " in line]
-    assert pip_line.endswith("pkcs11-check>=0.3.5,<1.0")
+    assert pip_line.endswith("pkcs11-check>=0.5.0,<1.0")
 
 
-def test_install_rejects_0_3_4(tmp_path):
-    proc, _, _ = fake_install(tmp_path, "0.3.4")
+def test_install_rejects_0_3_5(tmp_path):
+    proc, _, _ = fake_install(tmp_path, "0.3.5")
     assert proc.returncode == 2
-    assert "older than the minimum supported 0.3.5" in proc.stdout
+    assert "older than the minimum supported 0.5.0" in proc.stdout
 
 
 def test_install_rejects_below_floor_pin_twice_without_reuse(tmp_path):
-    proc, _, _ = fake_install(tmp_path, "0.3.4", spec="0.3.4")
+    proc, _, _ = fake_install(tmp_path, "0.4.1", spec="0.4.1")
     assert proc.returncode == 2
-    assert "older than the minimum supported 0.3.5" in proc.stdout
-    proc, _, _ = fake_install(tmp_path, "0.3.4", spec="0.3.4")
+    assert "older than the minimum supported 0.5.0" in proc.stdout
+    proc, _, _ = fake_install(tmp_path, "0.4.1", spec="0.4.1")
     assert proc.returncode == 2
-    assert "older than the minimum supported 0.3.5" in proc.stdout
+    assert "older than the minimum supported 0.5.0" in proc.stdout
     assert "install: reused" not in proc.stdout
 
 
 def test_install_rejects_below_floor_pin_without_pip(tmp_path):
-    proc, _, log = fake_install(tmp_path, "0.3.4", spec="0.3.4")
+    proc, _, log = fake_install(tmp_path, "0.4.1", spec="0.4.1")
     assert proc.returncode == 2
-    assert "older than the minimum supported 0.3.5" in proc.stdout
+    assert "older than the minimum supported 0.5.0" in proc.stdout
     assert "pip-env:" not in log
 
 
 def test_install_rejects_below_floor_pin_with_live_venv(tmp_path):
     """Cross-run cache case: a live below-floor venv already sits under the
-    key (seeded here by a latest install that lands 0.3.4 and is rejected
+    key (seeded here by a latest install that lands 0.4.1 and is rejected
     after building it). The pin must still fail before reuse and pip."""
-    proc, _, log = fake_install(tmp_path, "0.3.4", spec="latest")
+    proc, _, log = fake_install(tmp_path, "0.4.1", spec="latest")
     assert proc.returncode == 2
     pip_calls = log.count("pip-env:")
     assert pip_calls == 1
-    proc, _, log = fake_install(tmp_path, "0.3.4", spec="0.3.4")
+    proc, _, log = fake_install(tmp_path, "0.4.1", spec="0.4.1")
     assert proc.returncode == 2
-    assert "older than the minimum supported 0.3.5" in proc.stdout
+    assert "older than the minimum supported 0.5.0" in proc.stdout
     assert "install: reused" not in proc.stdout
     assert log.count("pip-env:") == pip_calls
 
 
 def test_install_accepts_prerelease_of_floor_pin(tmp_path):
-    proc, outputs, _ = fake_install(tmp_path, "0.3.5rc1", spec="0.3.5rc1")
+    proc, outputs, _ = fake_install(tmp_path, "0.5.0rc1", spec="0.5.0rc1")
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "tool-version=0.3.5rc1" in outputs
+    assert "tool-version=0.5.0rc1" in outputs
 
 
 def test_install_explicit_version_above_cap_allowed(tmp_path):
@@ -927,9 +928,9 @@ def test_run_sh_empty_signal_without_log_is_silent(tmp_path):
 
 def test_install_sh_tees_and_keeps_exit_code(tmp_path):
     log = tmp_path / "logs" / "install.log"
-    proc, _, _ = fake_install(tmp_path, "0.3.5", P11CA_LOG=str(log))
+    proc, _, _ = fake_install(tmp_path, "0.5.0", P11CA_LOG=str(log))
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "pkcs11-check 0.3.5" in log.read_text(encoding="utf-8")
+    assert "pkcs11-check 0.5.0" in log.read_text(encoding="utf-8")
 
     bad = tmp_path / "bad"
     bad.mkdir()
@@ -942,7 +943,7 @@ def test_install_sh_tees_and_keeps_exit_code(tmp_path):
     broken = tmp_path / "broken"
     broken.mkdir()
     broken_log = broken / "install.log"
-    proc, _, _ = fake_install(broken, "0.3.5", P11CA_LOG=str(broken_log),
+    proc, _, _ = fake_install(broken, "0.5.0", P11CA_LOG=str(broken_log),
                               FAKE_TOOL_FAIL="1")
     assert proc.returncode == 5
     assert "tool is broken" in broken_log.read_text(encoding="utf-8")
@@ -982,53 +983,22 @@ def test_shell_tests_honor_test_bash(tmp_path, monkeypatch):
 
 # --- run.sh: automatic JUnit XML ---
 
-def junit_fake_tool(path: Path, log: Path, *, supported: bool,
-                    write_junit: bool = True, code: int = 1,
-                    probe_code: int = 0, color: bool = False) -> str:
-    """A fake pkcs11-check that answers `test --help` and records test argv.
-
-    Every invocation appends its argv to `log`. The `--help` probe prints a
-    `--junit-file` option only when `supported` (and exits `probe_code`). A
-    real run writes results.json to the `--output-file` value and, when
-    `write_junit`, JUnit XML to the `--junit-file` value, then exits `code`.
-    With `color`, the flag is wrapped in ANSI SGR runs exactly as rich renders
-    it when runners force color (observed live on 0.3.6rc1).
-    """
-    if supported:
-        help_line = "  --junit-file PATH  Write JUnit XML to PATH."
-        if color:
-            e = "\x1b"
-            help_line = (
-                f"  {e}[1;36m-{e}[0m{e}[1;36m-junit{e}[0m"
-                f"{e}[1;36m-file{e}[0m PATH  Write JUnit XML to PATH."
-            )
-    else:
-        help_line = "  --output TEXT  Output format (json)."
+def junit_fake_tool(path: Path, log: Path, *, write_junit: bool = True) -> str:
+    """A fake pkcs11-check: it records its arguments and writes the reports it is asked for."""
     body = (
         "#!/usr/bin/env bash\n"
         f'echo "argv: $*" >>"{log}"\n'
-        'if [ "${1-}" = test ] && [ "${2-}" = --help ]; then\n'
-        f"  echo -e {help_line!r}\n"
-        f"  exit {probe_code}\n"
-        "fi\n"
         'out=""; junit=""; prev=""\n'
         'for word in "$@"; do\n'
         '  if [ "$prev" = --output-file ]; then out=$word; fi\n'
         '  if [ "$prev" = --junit-file ]; then junit=$word; fi\n'
         '  prev=$word\n'
         "done\n"
-        'if [ -n "$out" ]; then\n'
-        "  printf '%s' '{\"summary\":{\"total\":2},\"units\":[]}' >\"$out\"\n"
-        "fi\n"
+        "printf '%s' '{\"summary\":{\"total\":2},\"units\":[]}' >\"$out\"\n"
     )
     if write_junit:
-        body += (
-            'if [ -n "$junit" ]; then\n'
-            "  printf '%s\\n' '<testsuite name=\"smoke\" tests=\"2\"/>' >\"$junit\"\n"
-            "fi\n"
-        )
-    body += f"exit {code}\n"
-    path.write_text(body, encoding="utf-8")
+        body += "printf '%s\\n' '<testsuite name=\"smoke\" tests=\"2\"/>' >\"$junit\"\n"
+    path.write_text(body + "exit 1\n", encoding="utf-8")
     path.chmod(path.stat().st_mode | stat.S_IEXEC)
     return str(path)
 
@@ -1044,146 +1014,24 @@ def junit_run(tmp_path: Path, tool: str, report_dir: Path,
     return proc, out.read_text(encoding="utf-8") if out.exists() else ""
 
 
-def test_run_sh_passes_junit_file_when_supported(tmp_path):
+def test_run_sh_asks_for_junit_with_one_call_of_the_tool(tmp_path):
     report_dir = tmp_path / "report"
     report_dir.mkdir()
     log = tmp_path / "argv.log"
-    tool = junit_fake_tool(tmp_path / "tool", log, supported=True)
-    proc, outputs = junit_run(tmp_path, tool, report_dir)
+    proc, outputs = junit_run(tmp_path, junit_fake_tool(tmp_path / "tool", log), report_dir)
     assert proc.returncode == 0, proc.stderr
-    lines = log.read_text(encoding="utf-8").splitlines()
-    # Detection probes `test --help` once, before the run — never a retry after it.
-    assert lines[0] == "argv: test --help"
-    assert len(lines) == 2
-    assert f"--junit-file {report_dir}/junit.xml" in lines[1]
-    assert (report_dir / "junit.xml").is_file()
-    assert f"junit-file={report_dir}/junit.xml" in outputs.splitlines()
-    assert "exit-code=1" in outputs.splitlines()
-    assert "::debug::" not in proc.stdout
-
-
-def test_run_sh_detects_junit_file_in_colored_help(tmp_path):
-    # Runners force color, so rich styles the flag mid-word and the literal
-    # "--junit-file" never appears; detection must still match.
-    report_dir = tmp_path / "report"
-    report_dir.mkdir()
-    log = tmp_path / "argv.log"
-    tool = junit_fake_tool(tmp_path / "tool", log, supported=True, color=True)
-    proc, outputs = junit_run(tmp_path, tool, report_dir)
-    assert proc.returncode == 0, proc.stderr
-    lines = log.read_text(encoding="utf-8").splitlines()
-    assert f"--junit-file {report_dir}/junit.xml" in lines[1]
-    assert (report_dir / "junit.xml").is_file()
-    assert f"junit-file={report_dir}/junit.xml" in outputs.splitlines()
-    assert "::debug::" not in proc.stdout
-
-
-def test_run_sh_skips_junit_file_when_unsupported(tmp_path):
-    report_dir = tmp_path / "report"
-    report_dir.mkdir()
-    log = tmp_path / "argv.log"
-    tool = junit_fake_tool(tmp_path / "tool", log, supported=False)
-    proc, outputs = junit_run(tmp_path, tool, report_dir)
-    assert proc.returncode == 0, proc.stderr
-    runs = [line for line in log.read_text(encoding="utf-8").splitlines()
-            if "test --help" not in line]
-    assert len(runs) == 1
-    assert "--junit-file" not in runs[0]
-    assert "junit-file=" in outputs.splitlines()
-    assert "exit-code=1" in outputs.splitlines()
-    debug = [line for line in proc.stdout.splitlines() if line.startswith("::debug::")]
-    assert len(debug) == 1
-    assert "--junit-file" in debug[0]
-    assert "::warning::" not in proc.stdout
+    (call,) = log.read_text(encoding="utf-8").splitlines()
+    assert f"--junit-file {report_dir}/junit.xml" in call
+    assert outputs.splitlines() == ["exit-code=1", f"junit-file={report_dir}/junit.xml"]
 
 
 def test_run_sh_junit_file_empty_when_tool_writes_nothing(tmp_path):
     report_dir = tmp_path / "report"
     report_dir.mkdir()
-    log = tmp_path / "argv.log"
-    tool = junit_fake_tool(tmp_path / "tool", log, supported=True, write_junit=False)
+    tool = junit_fake_tool(tmp_path / "tool", tmp_path / "argv.log", write_junit=False)
     proc, outputs = junit_run(tmp_path, tool, report_dir)
     assert proc.returncode == 0, proc.stderr
-    assert f"--junit-file {report_dir}/junit.xml" in log.read_text(encoding="utf-8")
-    assert not (report_dir / "junit.xml").exists()
     assert "junit-file=" in outputs.splitlines()
-
-
-def test_run_sh_failed_junit_probe_skips_gracefully(tmp_path):
-    # A `test --help` that exits nonzero still detects by its output only: no
-    # flag named, no flag passed, and the run itself is unaffected.
-    report_dir = tmp_path / "report"
-    report_dir.mkdir()
-    log = tmp_path / "argv.log"
-    tool = junit_fake_tool(tmp_path / "tool", log, supported=False, probe_code=2)
-    proc, outputs = junit_run(tmp_path, tool, report_dir)
-    assert proc.returncode == 0, proc.stderr
-    runs = [line for line in log.read_text(encoding="utf-8").splitlines()
-            if "test --help" not in line]
-    assert len(runs) == 1
-    assert "--junit-file" not in runs[0]
-    assert "junit-file=" in outputs.splitlines()
-    assert "exit-code=1" in outputs.splitlines()
-
-
-def test_run_sh_caches_junit_detection_for_the_job(tmp_path):
-    # Two invocations sharing RUNNER_TEMP probe `test --help` once: the
-    # second call reuses the cached answer.
-    runner_temp = tmp_path / "rt"
-    runner_temp.mkdir()
-    log = tmp_path / "argv.log"
-    tool = junit_fake_tool(tmp_path / "tool", log, supported=True)
-    for name in ("one", "two"):
-        report_dir = tmp_path / name
-        report_dir.mkdir()
-        proc, outputs = junit_run(tmp_path, tool, report_dir, out_name=f"{name}.txt",
-                                  RUNNER_TEMP=str(runner_temp))
-        assert proc.returncode == 0, proc.stderr
-        assert f"junit-file={report_dir}/junit.xml" in outputs.splitlines()
-    lines = log.read_text(encoding="utf-8").splitlines()
-    assert len([line for line in lines if "test --help" in line]) == 1
-    runs = [line for line in lines if "test --help" not in line]
-    assert len(runs) == 2
-    assert all("--junit-file" in line for line in runs)
-
-
-def test_run_sh_junit_cache_is_per_tool(tmp_path):
-    # A job that installs two tool versions (different bins) probes each: a
-    # stale answer must never hand --junit-file to a tool without the flag.
-    runner_temp = tmp_path / "rt"
-    runner_temp.mkdir()
-    log = tmp_path / "argv.log"
-    new = junit_fake_tool(tmp_path / "new-tool", log, supported=True)
-    old = junit_fake_tool(tmp_path / "old-tool", log, supported=False)
-    first_report = tmp_path / "one"
-    first_report.mkdir()
-    proc, _ = junit_run(tmp_path, new, first_report, out_name="one.txt",
-                        RUNNER_TEMP=str(runner_temp))
-    assert proc.returncode == 0, proc.stderr
-    assert f"--junit-file {first_report}/junit.xml" in log.read_text(encoding="utf-8")
-    second_report = tmp_path / "two"
-    second_report.mkdir()
-    proc, outputs = junit_run(tmp_path, old, second_report, out_name="two.txt",
-                              RUNNER_TEMP=str(runner_temp))
-    assert proc.returncode == 0, proc.stderr
-    assert "junit-file=" in outputs.splitlines()
-    lines = log.read_text(encoding="utf-8").splitlines()
-    assert len([line for line in lines if "test --help" in line]) == 2
-    runs = [line for line in lines if "test --help" not in line]
-    assert len(runs) == 2
-    assert "--junit-file" in runs[0]
-    assert "--junit-file" not in runs[1]
-
-
-def test_run_sh_dry_run_never_probes_for_junit(tmp_path):
-    # Dry runs print the argv and execute nothing: no `test --help` probe, so
-    # no --junit-file line even when the tool supports it.
-    log = tmp_path / "argv.log"
-    tool = junit_fake_tool(tmp_path / "tool", log, supported=True)
-    argv = dry("test", tmp_path, P11CA_BIN=tool)
-    assert "--junit-file" not in argv
-    assert not log.exists()
-    assert not (tmp_path / ".junit-support").exists()
 
 
 # --- python.sh: interpreter selection ---
@@ -1518,7 +1366,7 @@ def test_planned_shard(tmp_path, workers):
     assert "--state-file" not in argv and "--policy-file" not in argv
     assert "--output-file" in argv
     tool = tmp_path / "tool"
-    tool.write_text('#!/bin/bash\necho "$@" >> argv\necho --junit-file\n')
+    tool.write_text('#!/bin/bash\necho "$@" >> argv\n')
     tool.chmod(0o755)
     proc = sh("run.sh", "test", cwd=tmp_path, env=env | {
         "P11CA_BIN": str(tool), "P11CA_MODULE": "m.so",

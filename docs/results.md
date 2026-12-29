@@ -34,8 +34,7 @@
 The report directory holds `results.json` (summary, per-unit status, provenance),
 `report.jsonl` (one record per test phase), `quality.json` (skip reasons, data-quality
 warnings), `doctor.txt`, `verdict.json` (the policy verdict, for `rollup`),
-`baseline-compare.txt` when a baseline is set, and `junit.xml` when the installed
-pkcs11-check supports `--junit-file` (see below).
+`baseline-compare.txt` when a baseline is set, and `junit.xml` (see below).
 
 ```yaml
 - uses: mingulov/pkcs11-check-action@v1
@@ -52,10 +51,8 @@ pkcs11-check supports `--junit-file` (see below).
       "$REPORT_DIR/report.jsonl" | sort -u
 ```
 
-Outside planned shards, when the installed pkcs11-check supports `--junit-file`, the run also writes
-`junit.xml` into the report directory — it uploads with the artifact — and exposes
-its path as `junit-file` (empty when there is none, so gate any reporter
-step on it):
+Except in planned shards, the run also writes `junit.xml` into the report directory. Its path is
+the output `junit-file`, which is empty when there is no file, so let a reporter step depend on it:
 
 ```yaml
 - uses: mingulov/pkcs11-check-action@v1
@@ -99,7 +96,7 @@ baseline comparison and, when setup fails, the last lines of `doctor` output.
 | Baseline made by a different pkcs11-check version | comparison shown with a warning, never gating |
 | Incomplete run (a unit timed out, hit the crash limit, or could not be verified) | fails with `fail-on-findings: true` or `auto` (default), else passes with a warning. With a baseline, only incompleteness the baseline did not have counts, so a provider's known hang does not keep the gate red |
 
-A test that passed before and is skipped now counts as a regression with pkcs11-check 0.5.0.
+A test that passed before and is skipped now counts as a regression.
 
 A newer pkcs11-check adds tests and changes counts, so pin `pkcs11-check-version` when gating
 on a baseline: a baseline from a different version is reported but does not gate.

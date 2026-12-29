@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-For pkcs11-check 0.5.0. Version 0.3.5 still works.
+Needs pkcs11-check 0.5.0 or later. If you pin 0.3.5, change the pin, or stay on
+`mingulov/pkcs11-check-action@v1.1.0`.
 
 - **Workers and shards:** share a long run between several tokens or several jobs
   (`worker-config`, `workers`, `shard-*`). See [docs/parallel.md](docs/parallel.md).

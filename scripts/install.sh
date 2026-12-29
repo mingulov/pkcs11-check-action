@@ -9,7 +9,7 @@
 # output is tee'd there and the exit status is preserved through PIPESTATUS.
 set -euo pipefail
 
-MIN_TOOL_VERSION=0.3.5
+MIN_TOOL_VERSION=0.5.0
 MAX_TOOL_VERSION_EXCL=1.0
 
 # version_lt A B: true when release A < release B, comparing leading numeric fields

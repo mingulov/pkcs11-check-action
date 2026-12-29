@@ -1,7 +1,7 @@
 # Workers and shards
 
 Two ways to share a long run. Workers use several tokens in one job. Shards spread one run over
-several jobs. Both need pkcs11-check 0.5.0 or later.
+several jobs.
 
 ## Several tokens in one job
 
