@@ -6,9 +6,9 @@
 # Order: the `python` input (P11CA_PYTHON) wins outright; then setup-python on
 # runners that can run it (github-hosted, not in a container); then a system
 # python3/python that is 3.12+; then a pinned uv that installs 3.13 under
-# RUNNER_TEMP. musl libc (Alpine) is refused before the uv attempt: uv's
-# standalone Python needs glibc, so trying would only bury the real cause
-# under a download failure.
+# RUNNER_TEMP. musl libc (Alpine) stops before the uv attempt: uv's standalone
+# Python needs glibc, so trying would only bury the real cause under a download
+# failure.
 #
 # For source=setup-python the python path is EMPTY on purpose: the install
 # step's `steps.pick-python.outputs.python || steps.py.outputs.python-path`
@@ -161,7 +161,7 @@ done
 # 4. musl libc has no glibc for uv's standalone Python: refuse clearly
 # instead of failing inside the download below.
 if is_musl; then
-  fail "unsupported: musl libc (Alpine); use a glibc-based image"
+  fail "Alpine needs its own Python 3.12+: run apk add python3 first"
 fi
 
 # 5. Last resort: a pinned uv installs 3.13 under RUNNER_TEMP. The archive's

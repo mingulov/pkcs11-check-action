@@ -28,23 +28,18 @@ MINOR_RE = re.compile(r"^(\d+)\.(\d+)$")
 # MAX_TOOL_VERSION_EXCL); this mirror keeps the plan's pip dry-run on the same
 # spec the install runs, and test_tool_spec_latest_matches_install_bounds
 # fails when the two drift apart.
-LATEST_MIN_VERSION = "0.3.5"
+LATEST_MIN_VERSION = "0.5.0"
 LATEST_MAX_VERSION_EXCL = "1.0"
 LATEST_SPEC = f"pkcs11-check>={LATEST_MIN_VERSION},<{LATEST_MAX_VERSION_EXCL}"
 
 
 def tool_spec(version: str) -> str:
-    """'latest'/'' -> the capped range spec, preview -> fixed archive, else a pin."""
+    """'latest'/'' -> the capped range spec, else a pin."""
     if version in ("", "latest"):
         return LATEST_SPEC
-    if version == "preview":
-        return (
-            "pkcs11-check @ https://github.com/mingulov/pkcs11-check/archive/"
-            "4aeb6824db15bd0cce41367cbb3ecfca929b02cf.zip"
-        )
     if not VERSION_RE.fullmatch(version):
         raise ValueError(
-            "pkcs11-check-version must be 'latest', 'preview' or a version such as 0.3.5, "
+            "pkcs11-check-version must be 'latest' or a version such as 0.5.0, "
             f"got '{version}'"
         )
     return f"pkcs11-check=={version}"
@@ -336,14 +331,11 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.reconfigure(encoding="utf-8")
     args = sys.argv[1:] if argv is None else argv
     command = args[0] if args else ""
-    if command == "preview":
-        print(tool_spec("preview"))
-        return 0
     if command == "plan":
         return _plan(os.environ)
     if command == "check":
         return _check(args)
-    print("usage: toolcache.py plan | preview | check VENV EXPECTED [MIN_VERSION]", file=sys.stderr)
+    print("usage: toolcache.py plan | check VENV EXPECTED [MIN_VERSION]", file=sys.stderr)
     return 2
 
 

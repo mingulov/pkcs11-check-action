@@ -115,9 +115,8 @@ jobs:
   usage-errors:
     # Usage errors fail loudly. Inputs reach the shell only through env: a PIN full of
     # shell metacharacters and a module path containing a space must arrive verbatim.
-    # And an exit code is not evidence: if `args` redirects the JSON report (here to
-    # JUnit), the run must fail as result=error instead of passing on exit 0/1 with
-    # nothing to show.
+    # And an exit code is not evidence: if `args` sends the JSON report elsewhere, the
+    # run must fail as result=error instead of passing on exit 0/1 with nothing to show.
     name: Usage errors (hostile inputs, missing evidence)
     runs-on: ubuntu-26.04
     env:
@@ -157,7 +156,7 @@ jobs:
         uses: ./
         with:
           module: /usr/lib/softhsm/libsofthsm2.so
-          args: --output junit --output-file ${{ runner.temp }}/junit.xml
+          args: --output-file ${{ runner.temp }}/elsewhere.json
           fail-on-findings: false
           upload-artifacts: false
       - name: Assert exit 0/1 without evidence is an error
@@ -173,7 +172,7 @@ jobs:
           esac
           test "$RESULT" = error || { echo "::error::expected result=error, got '$RESULT'"; exit 1; }
           test "$OUTCOME" = failure || { echo "::error::expected failure, got $OUTCOME"; exit 1; }
-          test -s "$RUNNER_TEMP/junit.xml" || { echo "::error::junit.xml not written"; exit 1; }
+          test -s "$RUNNER_TEMP/elsewhere.json" || { echo "::error::elsewhere.json not written"; exit 1; }
 
   no-leaks:
     # The action must leave the caller's job as it found it: no PIN in later steps, the same
@@ -559,19 +558,30 @@ jobs:
           AGAIN: ${{ steps.again.outputs.regressions }}
           BRANCH_RESULT: ${{ steps.branch.outputs.result }}
           BRANCH_REG: ${{ steps.branch.outputs.regressions }}
+          BRANCH_DIR: ${{ steps.branch.outputs.report-dir }}
+          OWN_DIR: ${{ steps.own.outputs.report-dir }}
         run: |
+          # The first run after a pkcs11-check release compares with a report of the
+          # version before. That may show regressions, and it must not gate.
+          no_regression() {
+            case "$1" in
+              "" | false) ;;
+              *) jq -e '.code == 0 and (.message | contains("different pkcs11-check version"))' \
+                   "$2/verdict.json" ;;
+            esac
+          }
           echo "identity=$IDENTITY produced=$PRODUCED found=$FOUND"
           echo "against download: regressions=$AGAIN; baseline branch: $BRANCH_RESULT regressions='$BRANCH_REG'"
           test "$FOUND" = "$PRODUCED"
           case "$PRODUCED" in "pkcs11-check-$IDENTITY--"*) ;; *) exit 1 ;; esac
           test "$AGAIN" = false
           case "$BRANCH_RESULT" in pass | findings) ;; *) exit 1 ;; esac
-          case "$BRANCH_REG" in "" | false) ;; *) exit 1 ;; esac
+          no_regression "$BRANCH_REG" "$BRANCH_DIR"
           test "$ATTACH_OUTCOME" = failure
           # Empty when this branch has no earlier trusted run yet; false once one was compared.
           echo "own branch: $OWN_RESULT regressions='$OWN_REG'"
           case "$OWN_RESULT" in pass | findings) ;; *) exit 1 ;; esac
-          case "$OWN_REG" in "" | false) ;; *) exit 1 ;; esac
+          no_regression "$OWN_REG" "$OWN_DIR"
           # A scheduled run follows a push run of the same code, so the own-branch call
           # must have compared: a miss means the report identity drifted.
           if [ "$OWN_EVENT" = schedule ] && [ -z "$OWN_REG" ]; then
@@ -809,6 +819,8 @@ jobs:
             image: debian:12
           - distro: almalinux
             image: almalinux:9
+          - distro: alpine # musl: its own python3, no uv
+            image: alpine:3.25
     container:
       image: ${{ matrix.image }}
     steps:
@@ -829,6 +841,7 @@ jobs:
                 apt-get update -qq && apt-get install -y softhsm2 python3 \
                   && { command -v curl >/dev/null || apt-get install -y curl; }
                 ;;
+              alpine) apk add --no-cache bash python3 softhsm ;;
               *)
                 dnf install -y softhsm python3 \
                   && { command -v curl >/dev/null || dnf install -y curl; }
@@ -858,6 +871,7 @@ jobs:
           # dependency of softhsm2, so present after install).
           case "$DISTRO" in
             debian) module=$(dpkg -L libsofthsm2 2>/dev/null | grep '/libsofthsm2\.so$' | head -n 1 || true) ;;
+            alpine) module=/$(apk info -qL softhsm | grep '/libsofthsm2\.so$') ;;
             *) module=$(rpm -ql softhsm 2>/dev/null | grep '/libsofthsm2\.so$' | head -n 1 || true) ;;
           esac
           test -n "$module" || { echo "::error::libsofthsm2.so not found in the $DISTRO package"; exit 1; }
@@ -961,14 +975,14 @@ jobs:
         uses: ./
         with:
           module: /usr/lib/softhsm/libsofthsm2.so
-          pkcs11-check-version: "0.3.5"
+          pkcs11-check-version: "0.5.0"
           upload-artifacts: false
       - name: Assert tool-version equals the floor
         if: always()
         env:
           TOOL_VERSION: ${{ steps.run.outputs.tool-version }}
         run: |
-          test "$TOOL_VERSION" = "0.3.5" || { echo "::error::tool-version='$TOOL_VERSION', want 0.3.5"; exit 1; }
+          test "$TOOL_VERSION" = "0.5.0" || { echo "::error::tool-version='$TOOL_VERSION', want 0.5.0"; exit 1; }
 
   scheduled-failure:
     # On a scheduled failure, open or update the one tracking issue with the

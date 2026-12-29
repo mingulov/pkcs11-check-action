@@ -3,7 +3,7 @@
 # bash examples/power.sh ./power-report
 set -euo pipefail
 
-version=0.3.5
+version=0.5.0
 match='test_interop.py and (test_rsa_pss_sign_p11_verify_crypto or test_ecdsa_sign_p11_verify_crypto or test_aes_gcm_encrypt_p11_decrypt_crypto or test_hmac_sha256_interop)'
 if [ "${1-}" = --selection ]; then
   printf 'version=%s\nmatch=%s\n' "$version" "$match"
@@ -22,21 +22,20 @@ export DEBIAN_FRONTEND=noninteractive
 test "$(dpkg --print-architecture)" = ppc64el
 apt-get -o Acquire::Retries=3 update -qq
 apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
-  ca-certificates softhsm2 python3-venv python3-psutil
-# Debian supplies the native psutil extension. Never fall back to source builds.
-python3 -m venv --system-site-packages /opt/check
+  ca-certificates softhsm2 python3-venv
+python3 -m venv /opt/check
 /opt/check/bin/python -m pip install --only-binary=:all: --no-compile \
   --disable-pip-version-check "pkcs11-check==$VERSION"
 /opt/check/bin/python -m pip check
 /opt/check/bin/python - <<'PY' | tee /report/platform.txt
 import platform, ssl, sysconfig
-import cffi, cryptography, psutil
+import cffi, cryptography
 from cryptography.hazmat.backends.openssl.backend import backend
 print(platform.machine(), sysconfig.get_platform(), platform.python_version())
 assert sysconfig.get_platform() == "linux-ppc64le"
 print(ssl.OPENSSL_VERSION)
 print("cryptography", cryptography.__version__, backend.openssl_version_text())
-print("cffi", cffi.__version__, "psutil", psutil.__version__)
+print("cffi", cffi.__version__)
 PY
 dpkg-query -W libsofthsm2 | tee -a /report/platform.txt
 export SOFTHSM2_CONF=/tmp/softhsm2.conf

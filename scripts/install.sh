@@ -9,7 +9,7 @@
 # output is tee'd there and the exit status is preserved through PIPESTATUS.
 set -euo pipefail
 
-MIN_TOOL_VERSION=0.3.5
+MIN_TOOL_VERSION=0.5.0
 MAX_TOOL_VERSION_EXCL=1.0
 
 # version_lt A B: true when release A < release B, comparing leading numeric fields
@@ -37,10 +37,6 @@ main() {
   version=${2-}
 
   case "$version" in
-    preview)
-      spec=$("$python" "${0%/*}/toolcache.py" preview)
-      expected=${P11CA_EXPECTED_VERSION-}
-      ;;
     "" | latest)
       # `latest` tracks the newest release from the floor below the next
       # major: a new tool major may need an action change first, so users opt
@@ -54,7 +50,7 @@ main() {
       expected=${P11CA_EXPECTED_VERSION-}
       ;;
     *[!0-9A-Za-z.+!_-]*)
-      echo "::error::pkcs11-check-version must be 'latest', 'preview' or a version such as 0.3.5, got '$version'"
+      echo "::error::pkcs11-check-version must be 'latest' or a version such as 0.5.0, got '$version'"
       exit 2
       ;;
     *)
