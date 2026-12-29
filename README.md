@@ -43,7 +43,7 @@ jobs:
 ```
 
 The run on `main` makes the report that pull requests are compared with (`baseline: branch`). For
-SoftHSM2 these tests take about 10 minutes. `smoke` takes one, but it uses almost no mechanisms: it
+SoftHSM2 these tests take about 13 minutes. `smoke` takes one, but it uses almost no mechanisms: it
 shows that the module loads and answers. Without a baseline the step fails only on crashes, timeouts
 and lost results. [All rules](docs/results.md#when-the-step-fails).
 
