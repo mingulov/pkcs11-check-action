@@ -951,8 +951,15 @@ def _no_longer_passing(
     return [(name, now, number) for (name, now), number in found.items()]
 
 
-def comparison_exit(code: str, changes: Changes | None) -> str:
-    """The exit code of `compare-results`, with a passed test that is gone as a regression."""
+def comparison_exit(code: str, changes: Changes | None, baseline: str) -> str:
+    """The exit code of `compare-results`, with a passed test that is gone as a regression.
+
+    A baseline without any test is no baseline.
+    """
+    path = resolve_results_path(Path(baseline)) if baseline else None
+    if code in ("0", "1") and path is not None and evidence_ok(path):
+        if not load_counts(path)[0]["total"]:
+            return "2"
     return "1" if code == "0" and changes is not None and changes.vanished else code
 
 
@@ -1150,7 +1157,7 @@ def _known_lines(ctx: SummaryContext) -> list[str]:
     if not known.reviewed:
         why = "The run is incomplete, or its result has no review of the list."
         return ["", f"The list of known failures could not be checked. {why}"]
-    out = ["", f"Known failures: {_tests(len(known.expected))} failed as listed."]
+    out = ["", f"Known failures: {_tests(len(known.expected))} ended as listed."]
     listed = set(known.expected)
     fresh = [one for one in ctx.findings if one.nodeid not in listed]
     if fresh:
@@ -1457,7 +1464,7 @@ def _decide_from_env(env: Mapping[str, str]) -> tuple[int, str]:
     )
     known = read_known(results, bool(env.get("P11CA_KNOWN_FAILURES")))
     changes = read_changes(results.parent / "baseline-compare.json")
-    baseline_exit = comparison_exit(env.get("P11CA_BASELINE_EXIT", "").strip(), changes)
+    baseline_exit = comparison_exit(env.get("P11CA_BASELINE_EXIT", "").strip(), changes, baseline)
     listed = 0  # new failures that this change itself lists as known
     if baseline_exit == "1" and known is not None and known.reviewed:
         if (
@@ -1542,7 +1549,7 @@ def _summarize(env: Mapping[str, str]) -> int:
     found = findings.read_findings(_iter_records(report_dir / "report.jsonl"), normalize_target)
     baseline = env.get("P11CA_BASELINE", "")
     changes = read_changes(report_dir / "baseline-compare.json") if baseline else None
-    baseline_exit = comparison_exit(env.get("P11CA_BASELINE_EXIT", "").strip(), changes)
+    baseline_exit = comparison_exit(env.get("P11CA_BASELINE_EXIT", "").strip(), changes, baseline)
     baseline_spec = env.get("P11CA_BASELINE_SPEC", "")
     mismatch = ""
     if baseline_spec and baseline:
@@ -1764,9 +1771,9 @@ def _compare_summary(env: Mapping[str, str]) -> int:
     """Outputs, summary section and one annotation for the compare sub-action."""
     compared = Path(env.get("P11CA_COMPARE_FILE") or os.devnull)
     changes = read_changes(compared.with_suffix(".json"))
-    code = comparison_exit(env.get("P11CA_COMPARE_EXIT", "").strip(), changes)
-    fail_on_regressions = env.get("P11CA_FAIL_ON_REGRESSIONS", "false") == "true"
     baseline, current = env.get("P11CA_BASELINE", ""), env.get("P11CA_CURRENT", "")
+    code = comparison_exit(env.get("P11CA_COMPARE_EXIT", "").strip(), changes, baseline)
+    fail_on_regressions = env.get("P11CA_FAIL_ON_REGRESSIONS", "false") == "true"
     try:
         text = compared.read_text(encoding="utf-8", errors="replace")
     except OSError:

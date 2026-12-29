@@ -275,7 +275,7 @@ def test_ci_pr_job_count_at_most_14():
         ("vectors-warm", "cctv visible to the run"),
         ("vectors-reuse", "want restored"),
         ("hostile-inputs", "no tests ran"),
-        ("no-evidence", "elsewhere.json not written"),
+        ("no-evidence", "elsewhere.json was written"),
     ],
 )
 def test_every_old_assertion_present(job_id, marker):
@@ -292,7 +292,7 @@ def test_every_old_assertion_present(job_id, marker):
     "job_id,step",
     [
         ("usage-errors", "Init a second token with the default PIN"),
-        ("usage-errors", "Run with the JSON report redirected (must fail)"),
+        ("usage-errors", "Run with the JSON report sent elsewhere (must fail)"),
         ("vectors", "Empty the default data dir"),
         ("vectors", "Call with the emptied data dir"),
     ],

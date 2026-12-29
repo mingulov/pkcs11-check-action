@@ -59,7 +59,7 @@ def test_known_failures_pass(monkeypatch, tmp_path, write_run):
     assert report.main(["policy"]) == 0
     text = summary.read_text(encoding="utf-8")
     assert text.startswith("### pkcs11-check PASS: m.so, only known failures\n")
-    assert "Known failures: 2 tests failed as listed." in text
+    assert "Known failures: 2 tests ended as listed." in text
     assert "Not in the list" not in text
     assert _outputs(out)["unknown-failures"] == "0"
     assert not (tmp_path / "known-failures.toml").exists()

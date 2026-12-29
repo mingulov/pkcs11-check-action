@@ -380,3 +380,17 @@ def test_a_run_with_only_skipped_tests_is_not_called_clean(tmp_path, write_run, 
     write_run(tmp_path, summary=counts, units=[{"target": "a.py", "status": "passed"}])
     env = {"P11CA_REPORT_DIR": str(tmp_path), "P11CA_EXIT_CODE": "0"}
     assert report._decide_from_env(env) == (0, want)
+
+
+@pytest.mark.parametrize(("spec", "want"), [("", 2), ("branch", 0)])
+def test_a_baseline_without_any_test_is_no_baseline(tmp_path, write_run, spec, want):
+    base = tmp_path / "base"
+    base.mkdir()
+    write_run(base, summary={"total": 0}, units=[])
+    write_run(tmp_path, summary={"total": 1, "failed": 1},
+              units=[{"target": "a.py", "status": "failed"}])
+    env = {"P11CA_REPORT_DIR": str(tmp_path), "P11CA_EXIT_CODE": "1", "P11CA_BASELINE": str(base),
+           "P11CA_BASELINE_SPEC": spec, "P11CA_BASELINE_EXIT": "0"}
+    code, message = report._decide_from_env(env)
+    assert code == want
+    assert "no regressions" not in message
