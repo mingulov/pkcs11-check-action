@@ -269,6 +269,58 @@ jobs:
         with:
           module: /usr/lib/softhsm/libsofthsm2.so
 
+  pull-request:
+    # The Quick start of the README: all tests, a comparison with main and the full profile. Then
+    # its report starts a list of known failures, and the same tests must pass with this list.
+    name: Quick start, profile and known failures
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Init token
+        uses: ./.github/actions/softhsm-token
+      - name: Quick start
+        id: all
+        uses: ./
+        with:
+          module: /usr/lib/softhsm/libsofthsm2.so
+          pin: "1234"
+          marker: not (stress or fuzz or slow)
+          baseline: branch
+          fail-on-findings: false # SoftHSM2 crashes in this version
+          profile: full
+      - name: Known failures of one area
+        id: some
+        uses: ./
+        with:
+          module: /usr/lib/softhsm/libsofthsm2.so
+          marker: ""
+          match: test_ckr_object
+          fail-on-findings: false
+          upload-artifacts: false
+      - name: The same with the list from its report
+        id: listed
+        uses: ./
+        with:
+          module: /usr/lib/softhsm/libsofthsm2.so
+          marker: ""
+          match: test_ckr_object
+          known-failures: ${{ steps.some.outputs.report-dir }}/known-failures.toml
+          upload-artifacts: false
+      - name: Assert
+        env:
+          ALL: ${{ steps.all.outputs.report-dir }}
+          SOME_FAILED: ${{ steps.some.outputs.failed }}
+          FAILED: ${{ steps.listed.outputs.failed }}
+          UNKNOWN: ${{ steps.listed.outputs.unknown-failures }}
+        run: |
+          grep '^Pairs of a mechanism' "$ALL/profile.txt"
+          test -s "$ALL/known-failures.toml"
+          echo "failed: $SOME_FAILED, with the list: $FAILED, not in it: $UNKNOWN"
+          test "$SOME_FAILED" -gt 0
+          test "$FAILED" = "$SOME_FAILED"
+          test "$UNKNOWN" = 0
+
   vectors:
     # First call fetches (or restores) cctv and saves it to the cache; a second call in
     # the same job finds it current; emptying the default data dir and calling again
@@ -1000,6 +1052,7 @@ jobs:
       - usage-errors
       - no-leaks
       - matrix-names
+      - pull-request
       - vectors
       - baseline
       - reference

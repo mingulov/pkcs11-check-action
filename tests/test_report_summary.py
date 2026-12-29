@@ -25,7 +25,6 @@ def _ctx(**overrides) -> report.SummaryContext:
         tool_version="0.3.2",
         failing=[("t::a", 1, "failed")],
         skip_rows=[],
-        warnings=[],
         doctor_failed=False,
         doctor_text="",
         baseline_path="",
@@ -41,11 +40,10 @@ def _ctx(**overrides) -> report.SummaryContext:
 
 def test_summary_header_and_counts():
     text = report.build_summary(_ctx())
-    assert "## pkcs11-check: findings (exit 1)" in text
-    assert "libfoo.so" in text
+    assert "`libfoo.so` · slot 0 · tests: `smoke`" in text
     assert "/w/build" not in text
-    assert "| xpassed |" in text
-    assert "| error |" in text
+    assert "| passed | failed | crashed | xfailed | skipped | total |" in text
+    assert "| 0 | 1 | 0 | 0 | 0 | 1 |" in text
     assert "pkcs11-check 0.3.2" in text
     assert "`t::a`" in text
 
@@ -83,8 +81,8 @@ def test_summary_doctor_details_with_non_doctor_failure(doctor_failed):
     )
     assert "<details>" in text
     assert "module file: not found" in text
-    assert text.index("**Failed in: test**") < text.index("### Setup diagnosis (doctor)")
-    assert text.index("</details>") < text.index("#### pkcs11-check call")
+    assert text.index("**Failed in: test**") < text.index("Setup diagnosis (doctor)")
+    assert text.index("</details>") < text.index("| passed | failed |")
 
 
 def test_summary_doctor_failure_has_no_duplicate_details():
@@ -407,8 +405,8 @@ def test_summary_shows_every_integer_count(monkeypatch, tmp_path, write_run):
     _, summary = _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1")
     report.main(["summarize"])
     text = summary.read_text(encoding="utf-8")
-    assert "| crash_limited | 2 |" in text
-    assert "| child_crash | 1 |" in text
+    assert " crash_limited |" in text
+    assert " child_crash |" in text
     assert "duration_s" not in text
     assert "| incomplete |" not in text
 
@@ -447,8 +445,8 @@ def test_failing_tests_shown_testcases_relative(monkeypatch, tmp_path, write_run
     report.main(["summarize"])
     text = summary.read_text(encoding="utf-8")
     out = capsys.readouterr().out
-    assert "`acvp/test_acvp_eddsa.py::TestEdDsaKeyVer::test_keyver` ×1 (failed)" in text
-    assert "`test_hang.py` ×1 (timeout)" in text
+    assert "`acvp/test_acvp_eddsa.py::TestEdDsaKeyVer::test_keyver`" in text
+    assert "`test_hang.py` (timeout)" in text
     assert "site-packages" not in text
     assert "acvp/test_acvp_eddsa.py::TestEdDsaKeyVer::test_keyver" in out
 
@@ -467,8 +465,7 @@ def test_summary_reference_missing():
     text = report.build_summary(_ctx(
         baseline_spec="branch", reference_note="no reference (none in the last 3 trusted runs)",
     ))
-    assert "### Baseline comparison" in text
-    assert "comparison not run: no reference (none in the last 3 trusted runs)" in text
+    assert "Not compared with `branch`: no reference (none in the last 3 trusted runs)" in text
 
 
 def test_summary_version_mismatch_says_not_gating():
@@ -564,8 +561,7 @@ def test_summary_first_line_is_verdict_pass(monkeypatch, tmp_path, write_run):
                       P11CA_FAIL_ON_FINDINGS="true")
     assert report.main(["summarize"]) == 0
     first = summary.read_text(encoding="utf-8").splitlines()[0]
-    assert first.startswith("### pkcs11-check: PASS")
-    assert "—" in first and "clean" in first
+    assert first == "### pkcs11-check PASS: m.so, clean"
 
 
 def test_summary_first_line_is_verdict_fail_with_reason(monkeypatch, tmp_path, write_run):
@@ -775,7 +771,7 @@ def test_summary_shows_install_tail(monkeypatch, tmp_path, capsys):
     )
     assert report.main(["summarize"]) == 0
     lines = summary.read_text(encoding="utf-8").splitlines()
-    assert lines[0].startswith("### pkcs11-check: FAIL")
+    assert lines[0].startswith("### pkcs11-check FAIL: m.so, ")
     assert lines[2] == "**Failed in: install**"
     assert "ERROR: No matching distribution found for pkcs11-check==9.9.9" in lines
     assert "````text" in lines
@@ -1113,8 +1109,8 @@ def test_missing_actions_read_is_error_annotation_but_exit_0(
     ("call", "artifact", "module", "want"),
     [
         ("1", "provider-new", "/w/build/libfoo.so",
-         "#### pkcs11-check call 1: provider-new"),
-        ("2", "", "/w/build/libfoo.so", "#### pkcs11-check call 2: libfoo.so"),
+         "### pkcs11-check PASS: provider-new, clean"),
+        ("2", "", "/w/build/libfoo.so", "### pkcs11-check PASS: libfoo.so (call 2), clean"),
     ],
 )
 def test_header_has_call_number_and_name(monkeypatch, tmp_path, write_run, call, artifact,
@@ -1124,20 +1120,16 @@ def test_header_has_call_number_and_name(monkeypatch, tmp_path, write_run, call,
                       P11CA_CALL=call, P11CA_ARTIFACT_NAME=artifact, P11CA_MODULE=module)
     assert report.main(["summarize"]) == 0
     headers = [line for line in summary.read_text(encoding="utf-8").splitlines()
-               if line.startswith("#### pkcs11-check call ")]
+               if line.startswith("#")]
     assert headers == [want]
 
 
 def test_two_calls_same_module_distinct_headers():
     first = report.build_summary(_ctx(call_number="1", module="/w/libfoo.so"))
     second = report.build_summary(_ctx(call_number="2", module="/w/libfoo.so"))
-    headers = [
-        [line for line in text.splitlines() if line.startswith("#### pkcs11-check call ")]
-        for text in (first, second)
-    ]
-    assert headers == [
-        ["#### pkcs11-check call 1: libfoo.so"],
-        ["#### pkcs11-check call 2: libfoo.so"],
+    assert [text.splitlines()[0] for text in (first, second)] == [
+        "### pkcs11-check PASS: libfoo.so",
+        "### pkcs11-check PASS: libfoo.so (call 2)",
     ]
 
 
@@ -1222,7 +1214,7 @@ def test_non_gating_crashes_warn_when_fail_on_findings_false(
     banner = ("⚠ 5 crashed/timed-out units — not gating because "
               "fail-on-findings is false")
     assert banner in text
-    assert text.index("crashed/timed-out units") < text.index("\n## pkcs11-check: findings")
+    assert text.index("crashed/timed-out units") < text.index("| passed | failed |")
     out = capsys.readouterr().out
     assert out.count("::warning title=pkcs11-check crashed units::") == 5
     assert "test_segv.py (SIGSEGV)" in out
@@ -1393,17 +1385,15 @@ def test_crash_details_block_lists_units_with_tests_and_stderr(
                       P11CA_FAIL_ON_FINDINGS="true")
     assert report.main(["summarize"]) == 0
     text = summary.read_text(encoding="utf-8")
-    assert "<details><summary>Crashed/timed-out units (2)</summary>" in text
+    assert "#### Crashed or timed out (2)" in text
     assert "`test_segv.py` (SIGSEGV)" in text
     assert "`test_hang.py` (timeout)" in text
     assert "`test_segv.py::test_x`" in text
     assert "`test_hang.py::test_y`" in text
     assert "Fatal Python error" in text
     assert "\x1b" not in text
-    assert "Full output: see the test step log." in text
-    assert "</details>" in text
-    # Appended after the failing-tests section, not prepended.
-    assert text.index("### Failing tests") < text.index("Crashed/timed-out units (2)")
+    # A crash is worse than a failed test, so it comes first.
+    assert text.index("Crashed or timed out (2)") < text.index("#### Failed tests")
     # No exit-code changes: findings still gate the policy.
     assert report.main(["policy"]) == 1
 
@@ -1413,8 +1403,8 @@ def test_crash_details_block_absent_without_bad_units(monkeypatch, tmp_path, wri
               records=[make_test_report("a::x", "failed")])
     _, summary = _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1")
     assert report.main(["summarize"]) == 0
-    assert "Crashed/timed-out units" not in summary.read_text(encoding="utf-8")
-    assert "Crashed/timed-out units" not in report.build_summary(_ctx())
+    assert "Crashed or timed out" not in summary.read_text(encoding="utf-8")
+    assert "Crashed or timed out" not in report.build_summary(_ctx())
 
 
 def test_crash_details_missing_stderr_skipped_silently(monkeypatch, tmp_path, write_run):
@@ -1430,7 +1420,7 @@ def test_crash_details_missing_stderr_skipped_silently(monkeypatch, tmp_path, wr
     _, summary = _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1")
     assert report.main(["summarize"]) == 0
     text = summary.read_text(encoding="utf-8")
-    assert "<details><summary>Crashed/timed-out units (3)</summary>" in text
+    assert "#### Crashed or timed out (3)" in text
     assert "`a.py` (SIGSEGV)" in text
     # No other section in this minimal run emits a fence; absent stderr adds none.
     assert "````" not in text
@@ -1462,5 +1452,5 @@ def test_crash_details_includes_crash_limited(monkeypatch, tmp_path, write_run):
     _, summary = _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1")
     assert report.main(["summarize"]) == 0
     text = summary.read_text(encoding="utf-8")
-    assert "<details><summary>Crashed/timed-out units (1)</summary>" in text
+    assert "#### Crashed or timed out (1)" in text
     assert "`a.py` (crash_limited)" in text

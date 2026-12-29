@@ -5,6 +5,12 @@
 Needs pkcs11-check 0.5.0 or later. If you pin 0.3.5, change the pin, or stay on
 `mingulov/pkcs11-check-action@v1.1.0`.
 
+- **Clear run page:** the verdict first, then what got worse and each failed test with its severity
+  and the rule of the standard.
+- **`known-failures`:** a file with reviewed failures. Only a new failure fails the step. Each report
+  has a file to start from.
+- **`profile`:** also show what the module does with each mechanism, and what changed.
+- **Pull requests from forks:** a run without a PIN is not compared with one that had it.
 - **Workers and shards:** share a long run between several tokens or several jobs
   (`worker-config`, `workers`, `shard-*`). See [docs/parallel.md](docs/parallel.md).
 - **Clear errors:** the annotation says why a step failed, for example "PIN incorrect for slot 0".

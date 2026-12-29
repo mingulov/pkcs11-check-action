@@ -31,6 +31,9 @@ if [ "$code" -eq 0 ]; then
   # An uncaught exception exits 1 as well (typer prints a boxed traceback): only exit 1 with
   # the tool's verdict line is "regressions"; anything else is a broken comparison.
   if [ "$code" -eq 1 ] && ! grep -q 'RESULT: REGRESSIONS DETECTED' "$out"; then code=2; fi
+  # The same comparison with the names of the changed tests, for the job summary.
+  bash "$here/pristine.sh" "$bin" compare-results --output json "$baseline" "$current" \
+    >"${out%.txt}.json" 2>/dev/null || true
 else
   cat "$out"
   code=2

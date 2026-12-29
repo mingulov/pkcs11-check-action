@@ -1949,9 +1949,20 @@ def test_extract_keeps_only_needed(tmp_path):
     assert not (tmp_path / "out" / "sub").exists()
 
 
+def test_extract_keeps_the_profile(tmp_path):
+    archive = _zip(tmp_path / "a.zip", {
+        "results.json": b"{}", "profile/report.jsonl": b"x\n", "profile/results.json": b"big",
+        "a/profile/report.jsonl": b"big",
+    })
+    reference.safe_extract(archive, tmp_path / "out")
+    kept = sorted(p.relative_to(tmp_path / "out").as_posix()
+                  for p in (tmp_path / "out").rglob("*") if p.is_file())
+    assert kept == ["profile/report.jsonl", "results.json"]
+
+
 def test_extract_ignores_nested_keep_files(tmp_path):
-    # M1: keep matching is root-level only, both separators — nested
-    # keep-named entries stay packed (nothing reads them).
+    # M1: the whole path must match, with both separators: other nested
+    # files of these names stay packed (nothing reads them).
     archive = _zip(
         tmp_path / "a.zip",
         {

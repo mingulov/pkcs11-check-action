@@ -334,7 +334,7 @@ def test_prepare_writes_identity_txt(tmp_path):
     lines = (Path(outputs["report-dir"]) / "identity.txt").read_text(encoding="utf-8").splitlines()
     assert lines[0] == f"identity={outputs['identity']}"
     assert re.fullmatch(r"config=[0-9a-f]{8}", lines[1])
-    assert len(lines) == 2
+    assert lines[2:] == ["pin=no"]
     proc, named = prep(tmp_path, P11CA_ARTIFACT_NAME="My-Results")
     assert proc.returncode == 0, proc.stdout
     named_lines = (Path(named["report-dir"]) / "identity.txt").read_text(

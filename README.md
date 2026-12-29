@@ -2,8 +2,8 @@
 
 Test your PKCS#11 module in GitHub Actions with
 [pkcs11-check](https://github.com/mingulov/pkcs11-check). The action installs the tool, checks your
-setup, runs the tests and shows the result on the run page. A pull request fails only when it makes
-something worse.
+setup, runs the tests and shows the result on the run page: what is wrong, how serious it is, and
+which rule of the standard says so. A pull request fails only when it makes something worse.
 
 ## Quick start
 
@@ -35,17 +35,20 @@ jobs:
       - uses: mingulov/pkcs11-check-action@v1
         with:
           module: /usr/lib/softhsm/libsofthsm2.so   # your .so / .dylib / .dll
-          pin: ${{ secrets.TOKEN_PIN }}             # an unset secret is a PIN-less run
+          pin: "1234"                               # the throwaway token from above
+          marker: not (stress or fuzz or slow)      # the default, smoke, checks only the basics
           baseline: branch                          # fail only on regressions
+          profile: full                             # also show what each mechanism does
           pkcs11-check-version: "0.5.0"             # pinned: comparisons gate on one version
 ```
 
-Add a repository secret `TOKEN_PIN` with the user PIN, here `1234`. Without it the run has no PIN,
-and tests that need a login are skipped.
+The run on `main` makes the report that pull requests are compared with (`baseline: branch`). For
+SoftHSM2 these tests take about 13 minutes. `smoke` takes one, but it uses almost no mechanisms: it
+shows that the module loads and answers. Without a baseline the step fails only on crashes, timeouts
+and lost results. [All rules](docs/results.md#when-the-step-fails).
 
-The run on `main` makes the report that pull requests are compared with (`baseline: branch`). The
-default tests, `smoke`, take a few minutes. Without a baseline the step fails only on crashes,
-timeouts and lost results. [All rules](docs/results.md#when-the-step-fails).
+For a real HSM, put the PIN into a secret: `pin: ${{ secrets.TOKEN_PIN }}`. A pull request from a fork
+gets no secrets, so its run has no PIN. It is then not compared.
 
 ## Examples
 
@@ -103,6 +106,8 @@ OASIS PKCS #11 profile.
 | `args` | `""` | Extra `pkcs11-check test` arguments, split on whitespace (no globbing, no quotes). `--interface X` / `-i X` is also passed to doctor. |
 | `baseline` | `""` | What to compare with; findings then mean *new* findings. A path to a previous `results.json` (or a directory holding one), or `branch`, `branch:<name>`, `release`, `release:<glob>`: see [comparing reports](docs/comparing.md). |
 | `fail-on-findings` | `auto` | `auto` (default): crashes, timeouts and lost evidence fail; findings fail only as regressions against a baseline. `true`: any finding fails. `false`: findings never fail. Setup and usage errors always fail. |
+| `known-failures` | `""` | Path to a TOML file with reviewed failures. A failed test that it does not name fails the step, one that it names does not: see [known failures](docs/results.md#known-failures). |
+| `profile` | `false` | `full`: also measure what the module does with each mechanism, and show it with the changes since the baseline. `quick`: only a small sample of them. It never fails the step. See [behavior profile](docs/results.md#behavior-profile). |
 | `upload-artifacts` | `true` | `true` or `false`. |
 | `artifact-name` | `""` | Empty: a name unique per job, matrix leg and invocation. |
 | `pkcs11-check-version` | `latest` | A PyPI version such as `0.5.0`, or `latest` for the newest `0.x` below `1.0`. Pin it for reproducible runs and when gating on a baseline. |
@@ -134,6 +139,7 @@ The most useful outputs are `result` (`pass`, `findings` or `error`), `failed`, 
 
 - [Compare reports](docs/comparing.md): with the target branch, with a release, two runs, or a whole matrix
 - [Known failures and tests to leave out](docs/results.md#known-failures)
+- [Behavior profile](docs/results.md#behavior-profile): what the module does with each mechanism
 - [Hardware, network and shared HSMs](docs/hsm.md)
 - [Test vectors and caching](docs/vectors.md)
 
