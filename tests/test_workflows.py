@@ -30,6 +30,16 @@ def test_workflows_cancel_superseded_runs(name):
     assert concurrency["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
 
 
+def test_a_job_that_builds_a_moving_branch_leaves_nothing_for_other_jobs():
+    doc = _load("behavior-profile.yml")
+    assert doc["permissions"] == {"contents": "read"}
+    steps = doc["jobs"]["softhsm2"]["steps"]
+    assert steps[0]["with"]["persist-credentials"] is False
+    calls = [step["with"] for step in steps if step.get("uses") == "./"]
+    assert [call["cache"] for call in calls] == [False, False]
+    assert re.fullmatch("[0-9a-f]{40}", doc["env"]["RELEASE_COMMIT"])
+
+
 def test_ci_runs_weekly():
     assert _load("ci.yml")["on"]["schedule"]
 

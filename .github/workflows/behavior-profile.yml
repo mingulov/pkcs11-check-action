@@ -24,6 +24,7 @@ permissions:
 
 env:
   RELEASE: "2.7.0"
+  RELEASE_COMMIT: 13e6e86b83748fef74046dbf0c91f664b7acc1c3
 
 jobs:
   softhsm2:
@@ -32,6 +33,8 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # the build below runs code of another project
       - name: Build both versions, each with a token
         run: |
           for attempt in 1 2 3; do
@@ -43,6 +46,9 @@ jobs:
           for version in "$RELEASE" main; do
             src="$RUNNER_TEMP/src-$version" dir="$RUNNER_TEMP/softhsm2-$version"
             git clone -q --depth 1 --branch "$version" https://github.com/softhsm/SoftHSMv2.git "$src"
+            if [ "$version" = "$RELEASE" ]; then
+              test "$(git -C "$src" rev-parse HEAD)" = "$RELEASE_COMMIT"
+            fi
             git -C "$src" log -1 --format="$version is %h of %cs: %s"
             (
               cd "$src"
@@ -64,6 +70,7 @@ jobs:
         with:
           module: ${{ runner.temp }}/softhsm2-${{ env.RELEASE }}/lib/softhsm/libsofthsm2.so
           profile: full
+          cache: false # code of another project ran here: save nothing that other jobs use
           fail-on-findings: false
           artifact-name: softhsm2-release
 
@@ -75,6 +82,7 @@ jobs:
         with:
           module: ${{ runner.temp }}/softhsm2-main/lib/softhsm/libsofthsm2.so
           profile: full
+          cache: false # code of another project ran here: save nothing that other jobs use
           baseline: ${{ steps.release.outputs.report-dir }}
           fail-on-findings: false
           artifact-name: softhsm2-main
