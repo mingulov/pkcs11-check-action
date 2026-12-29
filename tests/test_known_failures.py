@@ -155,6 +155,9 @@ def test_a_change_can_list_its_new_failure(monkeypatch, tmp_path, write_run, cap
     {"failing": [A], "transitions": {"b.py": {"baseline": "passed", "current": None}}},
     {"failing": [A], "transitions": {"b.py": {"baseline": None, "current": "crashed"}}},
     {"failing": [A], "transitions": {"b.py": {"baseline": "skipped", "current": "error"}}},
+    {"failing": [A], "transitions": {"b.py": {"baseline": None, "current": "failed"}}},
+    {"failing": [A], "transitions": {"b.py": {"baseline": "passed", "current": "failed"}}},
+    {"failing": [A], "earlier_result_unknown": [{"target": B, "current": "failed"}]},
     {"failing": [A], "unknown_statuses": [{"target": "b.py", "status": "odd"}]},
     {"failing": [A], "failed": 2},
     {"failing": [A], "crash": 1},
@@ -200,6 +203,18 @@ def test_prepare_says_whether_there_is_a_pin(tmp_path, env, want):
     assert proc.returncode == 0, proc.stdout
     text = (Path(outputs["report-dir"]) / "identity.txt").read_text(encoding="utf-8")
     assert f"pin={want}\n" in text
+
+
+@pytest.mark.parametrize(("in_baseline", "want"), [([B], 0), ([], 1)])
+def test_an_unlisted_failure_must_be_in_the_baseline_by_name(
+    monkeypatch, tmp_path, write_run, in_baseline, want
+):
+    _failed_run(tmp_path, write_run, A, B)
+    _review(tmp_path, failed=1, expected=[A])
+    _with_baseline(monkeypatch, tmp_path, write_run, "1")
+    _failed_run(tmp_path / "base", write_run, *in_baseline)
+    _changes(tmp_path, failing=[A])
+    assert report.main(["policy"]) == want
 
 
 def test_verdict_says_how_much_got_worse(monkeypatch, tmp_path, write_run):

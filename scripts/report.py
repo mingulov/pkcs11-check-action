@@ -800,16 +800,23 @@ def _only_failing(doc: dict, failing: list[str]) -> bool:
     Anything else that can be a regression, and anything unclear, gives False: the caller lets
     a known failure pass then, and must not hide a crash or a test file that is gone.
     """
+    named = {name.partition("::")[0] for name in failing}
+
+    def explained(file: str, change: dict) -> bool:
+        if change["current"] == "failed":
+            return normalize_target(file).partition("::")[0] in named
+        if change["current"] is None:
+            return change["baseline"] != "passed"
+        return change["current"] in ("passed", "skipped")
+
     try:
         counts = {key: doc["counts"][key]["delta"] for key in ("failed", "crash", "child_crash")}
         return (
             bool(failing)
             and not doc["unknown_statuses"]
-            and all(
-                change["current"] in ("passed", "failed", "skipped")
-                or (change["current"] is None and change["baseline"] != "passed")
-                for change in doc["transitions"].values()
-            )
+            # Failures that the tool could not compare by name.
+            and not doc.get("earlier_result_unknown")
+            and all(explained(file, change) for file, change in doc["transitions"].items())
             and counts["failed"] <= len(failing)
             and counts["crash"] <= 0
             and counts["crash"] + counts["child_crash"] <= 0
@@ -1219,6 +1226,18 @@ def reference_status(
     return "none-error"
 
 
+def _all_named(results: Path, baseline_path: Path | None, known: Known) -> bool:
+    """Whether each failure of this run is a listed one, or failed in the baseline as well."""
+
+    def failed(path: Path) -> set[str]:
+        names = failing_nodeids(path.with_name("report.jsonl"), path)
+        return {normalize_target(name) for name in names}
+
+    if baseline_path is None:
+        return False
+    return failed(results) <= {*known.expected, *failed(baseline_path)}
+
+
 def _decide_from_env(env: Mapping[str, str]) -> tuple[int, str]:
     """Policy verdict from env, shared by the policy step and the summary."""
     results = Path(env.get("P11CA_REPORT_DIR") or os.devnull) / "results.json"
@@ -1239,7 +1258,11 @@ def _decide_from_env(env: Mapping[str, str]) -> tuple[int, str]:
     listed = 0  # new failures that this change itself lists as known
     if baseline_exit == "1" and known is not None and known.reviewed:
         changes = read_changes(results.parent / "baseline-compare.json")
-        if changes is not None and changes.listed(known.expected):
+        if (
+            changes is not None
+            and changes.listed(known.expected)
+            and _all_named(results, baseline_path, known)
+        ):
             listed = len(changes.failing)
             baseline_exit = "0"
     code, message = decide(
