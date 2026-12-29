@@ -101,6 +101,9 @@ comparison and the skip reasons are folded. When setup fails, it shows the last 
 | Baseline made by a different pkcs11-check version | comparison shown with a warning, never gating |
 | Incomplete run (a unit timed out, hit the crash limit, or could not be verified) | fails with `fail-on-findings: true` or `auto` (default), else passes with a warning. With a baseline, only incompleteness the baseline did not have counts, so a provider's known hang does not keep the gate red |
 
+A run whose tests were all skipped passes, and the page says "nothing was tested". To require a
+number of passed tests, check the output `passed` in a later step.
+
 A test that passed before and is skipped, xfailed or gone now counts as a regression. A test can be
 gone because the module no longer offers its mechanism.
 

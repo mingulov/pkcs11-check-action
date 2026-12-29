@@ -74,7 +74,7 @@ inputs:
     required: false
     default: ""
   fail-on-findings:
-    description: "auto, true or false. auto (default): crashes, timeouts and lost evidence fail; findings fail only as regressions against a baseline. true: any finding fails. false: findings never fail. Setup and usage errors always fail."
+    description: "auto, true or false. auto (default): crashes, timeouts and lost evidence fail; findings fail only as regressions against a baseline. true: any finding fails. false: findings never fail. When `branch` or `release` finds no report to compare with, or one of another pkcs11-check version, nothing fails for its findings. Setup and usage errors always fail."
     required: false
     default: "auto"
   known-failures:

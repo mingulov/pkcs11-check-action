@@ -369,3 +369,14 @@ def test_a_version_with_and_without_v_is_the_same(monkeypatch, tmp_path, write_r
     monkeypatch.setenv("P11CA_BASELINE", str(base))
     monkeypatch.setenv("P11CA_BASELINE_EXIT", "1")
     assert report.main(["policy"]) == 1
+
+
+@pytest.mark.parametrize(("counts", "want"), [
+    ({"skipped": 253, "total": 253}, "nothing was tested: all 253 tests were skipped"),
+    ({"skipped": 252, "passed": 1, "total": 253}, "clean"),
+    ({"skipped": 252, "xfailed": 1, "total": 253}, "clean"),
+])
+def test_a_run_with_only_skipped_tests_is_not_called_clean(tmp_path, write_run, counts, want):
+    write_run(tmp_path, summary=counts, units=[{"target": "a.py", "status": "passed"}])
+    env = {"P11CA_REPORT_DIR": str(tmp_path), "P11CA_EXIT_CODE": "0"}
+    assert report._decide_from_env(env) == (0, want)

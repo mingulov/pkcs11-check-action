@@ -86,7 +86,10 @@ def read_leg(path: Path) -> dict:
         # file, when present, still explains why in the message).
         return record
     counts, _ = load_counts(path / "results.json")
-    record["counts"] = {key: counts[key] for key in ("passed", "failed", "crashed", "total")}
+    record["counts"] = {
+        key: counts[key]
+        for key in ("passed", "failed", "crashed", "xfailed", "skipped", "total")
+    }
     if record["code"] is None:
         record["verdict"] = "error"
         record["message"] = "verdict.json missing or invalid"
@@ -115,7 +118,8 @@ def _counts_cell(record: dict) -> str:
         return "—"
     return (
         f"{counts['passed']} passed, {counts['failed']} failed, "
-        f"{counts['crashed']} crashed, {counts['total']} total"
+        f"{counts['crashed']} crashed, {counts['xfailed']} xfailed, "
+        f"{counts['skipped']} skipped, {counts['total']} total"
     )
 
 

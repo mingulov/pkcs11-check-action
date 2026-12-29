@@ -1481,6 +1481,9 @@ def _decide_from_env(env: Mapping[str, str]) -> tuple[int, str]:
         known=known,
         fail_on_now_passing="--fail-on-now-passing" in env.get("P11CA_ARGS", "").split(),
     )
+    counts = load_counts(results)[0]
+    if message == "clean" and 0 < counts["total"] == counts["skipped"]:
+        message = f"nothing was tested: all {counts['total']} tests were skipped"
     if listed and message == "no regressions vs baseline":
         message = f"{listed} newly failing, all in the list of known failures"
     if message == "regressions vs baseline":
