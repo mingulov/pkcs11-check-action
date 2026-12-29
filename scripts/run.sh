@@ -48,6 +48,7 @@ interface_from_args() {
         fi
         ;;
       --interface=*) argv+=(--interface "${word#--interface=}") ;;
+      -i?*) argv+=(--interface "${word#-i}") ;;
     esac
     i=$((i + 1))
   done

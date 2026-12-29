@@ -31,6 +31,8 @@ COUNT_KEYS = (
 )
 
 _BAD_UNIT_STATUSES = ("crashed", "timeout", "crash_limited")
+# Failed tests that caught a crash or a hang of the module in a child process of their own.
+_CAUGHT_KEYS = ("child_crash", "child_timeout")
 
 
 def _read_json(path: Path) -> object:
@@ -240,6 +242,31 @@ def baseline_shape_ok(path: Path) -> bool:
     )
 
 
+def _whole(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def evidence_ok(path: Path) -> bool:
+    """Whether this run left results that can be judged: whole counts and named units.
+
+    Stricter than baseline_shape_ok, because an empty or damaged file with exit code 0 would
+    read as a clean run.
+    """
+    if not baseline_shape_ok(path):
+        return False
+    doc = _read_json(path)
+    assert isinstance(doc, dict)
+    summary = doc["summary"]
+    return (
+        "total" in summary
+        and all(_whole(summary[key]) for key in (*COUNT_KEYS, *_CAUGHT_KEYS) if key in summary)
+        and all(
+            isinstance(unit, dict) and isinstance(unit.get("target"), str)
+            for unit in doc["units"]
+        )
+    )
+
+
 def normalize_target(target: str) -> str:
     """A unit target keyed testcases-relative, as pkcs11-check compare-results keys it.
 
@@ -277,6 +304,12 @@ def incomplete_markers(results_path: Path) -> set[str]:
             value = summary.get(key)
             if isinstance(value, int) and not isinstance(value, bool) and value > 0:
                 markers.add(f"<summary {key}>")
+        # Tests without a result: by name, or only how many. One more is one more marker.
+        named, number = doc.get("unfinished_tests"), doc.get("unfinished_units")
+        for name in named if isinstance(named, list) else []:
+            markers.add(f"<unfinished {normalize_target(str(name))}>")
+        for one in range(number if isinstance(number, int) and _whole(number) else 0):
+            markers.add(f"<unfinished number {one}>")
         if summary.get("incomplete") is True and not markers:
             markers.add("<summary incomplete>")
     return markers
@@ -295,8 +328,22 @@ def lost_evidence(results_path: Path, baseline_path: Path | None) -> bool:
     return bool(incomplete_markers(results_path) - incomplete_markers(baseline_path))
 
 
+def caught_crashes(results_path: Path) -> tuple[int, int]:
+    """How many failed tests caught a crash, and how many a hang, in a child process.
+
+    Their unit is "failed", not "crashed", and they are part of the count of failed tests.
+    """
+    doc = _read_json(results_path)
+    summary = doc.get("summary") if isinstance(doc, dict) else None
+    values = [summary.get(key) if isinstance(summary, dict) else 0 for key in _CAUGHT_KEYS]
+    crashes, hangs = (value if _whole(value) else 0 for value in values)
+    return crashes, hangs
+
+
 def crashed_units(results_path: Path) -> bool:
-    """True when some unit crashed, timed out or hit the crash limit."""
+    """True when the module crashed or hung: a whole unit, or in a child process of a test."""
+    if any(caught_crashes(results_path)):
+        return True
     doc = _read_json(results_path)
     units = doc.get("units") if isinstance(doc, dict) else None
     if not isinstance(units, list):
@@ -374,6 +421,8 @@ def strip_ansi(text: str) -> str:
 
 
 _CRASH_STDERR_LINES = 10
+_CRASH_SUMMARY_CAP = 30
+_CRASH_LINE_CAP = 300
 # The stack of the interpreter that ran the test: no line of it is about the module.
 _INTERPRETER_RE = re.compile(
     r"""\s*(Binary\ file\ ".*\bpython[\d.]*"|File\ ".*\.py",\ line\ \d+|<truncated\ rest
@@ -456,7 +505,7 @@ def tool_version_of(results_path: Path) -> str | None:
     """provenance.framework.version of a results.json, if recorded."""
     framework = _provenance(results_path).get("framework")
     version = framework.get("version") if isinstance(framework, dict) else None
-    return version if isinstance(version, str) else None
+    return version.removeprefix("v") if isinstance(version, str) else None
 
 
 def missing_vectors(results_path: Path, requested: list[str]) -> list[str]:
@@ -634,13 +683,27 @@ class Known:
     def expected(self) -> list[str]:
         return self.cases.get("expected", [])
 
+    def broken(self, fail_on_now_passing: bool) -> str:
+        """Why the list itself is wrong, whatever a baseline says; empty if it is right."""
+        changed, repaired = (len(self.cases.get(key, [])) for key in ("changed", "now_passing"))
+        if changed:
+            what = "failure is another one" if changed == 1 else "failures are other ones"
+            return f"{changed} listed {what} now, so the entry does not fit"
+        if repaired and fail_on_now_passing:
+            what = "failure passes" if repaired == 1 else "failures pass"
+            return f"{repaired} listed {what} now (--fail-on-now-passing)"
+        return ""
 
-def read_known(results_path: Path) -> Known | None:
-    """The review of the known failures; None if the run had no list."""
+
+def read_known(results_path: Path, asked: bool = False) -> Known | None:
+    """The review of the known failures; None if the run had no list.
+
+    asked: the job has a list. Then a result without a review is one that failed.
+    """
     doc = _read_json(results_path)
     block = doc.get("expected_failures") if isinstance(doc, dict) else None
     if not isinstance(block, dict):
-        return None
+        return Known() if asked else None
     known = Known(reviewed=block.get("status") == "reviewed")
     remaining = block.get("remaining")
     failed = remaining.get("failed") if isinstance(remaining, dict) else None
@@ -673,13 +736,14 @@ def decide(
     version_mismatch: bool = False,
     from_reference: bool = False,
     known: Known | None = None,
+    fail_on_now_passing: bool = False,
 ) -> tuple[int, str]:
     """Final step verdict: (process exit code, message). See the design's policy table.
 
     fail_on_findings is "true", "false" or "auto" (True and False still work): "auto"
     gates like "true" with a baseline, while without one only crashes, timeouts and lost
-    evidence fail. crashed: some unit ended "crashed", "timeout" or "crash_limited".
-    evidence_ok: results.json is a readable results document. lost: see lost_evidence().
+    evidence fail. crashed: see crashed_units(). evidence_ok: results.json is a readable
+    results document. lost: see lost_evidence().
     reference_missing: `baseline` named a reference (branch/release) that was not available;
     nothing about findings gates then. version_mismatch: baseline and run used different
     pkcs11-check versions; the comparison is reported but never gates.
@@ -703,11 +767,13 @@ def decide(
     if not evidence_ok:
         return 2, (
             f"pkcs11-check exited {code} but left no readable results.json "
-            "(does `args` override --output or --output-file?)"
+            "(see the log of the step `Run pkcs11-check`)"
         )
     if known is not None and mode != "false":
         if not known.reviewed:
             return 1, "the list of known failures could not be checked (see the job summary)"
+        if broken := known.broken(fail_on_now_passing):
+            return 1, broken
         compared = baseline_set and baseline_exit in ("0", "1") and not version_mismatch
         if known.unlisted and not compared:
             are = "test is" if known.unlisted == 1 else "tests are"
@@ -773,21 +839,28 @@ class Changes:
 
     failing: list[str] = field(default_factory=list)
     crashing: list[str] = field(default_factory=list)
-    without_result: list[str] = field(default_factory=list)
+    # Tests that passed before: name, what they are now, and how many (without names, of a file).
+    no_longer_passing: list[tuple[str, str, int]] = field(default_factory=list)
     gone_files: list[str] = field(default_factory=list)
     fixed: list[str] = field(default_factory=list)
+    # Tests that passed in the baseline and are not in this run: also in no_longer_passing.
+    vanished: list[str] = field(default_factory=list)
     # Whether the newly failing tests are all that got worse.
     only_failing: bool = False
 
     def counts(self) -> list[str]:
         """What got worse, in numbers."""
         worse = (
-            (self.failing, "newly failing"),
-            (self.crashing, "newly crashing"),
-            (self.without_result, "without a result now"),
-            (self.gone_files, "test files not run"),
+            (len(self.failing), "newly failing"),
+            (len(self.crashing), "newly crashing"),
+            (self.lost, "no longer passing"),
+            (len(self.gone_files), "test files not run"),
         )
-        return [f"{len(names)} {what}" for names, what in worse if names]
+        return [f"{number} {what}" for number, what in worse if number]
+
+    @property
+    def lost(self) -> int:
+        return sum(number for _, _, number in self.no_longer_passing)
 
     def listed(self, known: list[str]) -> bool:
         """Whether nothing got worse but tests that the project lists as known failures."""
@@ -840,6 +913,56 @@ def _gone_files(doc: dict) -> list[str]:
     ]
 
 
+def _vanished(doc: dict) -> list[str]:
+    """The tests that passed in the baseline and are gone, although the tool is the same.
+
+    `compare-results` lists them but does not count them as a regression, because another
+    version has other tests. With one version they are gone because the module lost something:
+    a mechanism that it no longer has has no tests.
+    """
+    versions, rows = doc.get("tool_version"), doc.get("missing_tests")
+    if not isinstance(versions, dict) or not isinstance(rows, list):
+        return []
+    if not versions.get("baseline") or versions.get("baseline") != versions.get("current"):
+        return []
+    return [
+        normalize_target(row["target"])
+        for row in rows
+        if isinstance(row, dict)
+        and row.get("baseline") == "passed"
+        and isinstance(row.get("target"), str)
+    ]
+
+
+def _no_longer_passing(
+    doc: dict, vanished: list[str], named: set[str]
+) -> list[tuple[str, str, int]]:
+    """What became of the tests that passed in the baseline, without those in *named*."""
+    found: dict[tuple[str, str], int] = {}
+    rows = doc.get("no_longer_passing")
+    for row in rows if isinstance(rows, list) else []:
+        row = row if isinstance(row, dict) else {"target": row}
+        name, number = row.get("target"), row.get("number")
+        if isinstance(name, str) and normalize_target(name) not in named:
+            key = (normalize_target(name), str(row.get("current") or "not run"))
+            found[key] = found.get(key, 0) + (number if _whole(number) and number else 1)
+    for name in vanished:
+        found.setdefault((name, "not run"), 1)
+    return [(name, now, number) for (name, now), number in found.items()]
+
+
+def comparison_exit(code: str, changes: Changes | None, baseline: str) -> str:
+    """The exit code of `compare-results`, with a passed test that is gone as a regression.
+
+    A baseline without any test is no baseline.
+    """
+    path = resolve_results_path(Path(baseline)) if baseline else None
+    if code in ("0", "1") and path is not None and evidence_ok(path):
+        if not load_counts(path)[0]["total"]:
+            return "2"
+    return "1" if code == "0" and changes is not None and changes.vanished else code
+
+
 def read_changes(path: Path) -> Changes | None:
     """The changes in the JSON output of `compare-results`; None without a comparison."""
     doc = _read_json(path)
@@ -853,14 +976,16 @@ def read_changes(path: Path) -> Changes | None:
 
     failing, crashing = names("new_failing_tests"), names("newly_crashing_tests")
     named = {*failing, *crashing}
-    without_result = [n for n in names("no_longer_passing") if n not in named]
+    vanished = _vanished(doc)
+    lost = _no_longer_passing(doc, vanished, named)
     return Changes(
         failing=failing,
         crashing=crashing,
-        without_result=without_result,
+        no_longer_passing=lost,
         gone_files=_gone_files(doc),
         fixed=names("no_longer_failing"),
-        only_failing=not crashing and not without_result and _only_failing(doc, failing),
+        vanished=vanished,
+        only_failing=not crashing and not lost and _only_failing(doc, failing),
     )
 
 
@@ -868,6 +993,8 @@ _FAILING_ANNOTATION_CAP = 10
 _EXCERPT_LINES = 60
 _PROFILE_LINES = 150
 _COMPARE_DETAILS_CAP_BYTES = 512 * 1024
+# GitHub refuses the whole summary of a step above 1 MiB.
+_SUMMARY_CAP_BYTES = 1000 * 1000
 
 
 @dataclass
@@ -890,6 +1017,7 @@ class SummaryContext:
     baseline_version: str | None
     vectors: str
     missing_vectors: list[str]
+    match: str = ""
     extra_counts: dict[str, int] = field(default_factory=dict)
     baseline_spec: str = ""
     reference_note: str = ""
@@ -903,6 +1031,7 @@ class SummaryContext:
     pinless: bool = False
     crash_banner: str = ""
     crash_details: list[tuple[str, str, list[str], list[str]]] = field(default_factory=list)
+    caught: tuple[int, int] = (0, 0)
     findings: list[findings.Finding] = field(default_factory=list)
     changes: Changes | None = None
     known: Known | None = None
@@ -910,6 +1039,16 @@ class SummaryContext:
     unlistable: int = 0
     profile_text: str = ""
     profile_differences: str = ""
+    profile_exit: str = ""
+
+
+def _caught_lines(caught: tuple[int, int]) -> list[str]:
+    """The crashes and hangs that a test caught in a child process of its own."""
+    return [
+        f"{number} failed test{'' if number == 1 else 's'} {what}"
+        for number, what in zip(caught, ("with a crash", "that hung"), strict=True)
+        if number
+    ]
 
 
 def _basename(path: str) -> str:
@@ -962,7 +1101,12 @@ def _finding_lines(found: list[findings.Finding], cap: int = _FAILING_SUMMARY_CA
     lines = []
     for one in groups[:cap]:
         severity = f"**{one.severity.lower()}** · " if one.severity else ""
-        times = f" (×{len(one.nodeids)})" if len(one.nodeids) > 1 else ""
+        more = len(one.nodeids) - 1
+        times = ""
+        if more and one.same:
+            times = f" (×{more + 1})"
+        elif more:
+            times = f" (and {more} more failure{'s' if more > 1 else ''} of this test)"
         lines.append(f"- {severity}{_plain(one.text or 'failed')}{times}  ")
         where = f"{_plain(one.standard)} · " if one.standard else ""
         lines.append(f"  {where}{_code(one.nodeids[0])}")
@@ -986,9 +1130,14 @@ def _change_lines(ctx: SummaryContext) -> list[str]:
     if changes.failing:
         out += ["", f"#### Newly failing ({len(changes.failing)})", ""]
         out += _finding_lines([by_name.get(n) or findings.Finding(n) for n in changes.failing])
+    if changes.no_longer_passing:
+        out += ["", f"#### Passed before, not now ({changes.lost})", ""]
+        for name, now, number in changes.no_longer_passing[:_FAILING_SUMMARY_CAP]:
+            out.append(f"- {_code(name)}: {now}" + (f" (×{number})" if number > 1 else ""))
+        if len(changes.no_longer_passing) > _FAILING_SUMMARY_CAP:
+            out.append(f"- … and {len(changes.no_longer_passing) - _FAILING_SUMMARY_CAP} more")
     for title, names in (
         ("Newly crashing", changes.crashing),
-        ("Passed before, now without a result", changes.without_result),
         ("Test files that passed before and did not run now", changes.gone_files),
         ("No longer failing or xfailed", changes.fixed),
     ):
@@ -1006,15 +1155,16 @@ def _known_lines(ctx: SummaryContext) -> list[str]:
     if known is None:
         return []
     if not known.reviewed:
-        why = "because the run is incomplete"
-        return ["", f"The list of known failures could not be checked, {why}."]
-    out = ["", f"Known failures: {_tests(len(known.expected))} failed as listed."]
+        why = "The run is incomplete, or its result has no review of the list."
+        return ["", f"The list of known failures could not be checked. {why}"]
+    out = ["", f"Known failures: {_tests(len(known.expected))} ended as listed."]
     listed = set(known.expected)
     fresh = [one for one in ctx.findings if one.nodeid not in listed]
     if fresh:
         out += ["", f"#### Not in the list of known failures ({len(fresh)})", ""]
         out += _finding_lines(fresh)
     for title, decision in (
+        ("Fails in another way than listed", "changed"),
         ("Now passing, remove from the list", "now_passing"),
         ("In the list, but not run", "not_observed"),
     ):
@@ -1027,10 +1177,19 @@ def _known_lines(ctx: SummaryContext) -> list[str]:
     return out
 
 
+def _profile_missing(code: str) -> str:
+    return (
+        f"The profile was not measured (exit {code}). "
+        "The log of the step `Measure the behavior (profile)` says why."
+    )
+
+
 def _profile_lines(ctx: SummaryContext) -> list[str]:
     """What the module does with each mechanism, and what changed since the baseline."""
     if not ctx.profile_text:
-        return []
+        if not ctx.profile_exit:
+            return []
+        return ["", "#### Behavior profile", "", _profile_missing(ctx.profile_exit)]
     result, _, rest = ctx.profile_text.partition("\n\n")
     lead, _, wrong = result.strip().partition("\n")
     out = ["", "#### Behavior profile", "", _plain(lead) or "The profile has no result."]
@@ -1094,7 +1253,7 @@ def build_summary(ctx: SummaryContext) -> str:
         target += f" · shard {_code(ctx.shard_index)}"
     out += [
         f"{_code(_basename(ctx.module))} · {target} · "
-        f"tests: {_code(ctx.marker) if ctx.marker else 'all'}"
+        f"tests: {', '.join(_code(one) for one in (ctx.marker, ctx.match) if one) or 'all'}"
         f" · vectors: {ctx.vectors} · pkcs11-check {ctx.tool_version or '?'}",
         "",
     ]
@@ -1126,18 +1285,23 @@ def build_summary(ctx: SummaryContext) -> str:
             ]
         out += _change_lines(ctx)
     out += _known_lines(ctx)
+    if any(ctx.caught):
+        out += ["", "The module crashed or hung: " + " and ".join(_caught_lines(ctx.caught)) + "."]
     if ctx.crash_details:
         out += ["", f"#### Crashed or timed out ({len(ctx.crash_details)})", ""]
-        for unit, signal, tests, stderr_lines in ctx.crash_details:
+        for unit, signal, tests, stderr_lines in ctx.crash_details[:_CRASH_SUMMARY_CAP]:
             shown = [_code(normalize_target(nodeid)) for nodeid in tests[:_FAILING_SUMMARY_CAP]]
             if len(tests) > _FAILING_SUMMARY_CAP:
                 shown.append(f"… and {len(tests) - _FAILING_SUMMARY_CAP} more tests")
             row = f"- {_code(normalize_target(unit))} ({signal})"
             out.append(row + (": " + ", ".join(shown) if shown else ""))
             if stderr_lines:
-                excerpt = "\n".join(stderr_lines)
-                fence = _fence_for(excerpt)
-                out += [f"  {fence}text", *("  " + line for line in stderr_lines), f"  {fence}"]
+                cut = [line[:_CRASH_LINE_CAP] for line in stderr_lines]
+                fence = _fence_for("\n".join(cut))
+                out += [f"  {fence}text", *("  " + line for line in cut), f"  {fence}"]
+        if len(ctx.crash_details) > _CRASH_SUMMARY_CAP:
+            rest = len(ctx.crash_details) - _CRASH_SUMMARY_CAP
+            out.append(f"- … and {rest} more, see `results.json` in the report")
     if ctx.findings:
         lines = _finding_lines(ctx.findings, cap=100)
         total = f"All failed tests ({len(ctx.findings)})"
@@ -1164,7 +1328,13 @@ def build_summary(ctx: SummaryContext) -> str:
             out.append(f"- … and {extra} more functions")
     out += _profile_lines(ctx)
     if ctx.baseline_path and ctx.baseline_text:
-        excerpt = "\n".join(ctx.baseline_text.splitlines()[:_EXCERPT_LINES])
+        lines = ctx.baseline_text.splitlines()
+        if len(lines) > _EXCERPT_LINES:
+            left = len(lines) - _EXCERPT_LINES
+            lines[_EXCERPT_LINES:] = [
+                f"… {left} more lines, see `baseline-compare.txt` in the report"
+            ]
+        excerpt = "\n".join(lines)
         fence = _fence_for(excerpt)
         out += _folded("The whole comparison", [f"{fence}text", excerpt, fence])
     if ctx.skip_rows:
@@ -1173,7 +1343,33 @@ def build_summary(ctx: SummaryContext) -> str:
             ["| tests | reason |", "|---|---|"]
             + [f"| {count} | {escape_cell(reason)} |" for count, _, reason in ctx.skip_rows],
         )
-    return "\n".join(out) + "\n"
+    return fit_summary("\n".join(out) + "\n")
+
+
+def fit_summary(text: str, cap: int = _SUMMARY_CAP_BYTES) -> str:
+    """`text`, or as many of its first lines as fit, with a note and all blocks closed."""
+    if len(text.encode("utf-8")) <= cap:
+        return text
+    note = "The summary was too long for GitHub. The report has the rest."
+    # Room for the note and for what closes an open block.
+    left = cap - len(note) - 200
+    kept: list[str] = []
+    fence, folded = "", 0
+    for line in text.splitlines():
+        size = len(line.encode("utf-8")) + 1
+        if size > left:
+            break
+        left -= size
+        kept.append(line)
+        mark = re.match(r"\s*(`{4,})", line)
+        if mark and not fence:
+            fence = mark[1]
+        elif mark and mark[1] == fence:
+            fence = ""
+        if not fence:
+            folded += line.startswith("<details>") - line.startswith("</details>")
+    kept += [fence] * bool(fence) + ["", "</details>"] * folded + ["", note]
+    return "\n".join(kept) + "\n"
 
 
 # --- CLI -----------------------------------------------------------------------------
@@ -1231,6 +1427,14 @@ def _all_named(results: Path, baseline_path: Path | None, known: Known) -> bool:
 
     def failed(path: Path) -> set[str]:
         names = failing_nodeids(path.with_name("report.jsonl"), path)
+        # results.json names them too, and a committed baseline is often only this file.
+        doc = _read_json(path)
+        units = doc.get("units") if isinstance(doc, dict) else None
+        for unit in units if isinstance(units, list) else []:
+            tests = unit.get("tests") if isinstance(unit, dict) else None
+            for test in tests if isinstance(tests, list) else []:
+                if isinstance(test, dict) and test.get("outcome") in ("failed", "error"):
+                    names.append(str(test.get("nodeid")))
         return {normalize_target(name) for name in names}
 
     if baseline_path is None:
@@ -1252,12 +1456,17 @@ def _decide_from_env(env: Mapping[str, str]) -> tuple[int, str]:
     baseline_path = resolve_results_path(Path(baseline)) if baseline else None
     lost = lost_evidence(results, baseline_path)
     current_version = tool_version_of(results) or env.get("P11CA_TOOL_VERSION", "")
-    base_version = tool_version_of(baseline_path) if baseline_path is not None else None
-    known = read_known(results)
-    baseline_exit = env.get("P11CA_BASELINE_EXIT", "").strip()
+    # A damaged baseline is not excused by its version.
+    base_version = (
+        tool_version_of(baseline_path)
+        if baseline_path is not None and evidence_ok(baseline_path)
+        else None
+    )
+    known = read_known(results, bool(env.get("P11CA_KNOWN_FAILURES")))
+    changes = read_changes(results.parent / "baseline-compare.json")
+    baseline_exit = comparison_exit(env.get("P11CA_BASELINE_EXIT", "").strip(), changes, baseline)
     listed = 0  # new failures that this change itself lists as known
     if baseline_exit == "1" and known is not None and known.reviewed:
-        changes = read_changes(results.parent / "baseline-compare.json")
         if (
             changes is not None
             and changes.listed(known.expected)
@@ -1270,18 +1479,21 @@ def _decide_from_env(env: Mapping[str, str]) -> tuple[int, str]:
         env.get("P11CA_FAIL_ON_FINDINGS", "auto"),
         bool(baseline),
         baseline_exit,
-        baseline_shape_ok(results),
+        evidence_ok(results),
         lost,
         crashed=crashed_units(results),
         reference_missing=bool(spec) and not baseline,
         from_reference=bool(spec) and bool(baseline),
         version_mismatch=bool(current_version and base_version and current_version != base_version),
         known=known,
+        fail_on_now_passing="--fail-on-now-passing" in env.get("P11CA_ARGS", "").split(),
     )
+    counts = load_counts(results)[0]
+    if message == "clean" and 0 < counts["total"] == counts["skipped"]:
+        message = f"nothing was tested: all {counts['total']} tests were skipped"
     if listed and message == "no regressions vs baseline":
         message = f"{listed} newly failing, all in the list of known failures"
     if message == "regressions vs baseline":
-        changes = read_changes(results.parent / "baseline-compare.json")
         parts = changes.counts() if changes else []
         message += ": " + ", ".join(parts) if parts else ""
     if spec and not baseline and code == 0:
@@ -1325,18 +1537,19 @@ def _summarize(env: Mapping[str, str]) -> int:
     counts, incomplete = load_counts(results)
     exit_code = env.get("P11CA_EXIT_CODE", "").strip()
     result = result_from_exit(exit_code)
-    if not baseline_shape_ok(results):
+    if not evidence_ok(results):
         result = "error"  # an exit code without evidence is not a pass
     # Shown testcases-relative: the installed venv path would crowd out the test name.
     failing = list(dict.fromkeys(
         normalize_target(n) for n in failing_nodeids(report_dir / "report.jsonl", results)
     ))
     groups = failing_groups(report_dir / "report.jsonl", results, limit=None)
-    known = read_known(results)
+    known = read_known(results, bool(env.get("P11CA_KNOWN_FAILURES")))
     skip_rows = read_quality(report_dir / "quality.json")
     found = findings.read_findings(_iter_records(report_dir / "report.jsonl"), normalize_target)
     baseline = env.get("P11CA_BASELINE", "")
-    baseline_exit = env.get("P11CA_BASELINE_EXIT", "").strip()
+    changes = read_changes(report_dir / "baseline-compare.json") if baseline else None
+    baseline_exit = comparison_exit(env.get("P11CA_BASELINE_EXIT", "").strip(), changes, baseline)
     baseline_spec = env.get("P11CA_BASELINE_SPEC", "")
     mismatch = ""
     if baseline_spec and baseline:
@@ -1351,19 +1564,21 @@ def _summarize(env: Mapping[str, str]) -> int:
     )
     if mismatch:
         # A reference from another check is no reference at all: nothing was compared.
-        baseline, baseline_exit = "", ""
+        baseline, baseline_exit, changes = "", "", None
     crash_details = crashed_unit_details(results)
     crash_rows = crash_detail_rows(results)
     crash_reason = non_gating_crash_reason(
         env.get("P11CA_FAIL_ON_FINDINGS", "auto"),
         bool(baseline_spec) and not baseline,
     )
-    crash_banner = (
-        f"⚠ {len(crash_details)} crashed/timed-out units — "
-        f"not gating because {crash_reason}"
-        if crash_details and crash_reason
-        else ""
-    )
+    caught = caught_crashes(results)
+    crash_banner = ""
+    if crash_reason and crash_details:
+        crash_banner = (
+            f"⚠ {len(crash_details)} crashed/timed-out units — not gating because {crash_reason}"
+        )
+    elif crash_reason and any(caught):
+        crash_banner = f"⚠ {sum(caught)} crashes or timeouts — not gating because {crash_reason}"
     regressions = {"1": "true", "0": "false"}.get(baseline_exit, "") if baseline else ""
     requested = env.get("P11CA_FETCH_DATA", "").replace(",", " ").split()
     vectors = env.get("P11CA_VECTORS") or "none"
@@ -1373,6 +1588,9 @@ def _summarize(env: Mapping[str, str]) -> int:
         )
     except OSError:
         baseline_text = ""
+    profile_exit = env.get("P11CA_PROFILE_EXIT", "").strip()
+    if profile_exit and not (report_dir / "profile.txt").exists():
+        _annotate("warning", "pkcs11-check profile", _profile_missing(profile_exit))
     failed = failed_phase(env)
     failed_tail = log_tail(_logs_dir(env) / _PHASE_LOGS[failed]) if failed else ""
     starter_file, unlistable = _write_starter_file(report_dir, found, known)
@@ -1384,7 +1602,8 @@ def _summarize(env: Mapping[str, str]) -> int:
         module=env.get("P11CA_MODULE", ""),
         slot=env.get("P11CA_SLOT", ""),
         marker=env.get("P11CA_MARKER", ""),
-        tool_version=env.get("P11CA_TOOL_VERSION") or tool_version_of(results) or "",
+        match=env.get("P11CA_MATCH", ""),
+        tool_version=tool_version_of(results) or env.get("P11CA_TOOL_VERSION", ""),
         failing=groups,
         skip_rows=skip_rows,
         doctor_failed=env.get("P11CA_DOCTOR_OUTCOME") == "failure",
@@ -1412,13 +1631,17 @@ def _summarize(env: Mapping[str, str]) -> int:
         and env.get("P11CA_JOB_PIN_SET") != "true",
         crash_banner=crash_banner,
         crash_details=crash_rows,
+        caught=caught,
         findings=found,
-        changes=read_changes(report_dir / "baseline-compare.json") if baseline else None,
+        changes=changes,
         known=known,
         starter_file=starter_file,
         unlistable=unlistable,
         profile_text=_read_text(report_dir / "profile.txt"),
-        profile_differences=_read_text(report_dir / "profile-differences.txt"),
+        profile_differences=""
+        if mismatch
+        else _read_text(report_dir / "profile-differences.txt"),
+        profile_exit=profile_exit,
     )
 
     # The rollup sub-action reads this (R3.7): the policy verdict plus the
@@ -1474,12 +1697,15 @@ def _summarize(env: Mapping[str, str]) -> int:
         _annotate("warning", "pkcs11-check failing tests", shown + suffix)
     if incomplete:
         _annotate("warning", "pkcs11-check incomplete run", "some evidence was lost or unverified")
-    if crash_details and crash_reason:
-        for target, signal in crash_details:
-            _annotate(
-                "warning", "pkcs11-check crashed units",
-                f"{normalize_target(target)} ({signal})",
-            )
+    if crash_banner:
+        # One annotation, because GitHub shows at most 10 warnings of a step.
+        rows = [f"{normalize_target(target)} ({signal})" for target, signal in crash_details]
+        shown = rows[:_FAILING_ANNOTATION_CAP]
+        if len(rows) > len(shown):
+            shown.append(f"and {len(rows) - len(shown)} more")
+        _annotate(
+            "warning", "pkcs11-check crashed units", "\n".join(shown + _caught_lines(caught))
+        )
     if reference == "none-no-permission":
         # A lookup problem, never a run failure: the step still passes (exit 0).
         _annotate(
@@ -1543,13 +1769,13 @@ def _truncate_bytes(text: str, cap: int) -> tuple[str, int, int]:
 
 def _compare_summary(env: Mapping[str, str]) -> int:
     """Outputs, summary section and one annotation for the compare sub-action."""
-    code = env.get("P11CA_COMPARE_EXIT", "").strip()
-    fail_on_regressions = env.get("P11CA_FAIL_ON_REGRESSIONS", "false") == "true"
+    compared = Path(env.get("P11CA_COMPARE_FILE") or os.devnull)
+    changes = read_changes(compared.with_suffix(".json"))
     baseline, current = env.get("P11CA_BASELINE", ""), env.get("P11CA_CURRENT", "")
+    code = comparison_exit(env.get("P11CA_COMPARE_EXIT", "").strip(), changes, baseline)
+    fail_on_regressions = env.get("P11CA_FAIL_ON_REGRESSIONS", "false") == "true"
     try:
-        text = Path(env.get("P11CA_COMPARE_FILE") or os.devnull).read_text(
-            encoding="utf-8", errors="replace"
-        )
+        text = compared.read_text(encoding="utf-8", errors="replace")
     except OSError:
         text = ""
     regressions = {"1": "true", "0": "false"}.get(code, "")
@@ -1563,6 +1789,10 @@ def _compare_summary(env: Mapping[str, str]) -> int:
     )
     if results:
         body += f"{results[-1]}\n\n"
+    if changes is not None and changes.vanished:
+        lost = len(changes.vanished)
+        body += f"{_tests(lost)} that passed in the baseline {'has' if lost == 1 else 'have'} "
+        body += "no result now, although both runs used the same pkcs11-check version.\n\n"
     display, total, shown = _truncate_bytes(
         text.rstrip("\n"), _COMPARE_DETAILS_CAP_BYTES
     )

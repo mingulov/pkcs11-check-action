@@ -12,7 +12,8 @@ The action tests a PKCS#11 module on the runner; the module may talk to a server
   - Serialize runs against one server with a workflow `concurrency` group.
   - Start with `marker: smoke` and review the test list first (see
     [Profiles](../README.md#profiles) for what each marker runs). Destructive tests (for example token
-    re-initialization) need `--destructive` in `args`. Never add it for a shared token.
+    re-initialization) need `--destructive` in `args`. Never add it for a shared token. If such a
+    test cannot set the old PIN again, the log shows the new one, so that you can still log in.
     Some tests log in with a wrong PIN on purpose: on a token with a low retry limit, use
     a dedicated test token.
   - Allow longer timeouts and prefer report-only comparisons (`fail-on-findings: false`).

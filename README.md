@@ -47,7 +47,8 @@ SoftHSM2 these tests take about 13 minutes. `smoke` takes one, but it uses almos
 shows that the module loads and answers. Without a baseline the step fails only on crashes, timeouts
 and lost results. [All rules](docs/results.md#when-the-step-fails).
 
-For a real HSM, put the PIN into a secret: `pin: ${{ secrets.TOKEN_PIN }}`. A pull request from a fork
+For a real HSM, use a test token and put the PIN into a secret: `pin: ${{ secrets.TOKEN_PIN }}`. See
+[hardware and shared HSMs](docs/hsm.md). A pull request from a fork
 gets no secrets, so its run has no PIN. It is then not compared.
 
 ## Examples
@@ -70,15 +71,15 @@ gets no secrets, so its run has no PIN. It is then not compared.
 
 ## Profiles
 
-`marker` selects the tests. The counts are exact for pkcs11-check 0.5.0. Tests that depend on the
-mechanisms of the module come on top.
+`marker` selects the tests. The counts are for pkcs11-check 0.5.0 without `fetch-data`. Tests that
+depend on the mechanisms of the module, and those from the vectors, come on top.
 
 | Profile | Tests |
 |---|---|
 | `smoke` | 133: interface, slots and mechanism basics |
 | `pqc` | 253: ML-DSA, SLH-DSA, ML-KEM and stateful signatures |
 | `v32` | 108: new functions and rules of PKCS#11 v3.2 |
-| `acvp` | 4: NIST ACVP answers for ECDH |
+| `acvp` | 4 of ECDH. The NIST answers need `fetch-data: acvp` |
 | `destructive` | 76: change PINs or erase the token. They need `--destructive` in `args` and a throwaway token |
 
 `marker: ""` runs everything, 4,476 tests and those from the vectors of `fetch-data`. `match` narrows
@@ -90,7 +91,7 @@ OASIS PKCS #11 profile.
 | Input | Default | Meaning |
 |---|---|---|
 | `module` | required | Path to the module under test. Relative paths are resolved from the workspace. |
-| `pin` | `1234` | User PIN, set as `P11TEST_PIN` for the doctor and test steps only. `""` uses your job's own `P11TEST_PIN`, if any (none = PIN-less). |
+| `pin` | `1234` | User PIN, set as `P11TEST_PIN` for the doctor, test and profile steps only. `""` uses your job's own `P11TEST_PIN`, if any (none = PIN-less). |
 | `so-pin` | `""` | SO PIN (`P11TEST_SO_PIN`), same scoping. |
 | `slot` | `0` | 0-based index into token-present slots, not the provider's slot ID. |
 | `worker-config` | `""` | TOML target list for independent tokens. Replaces slot and the separate doctor step. |
@@ -118,7 +119,7 @@ What the action guarantees about your job:
 
 - **Inputs are data.** Every value reaches the shell through environment variables, so quotes,
   `$`, backticks and spaces in a PIN or path are passed through unchanged.
-- **No leftovers.** The PIN is visible to the doctor and test steps only; nothing is written to
+- **No leftovers.** The PIN is visible to the doctor, test and profile steps only; nothing is written to
   `GITHUB_ENV` or `GITHUB_PATH`; your `python` is untouched (the tool lives in its own venv).
 - **Several calls per job work.** Each call gets its own report directory and artifact name.
 - **Your provider environment reaches the tests.** Variables such as `SOFTHSM2_CONF` or an
@@ -146,8 +147,8 @@ The most useful outputs are `result` (`pass`, `findings` or `error`), `failed`, 
 ## Security
 
 - **PINs are environment, masked only from secrets.** The action passes `pin` and `so-pin`
-  to the doctor and test steps as environment variables; the runner masks them in logs only
-  when they come from secrets. A PIN from `vars`, `env`, a matrix leg or a literal —
+  to the steps that use the module (doctor, test, profile) as environment variables; the runner
+  masks them in logs only when they come from secrets. A PIN from `vars`, `env`, a matrix leg or a literal —
   including the `1234` default — is printed in the step's `with:` block.
 - **In a public repository, reports are public.** The job summary, annotations and uploaded
   report artifacts are world-readable, findings included: a failing test names a real gap
@@ -192,12 +193,14 @@ modified.
 | Runner | How the interpreter is picked |
 |---|---|
 | GitHub-hosted Linux, macOS, Windows (x64 and ARM64) | `actions/setup-python` (Python 3.13) |
-| `container:` jobs on glibc images (Debian, Fedora, AlmaLinux, Ubuntu, ...) | System `python3` when it is 3.12+, else uv installs 3.13 under `RUNNER_TEMP` (pinned release, SHA-256 verified) |
+| `container:` jobs on glibc images (Debian, Fedora, AlmaLinux, Ubuntu, ...) | System `python3` when it is 3.12+ with venv, else uv installs 3.13 under `RUNNER_TEMP` (pinned release, SHA-256 verified) |
 | Self-hosted runners | Same as containers: system 3.12+, else uv; or pass an explicit `python:` path |
 | `container:` jobs on Alpine (x64) | System `python3` 3.12+. Run `apk add bash python3` in an earlier step |
 | GitHub Enterprise Server | Unsupported: validated on github.com runners only; GHES differences (tool cache, APIs) are untested |
 
-Override with `python: /usr/bin/python3` (it must run and report 3.12+).
+Override with `python: /usr/bin/python3`. It must be 3.12+ and have venv (Debian, Ubuntu:
+`python3-venv`). The uv fallback needs `curl` or `wget`. The actions `compare`, `attach` and `rollup`
+always use `actions/setup-python`: run them in a job on a GitHub-hosted runner.
 On a `container:` job without a new-enough system Python, either install
 `python3` from the distro or let the uv fallback handle it.
 

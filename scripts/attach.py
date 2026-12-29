@@ -41,11 +41,19 @@ def urllib_request(
 
 
 def zip_report(report_dir: Path, out: Path) -> None:
-    """Zip the report directory (lock files excluded), paths relative to it."""
+    """Zip the report directory, paths relative to it.
+
+    Without locks, hidden files and the state of the profile, as the artifact in action.yml.
+    """
     with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for path in sorted(report_dir.rglob("*")):
-            if path.is_file() and not path.name.endswith(".lock"):
-                zf.write(path, path.relative_to(report_dir).as_posix())
+            name = path.relative_to(report_dir)
+            internal = path.name.endswith(".lock") or any(p.startswith(".") for p in name.parts)
+            state = name.parts[0] == "profile" and name.parts[1:2] and (
+                name.parts[1].startswith("state.json")
+            )
+            if path.is_file() and not internal and not state:
+                zf.write(path, name.as_posix())
 
 
 class AttachError(Exception):

@@ -14,7 +14,7 @@ inputs:
     description: Path to the PKCS#11 module under test (.so / .dylib / .dll).
     required: true
   pin:
-    description: User PIN (prefer secrets). Set as P11TEST_PIN for the doctor and test steps only, never as a CLI flag and never for later steps. Empty ("") uses the caller's own P11TEST_PIN if any (unset = PIN-less, e.g. NSS softoken).
+    description: User PIN (prefer secrets). Set as P11TEST_PIN for the doctor, test and profile steps only, never as a CLI flag and never for later steps. Empty ("") uses the caller's own P11TEST_PIN if any (unset = PIN-less, e.g. NSS softoken).
     required: false
     default: "1234"
   so-pin:
@@ -74,7 +74,7 @@ inputs:
     required: false
     default: ""
   fail-on-findings:
-    description: "auto, true or false. auto (default): crashes, timeouts and lost evidence fail; findings fail only as regressions against a baseline. true: any finding fails. false: findings never fail. Setup and usage errors always fail."
+    description: "auto, true or false. auto (default): crashes, timeouts and lost evidence fail; findings fail only as regressions against a baseline. true: any finding fails. false: findings never fail. When `branch` or `release` finds no report to compare with, or one of another pkcs11-check version, nothing fails for its findings. Setup and usage errors always fail."
     required: false
     default: "auto"
   known-failures:
@@ -511,6 +511,7 @@ runs:
         P11CA_MODULE: ${{ inputs.module }}
         P11CA_SLOT: ${{ inputs.slot }}
         P11CA_MARKER: ${{ inputs.marker }}
+        P11CA_MATCH: ${{ inputs.match }}
         P11CA_CALL: ${{ steps.prepare.outputs.invocation }}
         P11CA_ARTIFACT_NAME: ${{ inputs.artifact-name }}
         P11CA_PIN_SET: ${{ inputs.pin != '' }}
@@ -525,6 +526,9 @@ runs:
         P11CA_REFERENCE_DOWNLOAD: ${{ steps.refdl.outcome }}
         P11CA_REFERENCE_STATUS: ${{ steps.ref.outputs.status }}
         P11CA_DOCTOR_OUTCOME: ${{ steps.doctor.outcome }}
+        P11CA_ARGS: ${{ inputs.args }}
+        P11CA_KNOWN_FAILURES: ${{ steps.prepare.outputs.known-failures }}
+        P11CA_PROFILE_EXIT: ${{ steps.profile.outputs.profile-exit-code }}
       run: |
         if [ -n "$P11CA_WORK_DIR" ] && [ -f "$P11CA_WORK_DIR/identity.txt" ]; then
           mv "$P11CA_WORK_DIR/identity.txt" "$P11CA_REPORT_DIR/"
@@ -561,6 +565,8 @@ runs:
         P11CA_REFERENCE_DOWNLOAD: ${{ steps.refdl.outcome }}
         P11CA_REPORT_DIR: ${{ steps.prepare.outputs.report-dir }}
         P11CA_ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+        P11CA_ARGS: ${{ inputs.args }}
+        P11CA_KNOWN_FAILURES: ${{ steps.prepare.outputs.known-failures }}
       run: |
         py=${P11CA_PY:-$(command -v python3 || command -v python)}
         bash "$GITHUB_ACTION_PATH/scripts/pristine.sh" "$py" "$GITHUB_ACTION_PATH/scripts/report.py" policy

@@ -115,8 +115,8 @@ jobs:
   usage-errors:
     # Usage errors fail loudly. Inputs reach the shell only through env: a PIN full of
     # shell metacharacters and a module path containing a space must arrive verbatim.
-    # And an exit code is not evidence: if `args` sends the JSON report elsewhere, the
-    # run must fail as result=error instead of passing on exit 0/1 with nothing to show.
+    # And `args` cannot send the JSON report elsewhere: the action would have nothing to show.
+    # The rules of main require the checks by name: a job with a new name leaves the old one waiting.
     name: Usage errors (hostile inputs, missing evidence)
     runs-on: ubuntu-26.04
     env:
@@ -149,7 +149,7 @@ jobs:
         uses: ./.github/actions/softhsm-token
         with:
           token-dir: ${{ runner.temp }}/tokens-evidence
-      - name: Run with the JSON report redirected (must fail)
+      - name: Run with the JSON report sent elsewhere (must fail)
         if: always()
         id: check
         continue-on-error: true
@@ -159,20 +159,17 @@ jobs:
           args: --output-file ${{ runner.temp }}/elsewhere.json
           fail-on-findings: false
           upload-artifacts: false
-      - name: Assert exit 0/1 without evidence is an error
+      - name: Assert that the action stopped before the tests
         if: always()
         env:
           OUTCOME: "${{ steps.check.outcome }}"
           RESULT: "${{ steps.check.outputs.result }}"
           EXIT_CODE: "${{ steps.check.outputs.exit-code }}"
         run: |
-          case "$EXIT_CODE" in
-            0 | 1) ;;
-            *) echo "::error::expected the tool to exit 0 or 1, got '$EXIT_CODE'"; exit 1 ;;
-          esac
+          test -z "$EXIT_CODE" || { echo "::error::the tool ran and ended with '$EXIT_CODE'"; exit 1; }
           test "$RESULT" = error || { echo "::error::expected result=error, got '$RESULT'"; exit 1; }
           test "$OUTCOME" = failure || { echo "::error::expected failure, got $OUTCOME"; exit 1; }
-          test -s "$RUNNER_TEMP/elsewhere.json" || { echo "::error::elsewhere.json not written"; exit 1; }
+          test ! -e "$RUNNER_TEMP/elsewhere.json" || { echo "::error::elsewhere.json was written"; exit 1; }
 
   no-leaks:
     # The action must leave the caller's job as it found it: no PIN in later steps, the same
@@ -275,6 +272,9 @@ jobs:
     name: Quick start, profile and known failures
     runs-on: ubuntu-26.04
     timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read # find the report of main
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Init token
@@ -289,6 +289,7 @@ jobs:
           baseline: branch
           fail-on-findings: false # SoftHSM2 crashes in this version
           profile: full
+          pkcs11-check-version: "0.5.0"
       - name: Known failures of one area
         id: some
         uses: ./
@@ -310,11 +311,17 @@ jobs:
       - name: Assert
         env:
           ALL: ${{ steps.all.outputs.report-dir }}
+          REFERENCE: ${{ steps.all.outputs.reference }}
           SOME_FAILED: ${{ steps.some.outputs.failed }}
           FAILED: ${{ steps.listed.outputs.failed }}
           UNKNOWN: ${{ steps.listed.outputs.unknown-failures }}
         run: |
           grep '^Pairs of a mechanism' "$ALL/profile.txt"
+          echo "reference: $REFERENCE"
+          case "$REFERENCE" in
+            compared | none-first-run | none-identity-changed) ;;
+            *) echo "::error::the report of main could not be looked up"; exit 1 ;;
+          esac
           test -s "$ALL/known-failures.toml"
           echo "failed: $SOME_FAILED, with the list: $FAILED, not in it: $UNKNOWN"
           test "$SOME_FAILED" -gt 0

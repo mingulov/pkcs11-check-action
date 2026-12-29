@@ -401,7 +401,8 @@ echo "argv: $*" >> "$LOG"
 case "${1-} ${2-}" in
   *toolcache.py\ check) exec python3 "$@" ;;
 esac
-if [ "${1-}" = -m ] && [ "${2-}" = venv ]; then
+if [ "$1 ${2-} ${3-}" = "-I -m venv" ]; then
+  shift
   mkdir -p "$3/bin"; cp "$0" "$3/bin/python"; cp "$0" "$3/bin/pkcs11-check"; exit 0
 fi
 if [ "${1-}" = -m ] && [ "${2-}" = pip ]; then
@@ -470,7 +471,7 @@ def test_install_reuses_valid_venv(tmp_path):
     assert "install: reused 0.5.0" in proc.stdout.splitlines()
     # The fake pip ran once (first call); the second call reused without it.
     assert log.count("pip-env:") == 1
-    assert log.count("argv: -m venv ") == 1
+    assert log.count("argv: -I -m venv ") == 1
     venv = tmp_path / "rt" / "p11ca-venv" / "testkey123"
     assert (venv / "bin" / "python").exists()
     assert f"venv={venv}" in outputs
@@ -573,10 +574,13 @@ def test_install_latest_spec_is_capped(tmp_path, spec):
     assert pip_line.endswith("pkcs11-check>=0.5.0,<1.0")
 
 
-def test_install_rejects_0_3_5(tmp_path):
-    proc, _, _ = fake_install(tmp_path, "0.3.5")
+@pytest.mark.parametrize("spec", ["0.3.5", "latest"])
+def test_install_rejects_0_3_5_and_says_what_to_do(tmp_path, spec):
+    proc, _, _ = fake_install(tmp_path, "0.3.5", spec=spec)
     assert proc.returncode == 2
-    assert "older than the minimum supported 0.5.0" in proc.stdout
+    (error,) = [line for line in proc.stdout.splitlines() if line.startswith("::error::")]
+    assert "0.3.5 is older than the minimum supported 0.5.0" in error
+    assert "pkcs11-check-version" in error and "mingulov/pkcs11-check-action@v1.1.0" in error
 
 
 def test_install_rejects_below_floor_pin_twice_without_reuse(tmp_path):
@@ -960,9 +964,11 @@ def test_prepare_reports_job_pin_presence(tmp_path):
     assert "s3cret-canary-value" not in proc.stdout
     assert "s3cret-canary-value" not in proc.stderr
     assert all("s3cret-canary-value" not in value for value in outputs.values())
-    # Set-but-empty still counts as set ([ -n "${P11TEST_PIN+x}" ]).
+    # A secret that a fork does not get is empty, and the tool takes it as no PIN.
     _, outputs = prep(tmp_path, P11TEST_PIN="")
-    assert outputs["job-pin-set"] == "true"
+    assert outputs["job-pin-set"] == "false"
+    identity = (Path(outputs["report-dir"]) / "identity.txt").read_text(encoding="utf-8")
+    assert "pin=no" in identity.splitlines()
 
 
 def test_shell_tests_honor_test_bash(tmp_path, monkeypatch):
@@ -1154,8 +1160,28 @@ def test_container_uses_system_python_312(tmp_path, signal):
     assert outputs == {"python": system, "source": "system"}
 
 
-def test_system_39_falls_to_uv(tmp_path):
+NO_VENV = """#!/bin/sh
+# Debian without python3-venv: a good version that cannot make an environment.
+if [ "$1" = --version ]; then echo "Python 3.13.5"; exit 0; fi
+case "$*" in *ensurepip*) exit 1 ;; esac
+exit 0
+"""
+
+
+def test_a_python_input_without_venv_says_what_to_install(tmp_path):
+    python = tmp_path / "mypy"
+    python.write_text(NO_VENV, encoding="utf-8")
+    python.chmod(0o755)
+    proc, _ = pick(tmp_path, P11CA_PYTHON=str(python), RUNNER_ENVIRONMENT="self-hosted")
+    assert proc.returncode == 2
+    assert "::error::" in proc.stdout and "python3-venv" in proc.stdout
+
+
+@pytest.mark.parametrize("kind", ["too old", "no venv"])
+def test_an_unusable_system_python_falls_to_uv(tmp_path, kind):
     bindir = old_system_bin(tmp_path)
+    if kind == "no venv":
+        (bindir / "python3").write_text(NO_VENV, encoding="utf-8")
     managed = fake_interpreter(tmp_path / "uv-python", "3.13.1")
     digest = fake_uv_tarball(tmp_path / "uv.tar.gz", bindir)
     marker = tmp_path / "uv-ran"
@@ -1397,3 +1423,51 @@ def test_worker_defaults_and_identity(tmp_path):
 ])
 def test_parallel_inputs_rejected_before_provider(tmp_path, env):
     assert prep(tmp_path, **env)[0].returncode == 2
+
+
+@pytest.mark.parametrize(("args", "word"), [
+    ("--slot 1", "slot"), ("--timeout 9 --slot=1", "slot"), ("--marker interop", "marker"),
+    ("--match x", "match"), ("--module x.so", "module"), ("-m x.so", "module"),
+    ("--pin 1234", "pin"), ("--so-pin=1", "so-pin"), ("--output rich", "--output"),
+    ("-o rich", "--output"), ("--output-file x", "--output-file"),
+    ("--state-file x", "--state-file"), ("--policy-file x", "--policy-file"),
+    ("--timeout 9\n--junit-file=x", "--junit-file"),
+])
+def test_prepare_refuses_args_that_contradict_the_action(tmp_path, args, word):
+    """Doctor and profile would use another token or selection than the tests."""
+    proc, _ = prep(tmp_path, P11CA_ARGS=args)
+    assert proc.returncode == 2
+    (error,) = [line for line in proc.stdout.splitlines() if line.startswith("::error::")]
+    assert word in error and "args" in error and "1234" not in error
+
+
+@pytest.mark.parametrize("args", [
+    "--timeout 300 --skip-slow", "-i 3.0", "--interface=3.0", "--destructive", "--marker-x", "",
+])
+def test_prepare_accepts_other_args(tmp_path, args):
+    proc, _ = prep(tmp_path, P11CA_ARGS=args)
+    assert proc.returncode == 0, proc.stdout
+
+
+@pytest.mark.parametrize("mode", ["doctor", "profile"])
+def test_the_short_interface_option_reaches_every_step(tmp_path, mode):
+    argv = dry(mode, tmp_path, P11CA_ARGS="--timeout 9 -i3.0")
+    assert argv[argv.index("--interface") + 1] == "3.0"
+
+
+@pytest.mark.parametrize("mode", ["input", "system"])
+def test_no_module_of_the_workspace_runs_in_the_interpreter_check(tmp_path, mode):
+    """`python -c` and `python -m` look into the current directory first."""
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "ensurepip.py").write_text(f"open({str(tmp_path / 'ran')!r}, 'w')\n", encoding="utf-8")
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    (bindir / "python3").symlink_to(sys.executable)
+    env = {"GITHUB_OUTPUT": str(tmp_path / "out.txt"), "RUNNER_TEMP": str(tmp_path / "rt"),
+           "RUNNER_ENVIRONMENT": "self-hosted", "PATH": f"{bindir}:{os.environ['PATH']}"}
+    if mode == "input":
+        env["P11CA_PYTHON"] = sys.executable
+    proc = sh("python.sh", env=env, cwd=work)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert not (tmp_path / "ran").exists()

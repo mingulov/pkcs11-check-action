@@ -364,6 +364,25 @@ def default_data_dir(env: Mapping[str, str]) -> Path:
 _PIN_FILENAME = ".p11ca-pin"
 
 
+def _receipt(source_dir: Path, pin: str) -> object:
+    """The tool's own row for a source from the cache, or only the commit without one."""
+    try:
+        record = json.loads((source_dir / _TREE_FILENAME).read_text(encoding="utf-8"))
+        row = record["receipt"]
+    except (OSError, ValueError, KeyError, TypeError):
+        row = None
+    return row if isinstance(row, dict) and row.get("commit") == pin else {"commit": pin}
+
+
+def _written_row(data_dir: Path, name: str) -> object:
+    """What the tool wrote about a source into versions.json, or None."""
+    try:
+        recorded = json.loads((data_dir / "versions.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return recorded.get(name) if isinstance(recorded, dict) else None
+
+
 def merge_restored_pins(data_dir: Path, sources: list[str]) -> None:
     """Copy restored per-source pins into versions.json (requested rows only).
 
@@ -373,6 +392,7 @@ def merge_restored_pins(data_dir: Path, sources: list[str]) -> None:
     nothing is written when no requested source has a pin record.
     """
     pins: dict[str, str] = {}
+    receipts: dict[str, object] = {}
     for name in sources:
         try:
             pin = (data_dir / name / _PIN_FILENAME).read_text(encoding="utf-8").strip()
@@ -380,6 +400,7 @@ def merge_restored_pins(data_dir: Path, sources: list[str]) -> None:
             continue
         if pin:
             pins[name] = pin
+            receipts[name] = _receipt(data_dir / name, pin)
     if not pins:
         return
     versions_file = data_dir / "versions.json"
@@ -390,7 +411,10 @@ def merge_restored_pins(data_dir: Path, sources: list[str]) -> None:
     if not isinstance(recorded, dict):
         recorded = {}
     for name, pin in pins.items():
-        recorded[name] = {"commit": pin}
+        row = recorded.get(name)
+        # The row that the tool wrote says more than the commit: keep it.
+        if not isinstance(row, dict) or row.get("commit") != pin:
+            recorded[name] = receipts[name]
     versions_file.write_text(json.dumps(recorded, sort_keys=True), encoding="utf-8")
 
 
@@ -592,7 +616,8 @@ def fetch_sources(
     failed = []
     env = pristine_env(os.environ)
     for name in sources:
-        argv = [tool, "fetch-data", name, "--data-dir", str(data_dir)]
+        # --force: these are missing or failed their check, whatever the tool has recorded.
+        argv = [tool, "fetch-data", name, "--data-dir", str(data_dir), "--force"]
         for attempt in range(attempts):
             if run(argv, env=env, check=False).returncode == 0:
                 break
@@ -694,6 +719,8 @@ def _fetch(env: Mapping[str, str]) -> int:
                 if name not in failed:
                     pin = str(manifest.get(name, {}).get("commit"))
                     record = {"pin": pin, "tree": tree_hash(data_dir / name)}
+                    if isinstance(row := _written_row(data_dir, name), dict):
+                        record["receipt"] = row
                     # Record BEFORE pin: a crash between the writes then leaves
                     # no pin, which already counts as stale — never a pin
                     # without a record. The record references the pin value,

@@ -75,8 +75,8 @@ def test_rollup_table_and_worst(tmp_path):
     for needle in (
         "matrix-a", "matrix-b", "matrix-c",
         "pass", "fail", "error",
-        "10 passed, 0 failed, 0 crashed, 10 total",
-        "9 passed, 1 failed, 0 crashed, 10 total",
+        "10 passed, 0 failed, 0 crashed, 0 xfailed, 0 skipped, 10 total",
+        "9 passed, 1 failed, 0 crashed, 0 xfailed, 0 skipped, 10 total",
         "compared", "mismatch",
     ):
         assert needle in table, needle

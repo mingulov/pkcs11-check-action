@@ -1216,7 +1216,8 @@ def test_non_gating_crashes_warn_when_fail_on_findings_false(
     assert banner in text
     assert text.index("crashed/timed-out units") < text.index("| passed | failed |")
     out = capsys.readouterr().out
-    assert out.count("::warning title=pkcs11-check crashed units::") == 5
+    # GitHub shows at most 10 warnings of a step, so all of them share one.
+    assert out.count("::warning title=pkcs11-check crashed units::") == 1
     assert "test_segv.py (SIGSEGV)" in out
     assert "test_abrt.py (SIGABRT)" in out
     assert "test_rc.py (rc=3)" in out
@@ -1454,3 +1455,68 @@ def test_crash_details_includes_crash_limited(monkeypatch, tmp_path, write_run):
     text = summary.read_text(encoding="utf-8")
     assert "#### Crashed or timed out (1)" in text
     assert "`a.py` (crash_limited)" in text
+
+
+def test_a_caught_crash_that_does_not_gate_is_loud(monkeypatch, tmp_path, write_run, capsys):
+    write_run(tmp_path, summary={"failed": 3, "total": 9, "child_crash": 2, "child_timeout": 1},
+              units=[{"target": "testcases/test_x.py", "status": "failed"}])
+    _, summary = _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1", P11CA_FAIL_ON_FINDINGS="false")
+    assert report.main(["summarize"]) == 0
+    text = summary.read_text(encoding="utf-8")
+    assert "⚠ 3 crashes or timeouts" in text and "fail-on-findings is false" in text
+    assert "2 failed tests with a crash" in text and "1 failed test that hung" in text
+    assert "::warning title=pkcs11-check crashed units::" in capsys.readouterr().out
+
+
+def test_a_noisy_crash_run_keeps_its_page(monkeypatch, tmp_path, write_run, capsys):
+    """GitHub drops the whole summary of a step that is larger than 1 MiB."""
+    units = [
+        {"target": f"/w/pkcs11_check/testcases/test_{n}.py", "status": "crashed",
+         "returncode": 11, "stderr": "\n".join("é" * 9000 for _ in range(12)),
+         "tests": [{"nodeid": f"test_{n}.py::test_{m}[{'x' * 900}]", "outcome": "crashed"}
+                   for m in range(40)]}
+        for n in range(130)
+    ]
+    write_run(tmp_path, summary={"crashed": 130, "passed": 7, "total": 137}, units=units)
+    _, summary = _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1", P11CA_FAIL_ON_FINDINGS="false")
+    assert report.main(["summarize"]) == 0
+    text = summary.read_text(encoding="utf-8")
+    assert len(text.encode("utf-8")) < 1024 * 1024
+    assert text.startswith("### pkcs11-check PASS: m.so")
+    assert "| 7 | 0 | 130 |" in text
+    assert "#### Crashed or timed out (130)" in text
+    assert "more, see `results.json` in the report" in text
+    assert text.count("<details>") == text.count("</details>")
+    assert sum(line.strip().startswith("````") for line in text.splitlines()) % 2 == 0
+    warnings = [line for line in capsys.readouterr().out.splitlines() if "::warning" in line]
+    assert len(warnings) <= 10
+
+
+def test_a_summary_that_is_too_long_is_cut_and_stays_valid_markdown():
+    text = "### head\n\n<details><summary>x</summary>\n\n````text\n" + "ä" * 50 + "\n" * 3
+    text += "line\n" * 5000 + "````\n\n</details>\n"
+    cut = report.fit_summary(text, 2000)
+    assert len(cut.encode("utf-8")) <= 2000
+    assert cut.startswith("### head")
+    assert cut.count("````") == 2 and cut.count("<details>") == cut.count("</details>") == 1
+    assert "too long" in cut.splitlines()[-1]
+    assert report.fit_summary("short\n", 2000) == "short\n"
+
+
+@pytest.mark.parametrize(
+    ("marker", "match", "want"),
+    [
+        ("", "test_rsa or test_ec", "tests: `test_rsa or test_ec`"),
+        ("not slow", "test_rsa", "tests: `not slow`, `test_rsa`"),
+        ("smoke", "", "tests: `smoke`"),
+        ("", "", "tests: all"),
+    ],
+)
+def test_the_summary_names_the_whole_selection(
+    monkeypatch, tmp_path, write_run, marker, match, want
+):
+    write_run(tmp_path, summary={"passed": 1, "total": 1})
+    _, summary = _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="0", P11CA_MARKER=marker,
+                      P11CA_MATCH=match)
+    assert report.main(["summarize"]) == 0
+    assert f"{want} ·" in summary.read_text(encoding="utf-8")

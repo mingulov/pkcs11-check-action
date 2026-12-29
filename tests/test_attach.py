@@ -382,3 +382,20 @@ def test_concurrent_same_identity_attaches_stay_intact(tmp_path):
             assert sorted(zf.namelist()) == ["results.json", "sub/blob.bin"]
         archives.append(archive)
     assert archives[0] != archives[1]
+
+
+def test_the_state_of_the_run_is_not_attached(tmp_path):
+    """The same files as in the uploaded artifact: no hidden ones and no state of the profile."""
+    report = report_dir(tmp_path)
+    (report / ".pkcs11-check-isolation-state.json").write_text("{}", encoding="utf-8")
+    (report / ".records").mkdir()
+    (report / ".records" / "1.json").write_text("{}", encoding="utf-8")
+    counters = report / "profile" / "state.json.counters.1"
+    counters.mkdir(parents=True)
+    (counters / "a").write_text("1", encoding="utf-8")
+    (report / "profile" / "state.json").write_text("{}", encoding="utf-8")
+    (report / "profile" / "report.jsonl").write_text("{}", encoding="utf-8")
+    out = tmp_path / "r.zip"
+    attach.zip_report(report, out)
+    with zipfile.ZipFile(out) as zf:
+        assert sorted(zf.namelist()) == ["profile/report.jsonl", "results.json", "sub/report.jsonl"]
