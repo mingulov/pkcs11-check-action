@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.2.0 (2026-12-29)
 
 **Before you update:** this version needs pkcs11-check 0.5.0 or later. With `@v1` you get it
 automatically. If your workflow pins an older `pkcs11-check-version`, the step stops with an error:
