@@ -573,10 +573,13 @@ def test_install_latest_spec_is_capped(tmp_path, spec):
     assert pip_line.endswith("pkcs11-check>=0.5.0,<1.0")
 
 
-def test_install_rejects_0_3_5(tmp_path):
-    proc, _, _ = fake_install(tmp_path, "0.3.5")
+@pytest.mark.parametrize("spec", ["0.3.5", "latest"])
+def test_install_rejects_0_3_5_and_says_what_to_do(tmp_path, spec):
+    proc, _, _ = fake_install(tmp_path, "0.3.5", spec=spec)
     assert proc.returncode == 2
-    assert "older than the minimum supported 0.5.0" in proc.stdout
+    (error,) = [line for line in proc.stdout.splitlines() if line.startswith("::error::")]
+    assert "0.3.5 is older than the minimum supported 0.5.0" in error
+    assert "pkcs11-check-version" in error and "mingulov/pkcs11-check-action@v1.1.0" in error
 
 
 def test_install_rejects_below_floor_pin_twice_without_reuse(tmp_path):
@@ -960,9 +963,11 @@ def test_prepare_reports_job_pin_presence(tmp_path):
     assert "s3cret-canary-value" not in proc.stdout
     assert "s3cret-canary-value" not in proc.stderr
     assert all("s3cret-canary-value" not in value for value in outputs.values())
-    # Set-but-empty still counts as set ([ -n "${P11TEST_PIN+x}" ]).
+    # A secret that a fork does not get is empty, and the tool takes it as no PIN.
     _, outputs = prep(tmp_path, P11TEST_PIN="")
-    assert outputs["job-pin-set"] == "true"
+    assert outputs["job-pin-set"] == "false"
+    identity = (Path(outputs["report-dir"]) / "identity.txt").read_text(encoding="utf-8")
+    assert "pin=no" in identity.splitlines()
 
 
 def test_shell_tests_honor_test_bash(tmp_path, monkeypatch):

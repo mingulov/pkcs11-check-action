@@ -2,8 +2,11 @@
 
 ## Unreleased
 
-Needs pkcs11-check 0.5.0 or later. If you pin 0.3.5, change the pin, or stay on
-`mingulov/pkcs11-check-action@v1.1.0`.
+**Before you update:** this version needs pkcs11-check 0.5.0 or later. With `@v1` you get it
+automatically. If your workflow pins an older `pkcs11-check-version`, the step stops with an error:
+
+- set the pin to `0.5.0` and, if you compare with a file in your repository, make that file new, or
+- stay on the old version with `mingulov/pkcs11-check-action@v1.1.0`.
 
 - **Clear run page:** the verdict first, then what got worse and each failed test with its severity
   and the rule of the standard.

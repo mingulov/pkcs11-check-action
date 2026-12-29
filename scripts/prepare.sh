@@ -183,9 +183,9 @@ fi
 identity_dir=$report_dir
 if [ -n "${P11CA_SHARD_PLAN-}" ]; then identity_dir=$work_dir; fi
 
-# Whether the caller's job sets P11TEST_PIN. Presence only: ${var+x} expands to
-# "x" or nothing, so the value itself is never read, logged or persisted.
-if [ -n "${P11TEST_PIN+x}" ]; then job_pin_set=true; else job_pin_set=false; fi
+# Whether the caller's job has a PIN in P11TEST_PIN: only yes or no, the value itself is never
+# logged or persisted. An empty one is no PIN, such as a secret in a pull request from a fork.
+if [ -n "${P11TEST_PIN-}" ]; then job_pin_set=true; else job_pin_set=false; fi
 # A pull request from a fork gets no secrets, and a run without a PIN skips most tests.
 if [ "$job_pin_set" = true ] || [ "${P11CA_PIN_SET-}" = true ]; then pin=yes; else pin=no; fi
 printf 'identity=%s\nconfig=%s\npin=%s\n' "$identity" "$cfg" "$pin" >"$identity_dir/identity.txt"

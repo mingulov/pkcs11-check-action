@@ -356,3 +356,60 @@ def test_unclassified_failure_is_not_listable(monkeypatch, tmp_path, write_run):
     assert report.main(["summarize"]) == 0
     assert not (tmp_path / "known-failures.toml").exists()
     assert "1 test cannot be in such a file" in summary.read_text(encoding="utf-8")
+
+
+def _lost_tests(path, write_run, *, version="0.5.0", base_version="0.5.0", before="passed"):
+    """The tool finds no regression, but one test of the baseline has no result now."""
+    base = path / "base"
+    base.mkdir()
+    for folder, tool in ((path, version), (base, base_version)):
+        write_run(folder, summary={"passed": 3, "total": 3},
+                  units=[{"target": "a.py", "status": "passed"}],
+                  provenance={"framework": {"version": tool}})
+    _changes(path, verdict="no-regressions", transitions={},
+             tool_version={"baseline": base_version, "current": version},
+             missing_tests=[{"target": A, "number": 1, "baseline": before},
+                            {"target": B, "number": 1, "baseline": "skipped"}])
+    return {"P11CA_EXIT_CODE": "0", "P11CA_FAIL_ON_FINDINGS": "auto",
+            "P11CA_BASELINE": str(base), "P11CA_BASELINE_EXIT": "0"}
+
+
+def test_a_passed_test_that_disappeared_is_a_regression(monkeypatch, tmp_path, write_run, capsys):
+    """A module that no longer has a mechanism has no tests for it, so nothing fails."""
+    out, summary = _env(monkeypatch, tmp_path, **_lost_tests(tmp_path, write_run))
+    assert report.main(["summarize"]) == 0
+    assert report.main(["policy"]) == 1
+    text = summary.read_text(encoding="utf-8")
+    assert "regressions vs baseline: 1 without a result now" in text
+    assert "**regressions found**" in text
+    assert "#### Passed before, now without a result (1)" in text and f"`{A}`" in text
+    assert B not in text
+    assert "regressions=true" in out.read_text(encoding="utf-8").splitlines()
+
+
+@pytest.mark.parametrize("change", [{"base_version": "0.5.1"}, {"before": None}])
+def test_a_lost_test_does_not_gate_if_it_means_nothing(monkeypatch, tmp_path, write_run, change):
+    """Another version has other tests, and a test without a known result may have been skipped."""
+    out, _ = _env(monkeypatch, tmp_path, **_lost_tests(tmp_path, write_run, **change))
+    assert report.main(["summarize"]) == 0
+    assert report.main(["policy"]) == 0
+    assert "regressions=false" in out.read_text(encoding="utf-8").splitlines()
+
+
+@pytest.mark.parametrize(("fail", "want"), [("true", 1), ("false", 0)])
+def test_compare_reports_a_passed_test_that_disappeared(
+    monkeypatch, tmp_path, write_run, fail, want
+):
+    values = _lost_tests(tmp_path, write_run)
+    (tmp_path / "compare.txt").write_text("RESULT: 1 test(s) without a result\n", encoding="utf-8")
+    (tmp_path / "baseline-compare.json").rename(tmp_path / "compare.json")
+    out, summary = _env(
+        monkeypatch, tmp_path, P11CA_COMPARE_EXIT="0", P11CA_BASELINE=values["P11CA_BASELINE"],
+        P11CA_CURRENT=str(tmp_path), P11CA_COMPARE_FILE=str(tmp_path / "compare.txt"),
+        P11CA_FAIL_ON_REGRESSIONS=fail,
+    )
+    assert report.main(["compare-summary"]) == want
+    text = summary.read_text(encoding="utf-8")
+    assert "regressions found" in text
+    assert "1 test that passed in the baseline has no result" in text
+    assert "regressions=true" in out.read_text(encoding="utf-8").splitlines()

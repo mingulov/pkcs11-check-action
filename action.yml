@@ -14,7 +14,7 @@ inputs:
     description: Path to the PKCS#11 module under test (.so / .dylib / .dll).
     required: true
   pin:
-    description: User PIN (prefer secrets). Set as P11TEST_PIN for the doctor and test steps only, never as a CLI flag and never for later steps. Empty ("") uses the caller's own P11TEST_PIN if any (unset = PIN-less, e.g. NSS softoken).
+    description: User PIN (prefer secrets). Set as P11TEST_PIN for the doctor, test and profile steps only, never as a CLI flag and never for later steps. Empty ("") uses the caller's own P11TEST_PIN if any (unset = PIN-less, e.g. NSS softoken).
     required: false
     default: "1234"
   so-pin:
@@ -511,6 +511,7 @@ runs:
         P11CA_MODULE: ${{ inputs.module }}
         P11CA_SLOT: ${{ inputs.slot }}
         P11CA_MARKER: ${{ inputs.marker }}
+        P11CA_MATCH: ${{ inputs.match }}
         P11CA_CALL: ${{ steps.prepare.outputs.invocation }}
         P11CA_ARTIFACT_NAME: ${{ inputs.artifact-name }}
         P11CA_PIN_SET: ${{ inputs.pin != '' }}

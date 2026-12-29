@@ -263,3 +263,73 @@ def test_main_policy_auto_crash_in_results_fails(monkeypatch, tmp_path, write_ru
     monkeypatch.setenv("P11CA_EXIT_CODE", "1")
     monkeypatch.setenv("P11CA_FAIL_ON_FINDINGS", "auto")
     assert report.main(["policy"]) == 1
+
+
+# A crash or hang that a test caught in its own child process: the unit stays "failed", and
+# only these two counters say it.
+_CAUGHT = [{"child_crash": 1, "child_timeout": 0}, {"child_crash": 0, "child_timeout": 2}]
+
+
+@pytest.mark.parametrize("caught", _CAUGHT)
+@pytest.mark.parametrize(("fail", "want"), [("auto", 1), ("true", 1), ("false", 0)])
+def test_a_crash_in_a_child_process_is_a_crash(
+    monkeypatch, tmp_path, write_run, caught, fail, want
+):
+    write_run(
+        tmp_path,
+        summary={"failed": 2, "passed": 3, "total": 5, **caught},
+        units=[{"target": "testcases/test_x.py", "status": "failed"}],
+    )
+    monkeypatch.setenv("P11CA_REPORT_DIR", str(tmp_path))
+    monkeypatch.setenv("P11CA_EXIT_CODE", "1")
+    monkeypatch.setenv("P11CA_FAIL_ON_FINDINGS", fail)
+    assert report.main(["policy"]) == want
+
+
+@pytest.mark.parametrize("caught", _CAUGHT)
+def test_a_child_crash_that_the_baseline_has_does_not_gate(
+    monkeypatch, tmp_path, write_run, caught
+):
+    base = tmp_path / "base"
+    base.mkdir()
+    for path in (tmp_path, base):
+        write_run(
+            path,
+            summary={"failed": 2, "passed": 3, "total": 5, **caught},
+            units=[{"target": "testcases/test_x.py", "status": "failed"}],
+        )
+    monkeypatch.setenv("P11CA_REPORT_DIR", str(tmp_path))
+    monkeypatch.setenv("P11CA_EXIT_CODE", "1")
+    monkeypatch.setenv("P11CA_FAIL_ON_FINDINGS", "auto")
+    monkeypatch.setenv("P11CA_BASELINE", str(base))
+    monkeypatch.setenv("P11CA_BASELINE_EXIT", "0")
+    assert report.main(["policy"]) == 0
+
+
+@pytest.mark.parametrize(
+    ("summary", "units"),
+    [
+        ({}, []),
+        ({"passed": 5}, [{"target": "a.py", "status": "passed"}]),
+        ({"total": 5, "failed": "1"}, [{"target": "a.py", "status": "failed"}]),
+        ({"total": True}, [{"target": "a.py", "status": "passed"}]),
+        ({"total": -1}, [{"target": "a.py", "status": "passed"}]),
+        ({"total": 5, "passed": 5}, [{}]),
+        ({"total": 5, "passed": 5}, ["a.py"]),
+    ],
+)
+def test_a_damaged_result_is_no_pass(monkeypatch, tmp_path, write_run, summary, units):
+    write_run(tmp_path, summary=summary, units=units)
+    monkeypatch.setenv("P11CA_REPORT_DIR", str(tmp_path))
+    monkeypatch.setenv("P11CA_EXIT_CODE", "0")
+    monkeypatch.setenv("P11CA_FAIL_ON_FINDINGS", "auto")
+    assert report.main(["policy"]) == 2
+
+
+def test_a_run_with_only_skipped_tests_is_a_pass(monkeypatch, tmp_path, write_run):
+    write_run(tmp_path, summary={"total": 4, "skipped": 4},
+              units=[{"target": "a.py", "status": "skipped"}])
+    monkeypatch.setenv("P11CA_REPORT_DIR", str(tmp_path))
+    monkeypatch.setenv("P11CA_EXIT_CODE", "0")
+    monkeypatch.setenv("P11CA_FAIL_ON_FINDINGS", "auto")
+    assert report.main(["policy"]) == 0

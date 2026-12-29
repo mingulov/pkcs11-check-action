@@ -166,7 +166,8 @@ baseline, if its report has a profile too. `full` measures every mechanism that 
 `quick` takes seconds, but it measures only a few common mechanisms. A profile never fails the step,
 and it works with one token, so not with `worker-config` or shards.
 
-It runs after the tests, on the same token, and creates and deletes keys there.
+It runs after the tests, on the same token. It logs in with the user PIN and creates temporary keys
+(session objects). It writes nothing to the token and never uses the SO PIN.
 
 ## Leaving tests out
 

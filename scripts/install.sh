@@ -29,6 +29,13 @@ version_lt() {
   return 1
 }
 
+too_old() {
+  echo "::error::pkcs11-check $1 is older than the minimum supported $MIN_TOOL_VERSION." \
+    "Set pkcs11-check-version to $MIN_TOOL_VERSION or later," \
+    "or use mingulov/pkcs11-check-action@v1.1.0 for older versions."
+  exit 2
+}
+
 main() {
   # The tee dispatch below runs with set +e; restore it here so the first
   # failing command aborts with its own code instead of cascading.
@@ -57,8 +64,7 @@ main() {
       spec="pkcs11-check==$version"
       expected=$version
       if version_lt "$version" "$MIN_TOOL_VERSION"; then
-        echo "::error::pkcs11-check $version is older than the minimum supported $MIN_TOOL_VERSION"
-        exit 2
+        too_old "$version"
       fi
       ;;
   esac
@@ -124,8 +130,7 @@ main() {
   tool_version=$("$venv_python" -c \
     'from importlib.metadata import version; print(version("pkcs11-check"))')
   if version_lt "$tool_version" "$MIN_TOOL_VERSION"; then
-    echo "::error::pkcs11-check $tool_version is older than the minimum supported $MIN_TOOL_VERSION"
-    exit 2
+    too_old "$tool_version"
   fi
   "$tool" version
   echo "install: installed $tool_version"

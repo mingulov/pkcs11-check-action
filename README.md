@@ -47,7 +47,8 @@ SoftHSM2 these tests take about 13 minutes. `smoke` takes one, but it uses almos
 shows that the module loads and answers. Without a baseline the step fails only on crashes, timeouts
 and lost results. [All rules](docs/results.md#when-the-step-fails).
 
-For a real HSM, put the PIN into a secret: `pin: ${{ secrets.TOKEN_PIN }}`. A pull request from a fork
+For a real HSM, use a test token and put the PIN into a secret: `pin: ${{ secrets.TOKEN_PIN }}`. See
+[hardware and shared HSMs](docs/hsm.md). A pull request from a fork
 gets no secrets, so its run has no PIN. It is then not compared.
 
 ## Examples
@@ -90,7 +91,7 @@ OASIS PKCS #11 profile.
 | Input | Default | Meaning |
 |---|---|---|
 | `module` | required | Path to the module under test. Relative paths are resolved from the workspace. |
-| `pin` | `1234` | User PIN, set as `P11TEST_PIN` for the doctor and test steps only. `""` uses your job's own `P11TEST_PIN`, if any (none = PIN-less). |
+| `pin` | `1234` | User PIN, set as `P11TEST_PIN` for the doctor, test and profile steps only. `""` uses your job's own `P11TEST_PIN`, if any (none = PIN-less). |
 | `so-pin` | `""` | SO PIN (`P11TEST_SO_PIN`), same scoping. |
 | `slot` | `0` | 0-based index into token-present slots, not the provider's slot ID. |
 | `worker-config` | `""` | TOML target list for independent tokens. Replaces slot and the separate doctor step. |
@@ -118,7 +119,7 @@ What the action guarantees about your job:
 
 - **Inputs are data.** Every value reaches the shell through environment variables, so quotes,
   `$`, backticks and spaces in a PIN or path are passed through unchanged.
-- **No leftovers.** The PIN is visible to the doctor and test steps only; nothing is written to
+- **No leftovers.** The PIN is visible to the doctor, test and profile steps only; nothing is written to
   `GITHUB_ENV` or `GITHUB_PATH`; your `python` is untouched (the tool lives in its own venv).
 - **Several calls per job work.** Each call gets its own report directory and artifact name.
 - **Your provider environment reaches the tests.** Variables such as `SOFTHSM2_CONF` or an
@@ -146,8 +147,8 @@ The most useful outputs are `result` (`pass`, `findings` or `error`), `failed`, 
 ## Security
 
 - **PINs are environment, masked only from secrets.** The action passes `pin` and `so-pin`
-  to the doctor and test steps as environment variables; the runner masks them in logs only
-  when they come from secrets. A PIN from `vars`, `env`, a matrix leg or a literal —
+  to the steps that use the module (doctor, test, profile) as environment variables; the runner
+  masks them in logs only when they come from secrets. A PIN from `vars`, `env`, a matrix leg or a literal —
   including the `1234` default — is printed in the step's `with:` block.
 - **In a public repository, reports are public.** The job summary, annotations and uploaded
   report artifacts are world-readable, findings included: a failing test names a real gap
