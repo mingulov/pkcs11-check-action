@@ -304,6 +304,12 @@ def incomplete_markers(results_path: Path) -> set[str]:
             value = summary.get(key)
             if isinstance(value, int) and not isinstance(value, bool) and value > 0:
                 markers.add(f"<summary {key}>")
+        # Tests without a result: by name, or only how many. One more is one more marker.
+        named, number = doc.get("unfinished_tests"), doc.get("unfinished_units")
+        for name in named if isinstance(named, list) else []:
+            markers.add(f"<unfinished {normalize_target(str(name))}>")
+        for one in range(number if isinstance(number, int) and _whole(number) else 0):
+            markers.add(f"<unfinished number {one}>")
         if summary.get("incomplete") is True and not markers:
             markers.add("<summary incomplete>")
     return markers
@@ -499,7 +505,7 @@ def tool_version_of(results_path: Path) -> str | None:
     """provenance.framework.version of a results.json, if recorded."""
     framework = _provenance(results_path).get("framework")
     version = framework.get("version") if isinstance(framework, dict) else None
-    return version if isinstance(version, str) else None
+    return version.removeprefix("v") if isinstance(version, str) else None
 
 
 def missing_vectors(results_path: Path, requested: list[str]) -> list[str]:
@@ -689,12 +695,15 @@ class Known:
         return ""
 
 
-def read_known(results_path: Path) -> Known | None:
-    """The review of the known failures; None if the run had no list."""
+def read_known(results_path: Path, asked: bool = False) -> Known | None:
+    """The review of the known failures; None if the run had no list.
+
+    asked: the job has a list. Then a result without a review is one that failed.
+    """
     doc = _read_json(results_path)
     block = doc.get("expected_failures") if isinstance(doc, dict) else None
     if not isinstance(block, dict):
-        return None
+        return Known() if asked else None
     known = Known(reviewed=block.get("status") == "reviewed")
     remaining = block.get("remaining")
     failed = remaining.get("failed") if isinstance(remaining, dict) else None
@@ -758,7 +767,7 @@ def decide(
     if not evidence_ok:
         return 2, (
             f"pkcs11-check exited {code} but left no readable results.json "
-            "(does `args` override --output or --output-file?)"
+            "(see the log of the step `Run pkcs11-check`)"
         )
     if known is not None and mode != "false":
         if not known.reviewed:
@@ -1085,7 +1094,12 @@ def _finding_lines(found: list[findings.Finding], cap: int = _FAILING_SUMMARY_CA
     lines = []
     for one in groups[:cap]:
         severity = f"**{one.severity.lower()}** · " if one.severity else ""
-        times = f" (×{len(one.nodeids)})" if len(one.nodeids) > 1 else ""
+        more = len(one.nodeids) - 1
+        times = ""
+        if more and one.same:
+            times = f" (×{more + 1})"
+        elif more:
+            times = f" (and {more} more failure{'s' if more > 1 else ''} of this test)"
         lines.append(f"- {severity}{_plain(one.text or 'failed')}{times}  ")
         where = f"{_plain(one.standard)} · " if one.standard else ""
         lines.append(f"  {where}{_code(one.nodeids[0])}")
@@ -1134,8 +1148,8 @@ def _known_lines(ctx: SummaryContext) -> list[str]:
     if known is None:
         return []
     if not known.reviewed:
-        why = "because the run is incomplete"
-        return ["", f"The list of known failures could not be checked, {why}."]
+        why = "The run is incomplete, or its result has no review of the list."
+        return ["", f"The list of known failures could not be checked. {why}"]
     out = ["", f"Known failures: {_tests(len(known.expected))} failed as listed."]
     listed = set(known.expected)
     fresh = [one for one in ctx.findings if one.nodeid not in listed]
@@ -1307,7 +1321,13 @@ def build_summary(ctx: SummaryContext) -> str:
             out.append(f"- … and {extra} more functions")
     out += _profile_lines(ctx)
     if ctx.baseline_path and ctx.baseline_text:
-        excerpt = "\n".join(ctx.baseline_text.splitlines()[:_EXCERPT_LINES])
+        lines = ctx.baseline_text.splitlines()
+        if len(lines) > _EXCERPT_LINES:
+            left = len(lines) - _EXCERPT_LINES
+            lines[_EXCERPT_LINES:] = [
+                f"… {left} more lines, see `baseline-compare.txt` in the report"
+            ]
+        excerpt = "\n".join(lines)
         fence = _fence_for(excerpt)
         out += _folded("The whole comparison", [f"{fence}text", excerpt, fence])
     if ctx.skip_rows:
@@ -1435,7 +1455,7 @@ def _decide_from_env(env: Mapping[str, str]) -> tuple[int, str]:
         if baseline_path is not None and evidence_ok(baseline_path)
         else None
     )
-    known = read_known(results)
+    known = read_known(results, bool(env.get("P11CA_KNOWN_FAILURES")))
     changes = read_changes(results.parent / "baseline-compare.json")
     baseline_exit = comparison_exit(env.get("P11CA_BASELINE_EXIT", "").strip(), changes)
     listed = 0  # new failures that this change itself lists as known
@@ -1514,7 +1534,7 @@ def _summarize(env: Mapping[str, str]) -> int:
         normalize_target(n) for n in failing_nodeids(report_dir / "report.jsonl", results)
     ))
     groups = failing_groups(report_dir / "report.jsonl", results, limit=None)
-    known = read_known(results)
+    known = read_known(results, bool(env.get("P11CA_KNOWN_FAILURES")))
     skip_rows = read_quality(report_dir / "quality.json")
     found = findings.read_findings(_iter_records(report_dir / "report.jsonl"), normalize_target)
     baseline = env.get("P11CA_BASELINE", "")
@@ -1573,7 +1593,7 @@ def _summarize(env: Mapping[str, str]) -> int:
         slot=env.get("P11CA_SLOT", ""),
         marker=env.get("P11CA_MARKER", ""),
         match=env.get("P11CA_MATCH", ""),
-        tool_version=env.get("P11CA_TOOL_VERSION") or tool_version_of(results) or "",
+        tool_version=tool_version_of(results) or env.get("P11CA_TOOL_VERSION", ""),
         failing=groups,
         skip_rows=skip_rows,
         doctor_failed=env.get("P11CA_DOCTOR_OUTCOME") == "failure",

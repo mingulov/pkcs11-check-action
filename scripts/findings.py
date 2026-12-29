@@ -50,6 +50,8 @@ class Group:
     text: str
     standard: str
     nodeids: list[str]
+    # Whether all of them say the same as the first.
+    same: bool = True
 
 
 def _one_line(text: object) -> str:
@@ -118,6 +120,7 @@ def group(findings: Iterable[Finding], function_of) -> list[Group]:
         key = (function_of(one.nodeid), one.severity)
         if key in groups:
             groups[key].nodeids.append(one.nodeid)
+            groups[key].same &= (one.text, one.standard) == (groups[key].text, groups[key].standard)
         else:
             groups[key] = Group(key[0], one.severity, one.text, one.standard, [one.nodeid])
     return sorted(

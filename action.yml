@@ -527,6 +527,7 @@ runs:
         P11CA_REFERENCE_STATUS: ${{ steps.ref.outputs.status }}
         P11CA_DOCTOR_OUTCOME: ${{ steps.doctor.outcome }}
         P11CA_ARGS: ${{ inputs.args }}
+        P11CA_KNOWN_FAILURES: ${{ steps.prepare.outputs.known-failures }}
         P11CA_PROFILE_EXIT: ${{ steps.profile.outputs.profile-exit-code }}
       run: |
         if [ -n "$P11CA_WORK_DIR" ] && [ -f "$P11CA_WORK_DIR/identity.txt" ]; then
@@ -565,6 +566,7 @@ runs:
         P11CA_REPORT_DIR: ${{ steps.prepare.outputs.report-dir }}
         P11CA_ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
         P11CA_ARGS: ${{ inputs.args }}
+        P11CA_KNOWN_FAILURES: ${{ steps.prepare.outputs.known-failures }}
       run: |
         py=${P11CA_PY:-$(command -v python3 || command -v python)}
         bash "$GITHUB_ACTION_PATH/scripts/pristine.sh" "$py" "$GITHUB_ACTION_PATH/scripts/report.py" policy

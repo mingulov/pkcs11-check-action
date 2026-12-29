@@ -60,6 +60,18 @@ if [[ ${P11CA_ARGS-} =~ (^|[[:space:]])--(worker-config|workers|shard-plan|shard
   fail "use the dedicated worker and shard inputs instead of args"
 fi
 
+# Doctor and profile would use another token or selection than the tests, and the page would show
+# the wrong one. The value is not repeated: it can be a PIN.
+if [[ ${P11CA_ARGS-} =~ (^|[[:space:]])--(module|slot|pin|so-pin|marker|match)(=|[[:space:]]|$) ]]; then
+  fail "use the input '${BASH_REMATCH[2]}' instead of --${BASH_REMATCH[2]} in args"
+elif [[ ${P11CA_ARGS-} =~ (^|[[:space:]])-m ]]; then
+  fail "use the input 'module' instead of -m in args"
+elif [[ ${P11CA_ARGS-} =~ (^|[[:space:]])--(output-file|state-file|policy-file|junit-file)(=|[[:space:]]|$) ]]; then
+  fail "the action sets --${BASH_REMATCH[2]} itself: remove it from args"
+elif [[ ${P11CA_ARGS-} =~ (^|[[:space:]])(-o|--output|--format)(=|[[:space:]]|$) ]]; then
+  fail "the action sets --output itself: remove it from args"
+fi
+
 profile=${P11CA_PROFILE-}
 case "$profile" in
   "" | false) profile="" ;;

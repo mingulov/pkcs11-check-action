@@ -62,7 +62,7 @@ the output `junit-file`, which is empty when there is no file, so let a reporter
   with:
     module: ./build/libmyprovider.so
 - uses: dorny/test-reporter@v2
-  if: steps.check.outputs.junit-file != ''
+  if: ${{ !cancelled() && steps.check.outputs.junit-file != '' }}
   with:
     name: pkcs11-check
     path: ${{ steps.check.outputs.junit-file }}
@@ -86,7 +86,7 @@ comparison and the skip reasons are folded. When setup fails, it shows the last 
 | Situation | Step |
 |---|---|
 | Setup failed, or pkcs11-check exited 2 or 3 | fails |
-| Exit 0 or 1 but no readable `results.json` (for example `args` redirected the report) | fails (`result=error`) |
+| Exit 0 or 1 but no readable `results.json` (for example the disk is full) | fails (`result=error`) |
 | Invalid baseline (missing, not JSON, not a results file) | fails |
 | Exit 0, no baseline | passes |
 | Exit 1, no baseline | fails with `fail-on-findings: true`; passes with `auto` (default) or `false`: findings do not gate without a baseline |

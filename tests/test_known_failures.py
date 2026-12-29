@@ -517,3 +517,61 @@ def test_an_error_of_the_reporter_is_no_difference(tmp_path):
     assert proc.returncode == 0
     assert not (new / "profile-differences.txt").exists()
     assert "::warning" in proc.stdout and "Error: no" in proc.stdout
+
+
+def test_a_missing_review_of_the_list_is_no_pass(monkeypatch, tmp_path, write_run):
+    _failed_run(tmp_path, write_run, A)
+    _, summary = _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1", P11CA_FAIL_ON_FINDINGS="auto",
+                      P11CA_KNOWN_FAILURES="/x/known.toml")
+    assert report.main(["summarize"]) == 0
+    assert report.main(["policy"]) == 1
+    assert "The list of known failures could not be checked" in summary.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(("before", "now", "want"), [
+    ({"unfinished_tests": [A]}, {"unfinished_tests": [A]}, 0),
+    ({"unfinished_tests": [A]}, {"unfinished_tests": [A, B]}, 1),
+    ({"unfinished_tests": [A]}, {"unfinished_tests": [B]}, 1),
+    ({"unfinished_units": 2}, {"unfinished_units": 2}, 0),
+    ({"unfinished_units": 2}, {"unfinished_units": 3}, 1),
+])
+def test_more_lost_tests_than_in_the_baseline_fail(
+    monkeypatch, tmp_path, write_run, before, now, want
+):
+    base = tmp_path / "base"
+    base.mkdir()
+    for path, extra in ((base, before), (tmp_path, now)):
+        write_run(path, summary={"passed": 1, "total": 1, "incomplete": True},
+                  units=[{"target": "a.py", "status": "passed"}])
+        file = path / "results.json"
+        doc = json.loads(file.read_text(encoding="utf-8")) | extra
+        file.write_text(json.dumps(doc), encoding="utf-8")
+    _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="0", P11CA_FAIL_ON_FINDINGS="auto",
+         P11CA_BASELINE=str(base), P11CA_BASELINE_EXIT="0")
+    assert report.main(["policy"]) == want
+
+
+def test_a_group_says_when_its_failures_differ(monkeypatch, tmp_path, write_run):
+    records = [classified(f"a.py::t[{n}]", summary="the same") for n in range(3)]
+    other = json.loads(json.dumps(records).replace("a.py::t", "b.py::t"))
+    for number, record in enumerate(other):
+        for name, value in record["user_properties"]:
+            if name == "pkcs11_classification":
+                rows = value if isinstance(value, list) else [value]
+                rows[0]["summary"] = f"outcome {number}"
+    write_run(tmp_path, summary={"failed": 6, "total": 6}, records=records + other)
+    _, summary = _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1")
+    assert report.main(["summarize"]) == 0
+    text = summary.read_text(encoding="utf-8")
+    assert "outcome 0 (and 2 more failures of this test)" in text
+    assert "the same (×3)" in text
+
+
+def test_a_cut_comparison_says_so(monkeypatch, tmp_path, write_run):
+    _failed_run(tmp_path, write_run, A)
+    _, summary = _with_baseline(monkeypatch, tmp_path, write_run, "0")
+    (tmp_path / "baseline-compare.txt").write_text(
+        "".join(f"line {n}\n" for n in range(75)) + "RESULT: NO REGRESSIONS\n", encoding="utf-8")
+    assert report.main(["summarize"]) == 0
+    text = summary.read_text(encoding="utf-8")
+    assert "line 59\n… 16 more lines, see `baseline-compare.txt` in the report" in text

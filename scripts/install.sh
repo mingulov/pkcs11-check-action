@@ -125,7 +125,7 @@ main() {
   rm -rf "$venv"
   mkdir -p "$root"
   export PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_INPUT=1
-  "$python" -m venv "$venv"
+  "$python" -I -m venv "$venv"
   "$venv_python" -m pip install --progress-bar off "$spec"
   tool_version=$("$venv_python" -c \
     'from importlib.metadata import version; print(version("pkcs11-check"))')

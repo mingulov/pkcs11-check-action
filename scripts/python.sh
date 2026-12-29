@@ -47,7 +47,8 @@ version_ok() {
 # venv_ok PATH: true when PATH can make an environment with pip. Debian and Ubuntu keep that part
 # in a package of its own, so a new enough python3 may still lack it.
 venv_ok() {
-  "$1" -c 'import ensurepip, venv' >/dev/null 2>&1
+  # -I: no module of the current directory or of PYTHONPATH.
+  "$1" -I -c 'import ensurepip, venv' >/dev/null 2>&1
 }
 
 # in_container: true inside a container job, where setup-python cannot run

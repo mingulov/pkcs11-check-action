@@ -353,3 +353,19 @@ def test_a_damaged_baseline_of_another_version_is_invalid(
     monkeypatch.setenv("P11CA_BASELINE_EXIT", "2")
     monkeypatch.setenv("P11CA_BASELINE_SPEC", spec)
     assert report.main(["policy"]) == want
+
+
+@pytest.mark.parametrize("version", ["0.5.0", "v0.5.0"])
+def test_a_version_with_and_without_v_is_the_same(monkeypatch, tmp_path, write_run, version):
+    base = tmp_path / "base"
+    base.mkdir()
+    for path, one in ((base, "0.5.0"), (tmp_path, version)):
+        write_run(path, summary={"total": 1, "passed": 1},
+                  units=[{"target": "a.py", "status": "passed"}],
+                  provenance={"framework": {"version": one}})
+    monkeypatch.setenv("P11CA_REPORT_DIR", str(tmp_path))
+    monkeypatch.setenv("P11CA_EXIT_CODE", "0")
+    monkeypatch.setenv("P11CA_FAIL_ON_FINDINGS", "auto")
+    monkeypatch.setenv("P11CA_BASELINE", str(base))
+    monkeypatch.setenv("P11CA_BASELINE_EXIT", "1")
+    assert report.main(["policy"]) == 1

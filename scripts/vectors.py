@@ -616,7 +616,8 @@ def fetch_sources(
     failed = []
     env = pristine_env(os.environ)
     for name in sources:
-        argv = [tool, "fetch-data", name, "--data-dir", str(data_dir)]
+        # --force: these are missing or failed their check, whatever the tool has recorded.
+        argv = [tool, "fetch-data", name, "--data-dir", str(data_dir), "--force"]
         for attempt in range(attempts):
             if run(argv, env=env, check=False).returncode == 0:
                 break

@@ -401,7 +401,8 @@ echo "argv: $*" >> "$LOG"
 case "${1-} ${2-}" in
   *toolcache.py\ check) exec python3 "$@" ;;
 esac
-if [ "${1-}" = -m ] && [ "${2-}" = venv ]; then
+if [ "$1 ${2-} ${3-}" = "-I -m venv" ]; then
+  shift
   mkdir -p "$3/bin"; cp "$0" "$3/bin/python"; cp "$0" "$3/bin/pkcs11-check"; exit 0
 fi
 if [ "${1-}" = -m ] && [ "${2-}" = pip ]; then
@@ -470,7 +471,7 @@ def test_install_reuses_valid_venv(tmp_path):
     assert "install: reused 0.5.0" in proc.stdout.splitlines()
     # The fake pip ran once (first call); the second call reused without it.
     assert log.count("pip-env:") == 1
-    assert log.count("argv: -m venv ") == 1
+    assert log.count("argv: -I -m venv ") == 1
     venv = tmp_path / "rt" / "p11ca-venv" / "testkey123"
     assert (venv / "bin" / "python").exists()
     assert f"venv={venv}" in outputs
@@ -1422,3 +1423,51 @@ def test_worker_defaults_and_identity(tmp_path):
 ])
 def test_parallel_inputs_rejected_before_provider(tmp_path, env):
     assert prep(tmp_path, **env)[0].returncode == 2
+
+
+@pytest.mark.parametrize(("args", "word"), [
+    ("--slot 1", "slot"), ("--timeout 9 --slot=1", "slot"), ("--marker interop", "marker"),
+    ("--match x", "match"), ("--module x.so", "module"), ("-m x.so", "module"),
+    ("--pin 1234", "pin"), ("--so-pin=1", "so-pin"), ("--output rich", "--output"),
+    ("-o rich", "--output"), ("--output-file x", "--output-file"),
+    ("--state-file x", "--state-file"), ("--policy-file x", "--policy-file"),
+    ("--timeout 9\n--junit-file=x", "--junit-file"),
+])
+def test_prepare_refuses_args_that_contradict_the_action(tmp_path, args, word):
+    """Doctor and profile would use another token or selection than the tests."""
+    proc, _ = prep(tmp_path, P11CA_ARGS=args)
+    assert proc.returncode == 2
+    (error,) = [line for line in proc.stdout.splitlines() if line.startswith("::error::")]
+    assert word in error and "args" in error and "1234" not in error
+
+
+@pytest.mark.parametrize("args", [
+    "--timeout 300 --skip-slow", "-i 3.0", "--interface=3.0", "--destructive", "--marker-x", "",
+])
+def test_prepare_accepts_other_args(tmp_path, args):
+    proc, _ = prep(tmp_path, P11CA_ARGS=args)
+    assert proc.returncode == 0, proc.stdout
+
+
+@pytest.mark.parametrize("mode", ["doctor", "profile"])
+def test_the_short_interface_option_reaches_every_step(tmp_path, mode):
+    argv = dry(mode, tmp_path, P11CA_ARGS="--timeout 9 -i3.0")
+    assert argv[argv.index("--interface") + 1] == "3.0"
+
+
+@pytest.mark.parametrize("mode", ["input", "system"])
+def test_no_module_of_the_workspace_runs_in_the_interpreter_check(tmp_path, mode):
+    """`python -c` and `python -m` look into the current directory first."""
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "ensurepip.py").write_text(f"open({str(tmp_path / 'ran')!r}, 'w')\n", encoding="utf-8")
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    (bindir / "python3").symlink_to(sys.executable)
+    env = {"GITHUB_OUTPUT": str(tmp_path / "out.txt"), "RUNNER_TEMP": str(tmp_path / "rt"),
+           "RUNNER_ENVIRONMENT": "self-hosted", "PATH": f"{bindir}:{os.environ['PATH']}"}
+    if mode == "input":
+        env["P11CA_PYTHON"] = sys.executable
+    proc = sh("python.sh", env=env, cwd=work)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert not (tmp_path / "ran").exists()

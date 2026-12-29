@@ -71,15 +71,15 @@ gets no secrets, so its run has no PIN. It is then not compared.
 
 ## Profiles
 
-`marker` selects the tests. The counts are exact for pkcs11-check 0.5.0. Tests that depend on the
-mechanisms of the module come on top.
+`marker` selects the tests. The counts are for pkcs11-check 0.5.0 without `fetch-data`. Tests that
+depend on the mechanisms of the module, and those from the vectors, come on top.
 
 | Profile | Tests |
 |---|---|
 | `smoke` | 133: interface, slots and mechanism basics |
 | `pqc` | 253: ML-DSA, SLH-DSA, ML-KEM and stateful signatures |
 | `v32` | 108: new functions and rules of PKCS#11 v3.2 |
-| `acvp` | 4: NIST ACVP answers for ECDH |
+| `acvp` | 4 of ECDH. The NIST answers need `fetch-data: acvp` |
 | `destructive` | 76: change PINs or erase the token. They need `--destructive` in `args` and a throwaway token |
 
 `marker: ""` runs everything, 4,476 tests and those from the vectors of `fetch-data`. `match` narrows

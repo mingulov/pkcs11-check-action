@@ -206,7 +206,11 @@ def test_fetch_sources_command_shape(tmp_path, monkeypatch):
     run = FakeRun([0])
     vectors.fetch_sources("/t/pkcs11-check", ["cctv"], tmp_path, run=run, sleep=lambda _: None)
     argv, env = run.calls[0]
-    assert argv == ["/t/pkcs11-check", "fetch-data", "cctv", "--data-dir", str(tmp_path)]
+    # --force: a tree that failed its check can still have a complete record of the tool, which
+    # would then download nothing.
+    assert argv == [
+        "/t/pkcs11-check", "fetch-data", "cctv", "--data-dir", str(tmp_path), "--force",
+    ]
     assert "OPENSSL_CONF" not in env
 
 

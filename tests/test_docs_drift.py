@@ -317,7 +317,7 @@ def test_profiles_counts_cite_the_pinned_version():
     So a new pkcs11-check release cannot move the pin and leave old counts behind.
     """
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    cited = re.search(r"exact for pkcs11-check (\d+\.\d+\.\d+)", readme)
+    cited = re.search(r"counts are for pkcs11-check (\d+\.\d+\.\d+)", readme)
     assert cited, "Profiles section cites no pkcs11-check version"
     pinned = re.search(r'pkcs11-check-version: "([^"]+)"', readme)
     assert pinned, "the Quick start pins no pkcs11-check version"

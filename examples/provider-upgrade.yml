@@ -32,6 +32,8 @@ jobs:
           module: /opt/provider-old/lib/provider.so
           pin: ${{ secrets.TOKEN_PIN }}
           artifact-name: provider-old
+          fail-on-findings: false # a crash must not stop the comparison
+          pkcs11-check-version: "0.5.0"
 
       - uses: mingulov/pkcs11-check-action@v1
         id: new
@@ -41,8 +43,12 @@ jobs:
           module: /opt/provider-new/lib/provider.so
           pin: ${{ secrets.TOKEN_PIN }}
           artifact-name: provider-new
+          fail-on-findings: false
+          pkcs11-check-version: "0.5.0"
 
       - uses: mingulov/pkcs11-check-action/compare@v1
         with:
           baseline: ${{ steps.old.outputs.report-dir }}
           current: ${{ steps.new.outputs.report-dir }}
+          pkcs11-check-version: "0.5.0"
+          # fail-on-regressions: true   # to fail the job if the new version is worse
