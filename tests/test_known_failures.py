@@ -32,13 +32,18 @@ def _review(path, *, failed: int, status: str = "reviewed", **cases: list[str]) 
     results.write_text(json.dumps(doc), encoding="utf-8")
 
 
-def _changes(path, *, failing=(), crashing=(), lost=(), new_failures=(), transitions=None) -> None:
+def _changes(path, *, failing=(), crashing=(), lost=(), failed=None, crash=0, child_crash=0,
+             **fields) -> None:
+    """What `compare-results --output json` says about a comparison with regressions."""
+    counts = {"failed": len(failing) if failed is None else failed, "crash": crash,
+              "child_crash": child_crash}
     (path / "baseline-compare.json").write_text(json.dumps({
         "verdict": "regressions", "new_failing_tests": list(failing),
         "newly_crashing_tests": list(crashing), "no_longer_passing": list(lost),
-        "no_longer_failing": [], "new_failures": list(new_failures),
-        "transitions": transitions or {},
-    }), encoding="utf-8")
+        "unknown_statuses": [],
+        "transitions": {"a.py": {"baseline": "passed", "current": "failed"}},
+        "counts": {key: {"baseline": 0, "current": n, "delta": n} for key, n in counts.items()},
+    } | fields), encoding="utf-8")
 
 
 def _failed_run(path, write_run, *names: str) -> None:
@@ -101,6 +106,22 @@ def test_a_crash_is_never_a_known_failure(monkeypatch, tmp_path, write_run):
     assert report.main(["policy"]) == 1
 
 
+def test_an_error_is_never_a_known_failure(monkeypatch, tmp_path, write_run):
+    write_run(tmp_path, summary={"failed": 1, "error": 1, "total": 2}, records=[classified(A)])
+    _review(tmp_path, failed=0, expected=[A])
+    out, _ = _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1", P11CA_FAIL_ON_FINDINGS="auto")
+    assert report.main(["summarize"]) == 0
+    assert report.main(["policy"]) == 1
+    assert _outputs(out)["unknown-failures"] == "1"
+
+
+def test_findings_without_a_known_failure_fail(monkeypatch, tmp_path, write_run):
+    write_run(tmp_path, summary={"passed": 1, "total": 1})
+    _review(tmp_path, failed=0)
+    _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1", P11CA_FAIL_ON_FINDINGS="auto")
+    assert report.main(["policy"]) == 1
+
+
 def _with_baseline(monkeypatch, tmp_path, write_run, baseline_exit: str):
     base = tmp_path / "base"
     base.mkdir()
@@ -129,8 +150,20 @@ def test_a_change_can_list_its_new_failure(monkeypatch, tmp_path, write_run, cap
     {"failing": [A, B]},
     {"failing": [A], "crashing": [B]},
     {"failing": [A], "lost": [B]},
-    {"failing": [A], "new_failures": ["b.py"], "transitions": {"b.py": {"current": "crashed"}}},
     {},
+    # Each of these is a regression of its own, next to a failure that the list names.
+    {"failing": [A], "transitions": {"b.py": {"baseline": "passed", "current": None}}},
+    {"failing": [A], "transitions": {"b.py": {"baseline": None, "current": "crashed"}}},
+    {"failing": [A], "transitions": {"b.py": {"baseline": "skipped", "current": "error"}}},
+    {"failing": [A], "unknown_statuses": [{"target": "b.py", "status": "odd"}]},
+    {"failing": [A], "failed": 2},
+    {"failing": [A], "crash": 1},
+    {"failing": [A], "child_crash": 1},
+    {"failing": [A], "moved_files": [{"lost": [B], "cases": "same"}]},
+    {"failing": [A], "moved_files": [{"lost": [], "cases": "unknown"}]},
+    # Another shape explains nothing.
+    {"failing": [A], "counts": {}},
+    {"failing": [A], "transitions": None},
 ])
 def test_other_regressions_still_fail(monkeypatch, tmp_path, write_run, worse):
     _failed_run(tmp_path, write_run, A)
@@ -172,13 +205,15 @@ def test_prepare_says_whether_there_is_a_pin(tmp_path, env, want):
 def test_verdict_says_how_much_got_worse(monkeypatch, tmp_path, write_run):
     _failed_run(tmp_path, write_run, A, B)
     _, summary = _with_baseline(monkeypatch, tmp_path, write_run, "1")
-    _changes(tmp_path, failing=[B], lost=[C])
+    _changes(tmp_path, failing=[B], lost=[C],
+             transitions={"gone.py": {"baseline": "passed", "current": None}})
     assert report.main(["summarize"]) == 0
     text = summary.read_text(encoding="utf-8")
     assert text.splitlines()[0] == (
         "### pkcs11-check FAIL: m.so, regressions vs baseline: "
-        "1 newly failing, 1 without a result now"
+        "1 newly failing, 1 without a result now, 1 test files not run"
     )
+    assert "#### Test files that passed before and did not run now (1)\n\n- `gone.py`" in text
     new = text[text.index("#### Newly failing (1)"):text.index("<details>")]
     assert B in new and A not in new
     assert "PKCS\\#11 v3.2 section 5.1" in new

@@ -142,7 +142,8 @@ actual_ckr = "CKR_TEMPLATE_INCOMPLETE"
 - **Not everything can be listed:** no crash, no timeout, and no test that failed in several ways at
   once. The summary says how many. Use a `baseline` for them, or leave them out (below).
 - **With a baseline** both count: a failure that the baseline has needs no entry, and a pull request
-  can add an entry for a failure that it accepts.
+  can add an entry for a failure that it accepts. It still fails if anything else got worse, such as
+  a crash or a test file that is gone.
 
 All fields are in the
 [pkcs11-check documentation](https://github.com/mingulov/pkcs11-check/blob/main/docs/commands.md#review-known-findings-without-deselecting-tests).

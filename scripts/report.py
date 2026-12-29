@@ -645,7 +645,8 @@ def read_known(results_path: Path) -> Known | None:
     remaining = block.get("remaining")
     failed = remaining.get("failed") if isinstance(remaining, dict) else None
     if isinstance(failed, int) and not isinstance(failed, bool):
-        known.unlisted = failed
+        # A test that ended with an error is no failed test, and no list can name it.
+        known.unlisted = failed + load_counts(results_path)[0]["error"]
     else:
         known.reviewed = False
     for case in block.get("cases") or []:
@@ -749,6 +750,8 @@ def decide(
     if known is not None and mode != "false":
         if crashed:
             return 1, "crashes or timeouts, which cannot be known failures"
+        if code == "1" and not known.expected:
+            return 1, "findings that are not in the list of known failures"
         return 0, "only known failures" if known.expected else "clean"
     if code == "1":
         if mode == "auto":
@@ -771,9 +774,10 @@ class Changes:
     failing: list[str] = field(default_factory=list)
     crashing: list[str] = field(default_factory=list)
     without_result: list[str] = field(default_factory=list)
+    gone_files: list[str] = field(default_factory=list)
     fixed: list[str] = field(default_factory=list)
-    # Whole test files that got worse in another way than by failed tests, such as a crash.
-    files: list[str] = field(default_factory=list)
+    # Whether the newly failing tests are all that got worse.
+    only_failing: bool = False
 
     def counts(self) -> list[str]:
         """What got worse, in numbers."""
@@ -781,13 +785,52 @@ class Changes:
             (self.failing, "newly failing"),
             (self.crashing, "newly crashing"),
             (self.without_result, "without a result now"),
+            (self.gone_files, "test files not run"),
         )
         return [f"{len(names)} {what}" for names, what in worse if names]
 
-    def only(self, listed: list[str]) -> bool:
+    def listed(self, known: list[str]) -> bool:
         """Whether nothing got worse but tests that the project lists as known failures."""
-        worse = [*self.failing, *self.crashing, *self.without_result]
-        return bool(worse) and not self.files and set(worse) <= set(listed)
+        return self.only_failing and set(self.failing) <= set(known)
+
+
+def _only_failing(doc: dict, failing: list[str]) -> bool:
+    """Whether the newly failing tests explain the whole verdict of the comparison.
+
+    Anything else that can be a regression, and anything unclear, gives False: the caller lets
+    a known failure pass then, and must not hide a crash or a test file that is gone.
+    """
+    try:
+        counts = {key: doc["counts"][key]["delta"] for key in ("failed", "crash", "child_crash")}
+        return (
+            bool(failing)
+            and not doc["unknown_statuses"]
+            and all(
+                change["current"] in ("passed", "failed", "skipped")
+                or (change["current"] is None and change["baseline"] != "passed")
+                for change in doc["transitions"].values()
+            )
+            and counts["failed"] <= len(failing)
+            and counts["crash"] <= 0
+            and counts["crash"] + counts["child_crash"] <= 0
+            and not any(
+                file["lost"] or file["cases"] == "unknown" for file in doc.get("moved_files", [])
+            )
+        )
+    except (AttributeError, KeyError, TypeError):
+        return False
+
+
+def _gone_files(doc: dict) -> list[str]:
+    """The test files that passed in the baseline and did not run now."""
+    transitions = doc.get("transitions")
+    return [
+        name
+        for name, change in (transitions.items() if isinstance(transitions, dict) else ())
+        if isinstance(change, dict)
+        and change.get("baseline") == "passed"
+        and change.get("current") is None
+    ]
 
 
 def read_changes(path: Path) -> Changes | None:
@@ -803,16 +846,14 @@ def read_changes(path: Path) -> Changes | None:
 
     failing, crashing = names("new_failing_tests"), names("newly_crashing_tests")
     named = {*failing, *crashing}
+    without_result = [n for n in names("no_longer_passing") if n not in named]
     return Changes(
         failing=failing,
         crashing=crashing,
-        without_result=[n for n in names("no_longer_passing") if n not in named],
+        without_result=without_result,
+        gone_files=_gone_files(doc),
         fixed=names("no_longer_failing"),
-        files=[
-            name
-            for name, change in (doc.get("transitions") or {}).items()
-            if name in (doc.get("new_failures") or []) and change.get("current") != "failed"
-        ],
+        only_failing=not crashing and not without_result and _only_failing(doc, failing),
     )
 
 
@@ -941,6 +982,7 @@ def _change_lines(ctx: SummaryContext) -> list[str]:
     for title, names in (
         ("Newly crashing", changes.crashing),
         ("Passed before, now without a result", changes.without_result),
+        ("Test files that passed before and did not run now", changes.gone_files),
         ("No longer failing or xfailed", changes.fixed),
     ):
         if names:
@@ -1197,7 +1239,7 @@ def _decide_from_env(env: Mapping[str, str]) -> tuple[int, str]:
     listed = 0  # new failures that this change itself lists as known
     if baseline_exit == "1" and known is not None and known.reviewed:
         changes = read_changes(results.parent / "baseline-compare.json")
-        if changes is not None and changes.only(known.expected):
+        if changes is not None and changes.listed(known.expected):
             listed = len(changes.failing)
             baseline_exit = "0"
     code, message = decide(
