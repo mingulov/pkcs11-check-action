@@ -822,6 +822,24 @@ NO_VECTORS = (
             "  ✗ PIN  not checked\n",
             "slot index 5 out of range; PIN not checked",
         ),
+        # A Windows console without this sign gets its number.
+        (
+            "doctor",
+            "pkcs11-check doctor ? C:/x.dll\n\n  \\u2717 PIN  incorrect for slot 0\n",
+            "PIN incorrect for slot 0",
+        ),
+        # With several tokens the test step checks the PINs itself.
+        (
+            "test",
+            "Warning: test data differ\nWorkers: 2 (a, b)\n"
+            "✗ PIN incorrect for slot 0 — run `pkcs11-check doctor`\n",
+            "PIN incorrect for slot 0 — run `pkcs11-check doctor`",
+        ),
+        (
+            "test",
+            "Workers: 2 (a, b)\n✗ worker b:\n✗ PIN incorrect for slot 0\n",
+            "worker b: PIN incorrect for slot 0",
+        ),
         (
             "install",
             "Collecting pkcs11-check==99\nERROR: No matching distribution found\n",

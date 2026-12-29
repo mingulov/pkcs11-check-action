@@ -530,24 +530,26 @@ def failed_phase(env: Mapping[str, str]) -> str | None:
 
 
 # "Error: ..." of the tool, "ERROR: ..." of pip, "::error::..." of the scripts of this action.
-_ERROR_LINE_RE = re.compile(r"\s*(?:::error[^:]*::|(?=error\b:?))", re.IGNORECASE)
+_ERROR_LINE_RE = re.compile(r"::error[^:]*::|(?=error\b)", re.IGNORECASE)
+# The cross that the tool puts before a failed check. A Windows console may get "\\u2717".
+_CROSS_RE = re.compile(r"(?:✗|\\u2717)\s*")
 
 
 def failure_cause(phase: str, log: str) -> str:
     """One line that says why a phase failed, for the annotation.
 
     The first line of a log is often no cause: doctor begins with its title, and the tool may
-    say first that it found no test vectors. So this looks for what doctor marks with a cross
-    and for an error message. The tool wraps long messages, so the lines up to the next empty
-    one belong to it.
+    say first that it found no test vectors. So this looks for the checks that the tool marks
+    with a cross, and then for an error message. The tool wraps long messages, so the lines up
+    to the next empty one belong to it.
     """
     lines = [line.strip() for line in strip_ansi(log).splitlines()]
     if phase == "selection":
         return "0 tests selected: check marker and match"
-    if phase == "doctor":
-        crossed = [" ".join(line[1:].split()) for line in lines if line.startswith("✗")]
-        if crossed:
-            return "; ".join(crossed)
+    marks = [(match, line) for line in lines if (match := _CROSS_RE.match(line))]
+    if marks and phase in ("doctor", "test"):
+        crossed = [" ".join(line[match.end():].split()) for match, line in marks]
+        return "; ".join(crossed).replace(":; ", ": ")
     for number, line in enumerate(lines):
         match = _ERROR_LINE_RE.match(line)
         if match:
