@@ -1052,6 +1052,7 @@ jobs:
       - usage-errors
       - no-leaks
       - matrix-names
+      - pull-request
       - vectors
       - baseline
       - reference

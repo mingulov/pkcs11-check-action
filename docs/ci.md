@@ -20,7 +20,7 @@ A final `rollup` job combines the legs' `matrix-*` artifacts into one verdict ta
 [ci.yml](../.github/workflows/ci.yml) adds lint (actionlint, zizmor, shellcheck, ruff), unit tests
 for `scripts/`, and behavior tests: hostile PIN and paths, no leaks across two calls, unique
 matrix artifact names, setup failure, vectors (fetch, present, restored, custom OpenSSL configuration),
-baseline gating, the compare sub-action, reference lookup by identity, `baseline: branch`,
+baseline gating, the Quick start with a profile, known failures, the compare sub-action, reference lookup by identity, `baseline: branch`,
 `attach` against a missing release, and a NetHSM network HSM in a service container.
 
 ## SoftHSM2 on IBM POWER
