@@ -16,6 +16,8 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import findings
+
 COUNT_KEYS = (
     "passed",
     "failed",
@@ -201,30 +203,23 @@ def escape_cell(text: str) -> str:
     return text.replace("|", "\\|").replace("\r", " ").replace("\n", " ")
 
 
-def read_quality(quality_path: Path) -> tuple[list[tuple[int, str, str]], list[str]]:
-    """Top skip reasons (count, category, reason) and data-quality warnings."""
+def read_quality(quality_path: Path) -> list[tuple[int, str, str]]:
+    """The most frequent reasons for a skip: count, category, reason."""
     doc = _read_json(quality_path)
-    if not isinstance(doc, dict):
-        return [], []
+    buckets = doc.get("framework_skip_candidates") if isinstance(doc, dict) else None
     rows: list[tuple[int, str, str]] = []
-    buckets = doc.get("framework_skip_candidates")
-    if isinstance(buckets, list):
-        for bucket in buckets:
-            if len(rows) == 5:
-                break
-            if not isinstance(bucket, dict):
-                continue
-            count = bucket.get("count", 0)
-            if not isinstance(count, int) or isinstance(count, bool):
-                count = 0
-            rows.append(
-                (count, str(bucket.get("category", "?")), str(bucket.get("reason", "?"))[:120])
-            )
-    warnings_raw = doc.get("data_quality_warnings")
-    warnings = (
-        [str(item)[:200] for item in warnings_raw[:10]] if isinstance(warnings_raw, list) else []
-    )
-    return rows, warnings
+    for bucket in buckets if isinstance(buckets, list) else []:
+        if len(rows) == 10:
+            break
+        if not isinstance(bucket, dict):
+            continue
+        count = bucket.get("count", 0)
+        if not isinstance(count, int) or isinstance(count, bool):
+            count = 0
+        reason = str(bucket.get("reason", "?"))
+        reason = reason if len(reason) <= 160 else reason[:159].rstrip() + "…"
+        rows.append((count, str(bucket.get("category", "?")), reason))
+    return rows
 
 
 # --- baseline and provenance helpers -------------------------------------------------
@@ -323,6 +318,13 @@ def _crash_signal(unit: dict) -> str:
     status = unit.get("status")
     if status in ("timeout", "crash_limited"):
         return status
+    for one in unit.get("executions") or []:
+        end = one.get("termination") if isinstance(one, dict) else None
+        name = end.get("signal_name") if isinstance(end, dict) else None
+        if name == "SIGKILL":
+            return "SIGKILL: ended from outside, often because the machine ran out of memory"
+        if isinstance(name, str):
+            return name
     rc = unit.get("returncode")
     if isinstance(rc, int) and not isinstance(rc, bool) and rc != 0:
         if rc == 11:
@@ -372,6 +374,12 @@ def strip_ansi(text: str) -> str:
 
 
 _CRASH_STDERR_LINES = 10
+# The stack of the interpreter that ran the test: no line of it is about the module.
+_INTERPRETER_RE = re.compile(
+    r"""\s*(Binary\ file\ ".*\bpython[\d.]*"|File\ ".*\.py",\ line\ \d+|<truncated\ rest
+    |Extension\ modules:|Current\ thread's\ C\ stack|Current\ thread\ 0x|Thread\ 0x)""",
+    re.VERBOSE,
+)
 
 
 def crash_detail_rows(results_path: Path) -> list[tuple[str, str, list[str], list[str]]]:
@@ -409,7 +417,11 @@ def crash_detail_rows(results_path: Path) -> list[tuple[str, str, list[str], lis
         if isinstance(stderr, str):
             cleaned = strip_ansi(stderr).strip()
             if cleaned:
-                stderr_lines = cleaned.splitlines()[-_CRASH_STDERR_LINES:]
+                stderr_lines = [
+                    line
+                    for line in cleaned.splitlines()
+                    if line.strip() and not _INTERPRETER_RE.match(line)
+                ][-_CRASH_STDERR_LINES:]
         rows.append((target, _crash_signal(unit), tests, stderr_lines))
     return rows
 
@@ -562,15 +574,15 @@ def failure_cause(phase: str, log: str) -> str:
     return next(filter(None, lines), f"{phase} did not run (no log captured)")
 
 
-def _identity_config(identity_file: Path) -> str | None:
-    """The `config=` line of an identity.txt, or None when absent or unreadable."""
+def _identity_line(identity_file: Path, key: str) -> str | None:
+    """The value of `key` in an identity.txt, or None when absent or unreadable."""
     try:
         text = identity_file.read_text(encoding="utf-8")
     except (OSError, ValueError):
         return None
     for line in text.splitlines():
-        if line.startswith("config="):
-            return line[len("config="):]
+        if line.startswith(f"{key}="):
+            return line[len(key) + 1:]
     return None
 
 
@@ -588,8 +600,16 @@ def reference_mismatch(baseline_dir: Path, report_dir: Path) -> str | None:
     (another matrix leg, other inputs). A missing file on either side (a reference from
     before identity.txt existed) is not a mismatch.
     """
-    current = _identity_config(report_dir / "identity.txt")
-    baseline = _identity_config(baseline_dir / "identity.txt")
+    if (
+        _identity_line(report_dir / "identity.txt", "pin") == "no"
+        and _identity_line(baseline_dir / "identity.txt", "pin") == "yes"
+    ):
+        return (
+            "the reference run had a PIN and this one has none "
+            "(a pull request from a fork gets no secrets)"
+        )
+    current = _identity_line(report_dir / "identity.txt", "config")
+    baseline = _identity_line(baseline_dir / "identity.txt", "config")
     if current is None or baseline is None or current == baseline:
         return None
     return (
@@ -599,6 +619,44 @@ def reference_mismatch(baseline_dir: Path, report_dir: Path) -> str | None:
 
 
 # --- failure policy ------------------------------------------------------------------
+
+
+@dataclass
+class Known:
+    """What `--expected-failures` found: the block `expected_failures` of results.json."""
+
+    reviewed: bool = False
+    unlisted: int = 0
+    # The node ids by decision: expected, changed, now_passing, not_observed and so on.
+    cases: dict[str, list[str]] = field(default_factory=dict)
+
+    @property
+    def expected(self) -> list[str]:
+        return self.cases.get("expected", [])
+
+
+def read_known(results_path: Path) -> Known | None:
+    """The review of the known failures; None if the run had no list."""
+    doc = _read_json(results_path)
+    block = doc.get("expected_failures") if isinstance(doc, dict) else None
+    if not isinstance(block, dict):
+        return None
+    known = Known(reviewed=block.get("status") == "reviewed")
+    remaining = block.get("remaining")
+    failed = remaining.get("failed") if isinstance(remaining, dict) else None
+    if isinstance(failed, int) and not isinstance(failed, bool):
+        known.unlisted = failed
+    else:
+        known.reviewed = False
+    for case in block.get("cases") or []:
+        if isinstance(case, dict) and isinstance(case.get("nodeid"), str):
+            name = normalize_target(case["nodeid"])
+            known.cases.setdefault(str(case.get("decision")), []).append(name)
+    return known
+
+
+def _tests(number: int) -> str:
+    return "1 test" if number == 1 else f"{number} tests"
 
 
 def decide(
@@ -613,6 +671,7 @@ def decide(
     reference_missing: bool = False,
     version_mismatch: bool = False,
     from_reference: bool = False,
+    known: Known | None = None,
 ) -> tuple[int, str]:
     """Final step verdict: (process exit code, message). See the design's policy table.
 
@@ -625,6 +684,9 @@ def decide(
     pkcs11-check versions; the comparison is reported but never gates.
     from_reference: the baseline is a report the action found by itself; if it cannot be
     compared (its run failed early, the tool changed format) that does not gate either.
+    known: the review of a `known-failures` file. A failure is new if neither this file nor a
+    baseline that can be compared has it. For regressions, _decide_from_env has already
+    taken out those that the file names.
     """
     code = exit_code.strip()
     if isinstance(fail_on_findings, bool):
@@ -642,7 +704,16 @@ def decide(
             f"pkcs11-check exited {code} but left no readable results.json "
             "(does `args` override --output or --output-file?)"
         )
+    if known is not None and mode != "false":
+        if not known.reviewed:
+            return 1, "the list of known failures could not be checked (see the job summary)"
+        compared = baseline_set and baseline_exit in ("0", "1") and not version_mismatch
+        if known.unlisted and not compared:
+            are = "test is" if known.unlisted == 1 else "tests are"
+            return 1, f"{known.unlisted} failed {are} not in the list of known failures"
     if reference_missing:
+        if known is not None and mode != "false":
+            return 0, "only known failures; no reference report to compare with"
         return 0, "no reference report to compare with: findings not gating"
     if baseline_set and baseline_exit not in ("0", "1"):
         if version_mismatch:
@@ -675,6 +746,10 @@ def decide(
                 return 1, "regressions vs baseline"
             return 0, "regressions vs baseline (not gating: fail-on-findings is false)"
         return 0, "no regressions vs baseline"
+    if known is not None and mode != "false":
+        if crashed:
+            return 1, "crashes or timeouts, which cannot be known failures"
+        return 0, "only known failures" if known.expected else "clean"
     if code == "1":
         if mode == "auto":
             return 0, "findings, not gating without a baseline (fail-on-findings: auto)"
@@ -687,8 +762,63 @@ def decide(
 # --- job summary ---------------------------------------------------------------------
 
 _FAILING_SUMMARY_CAP = 20
+
+
+@dataclass
+class Changes:
+    """The tests that `compare-results` names as changed."""
+
+    failing: list[str] = field(default_factory=list)
+    crashing: list[str] = field(default_factory=list)
+    without_result: list[str] = field(default_factory=list)
+    fixed: list[str] = field(default_factory=list)
+    # Whole test files that got worse in another way than by failed tests, such as a crash.
+    files: list[str] = field(default_factory=list)
+
+    def counts(self) -> list[str]:
+        """What got worse, in numbers."""
+        worse = (
+            (self.failing, "newly failing"),
+            (self.crashing, "newly crashing"),
+            (self.without_result, "without a result now"),
+        )
+        return [f"{len(names)} {what}" for names, what in worse if names]
+
+    def only(self, listed: list[str]) -> bool:
+        """Whether nothing got worse but tests that the project lists as known failures."""
+        worse = [*self.failing, *self.crashing, *self.without_result]
+        return bool(worse) and not self.files and set(worse) <= set(listed)
+
+
+def read_changes(path: Path) -> Changes | None:
+    """The changes in the JSON output of `compare-results`; None without a comparison."""
+    doc = _read_json(path)
+    if not isinstance(doc, dict) or "verdict" not in doc:
+        return None
+
+    def names(key: str) -> list[str]:
+        rows = doc.get(key)
+        found = [r.get("target") if isinstance(r, dict) else r for r in rows or []]
+        return list(dict.fromkeys(normalize_target(n) for n in found if isinstance(n, str)))
+
+    failing, crashing = names("new_failing_tests"), names("newly_crashing_tests")
+    named = {*failing, *crashing}
+    return Changes(
+        failing=failing,
+        crashing=crashing,
+        without_result=[n for n in names("no_longer_passing") if n not in named],
+        fixed=names("no_longer_failing"),
+        files=[
+            name
+            for name, change in (doc.get("transitions") or {}).items()
+            if name in (doc.get("new_failures") or []) and change.get("current") != "failed"
+        ],
+    )
+
+
 _FAILING_ANNOTATION_CAP = 10
 _EXCERPT_LINES = 60
+_PROFILE_LINES = 150
 _COMPARE_DETAILS_CAP_BYTES = 512 * 1024
 
 
@@ -704,7 +834,6 @@ class SummaryContext:
     tool_version: str
     failing: list[tuple[str, int, str]]
     skip_rows: list[tuple[int, str, str]]
-    warnings: list[str]
     doctor_failed: bool
     doctor_text: str
     baseline_path: str
@@ -726,6 +855,13 @@ class SummaryContext:
     pinless: bool = False
     crash_banner: str = ""
     crash_details: list[tuple[str, str, list[str], list[str]]] = field(default_factory=list)
+    findings: list[findings.Finding] = field(default_factory=list)
+    changes: Changes | None = None
+    known: Known | None = None
+    starter_file: str = ""
+    unlistable: int = 0
+    profile_text: str = ""
+    profile_differences: str = ""
 
 
 def _basename(path: str) -> str:
@@ -748,13 +884,132 @@ def _fence_for(text: str) -> str:
     return "`" * max(4, longest + 1)
 
 
+_COLUMNS = ("passed", "failed", "crashed", "timeout", "error", "xfailed", "skipped", "total")
+_ALWAYS = ("passed", "failed", "crashed", "xfailed", "skipped", "total")
+_XFAILED_NOTE = (
+    "`xfailed`: the module does something else than the standard says, without a wrong result. "
+    "For example, it returns another error code."
+)
+
+
+def _count_table(counts: Mapping[str, int]) -> list[str]:
+    shown = [key for key in _COLUMNS if key in _ALWAYS or counts.get(key)]
+    # A count that only a newer pkcs11-check has.
+    shown += [key for key in counts if key not in _COLUMNS and counts[key]]
+    return [
+        "| " + " | ".join(shown) + " |",
+        "|" + "---|" * len(shown),
+        "| " + " | ".join(str(counts.get(key, 0)) for key in shown) + " |",
+    ]
+
+
+def _plain(text: str) -> str:
+    """Text of a module or a test as Markdown shows it, without a meaning of its own."""
+    return re.sub(r"([\\`*_\[\]<>|#~])", r"\\\1", text)
+
+
+def _finding_lines(found: list[findings.Finding], cap: int = _FAILING_SUMMARY_CAP) -> list[str]:
+    """One entry for each test function: what was wrong, how often, where to look."""
+    groups = findings.group(found, _function_of)
+    lines = []
+    for one in groups[:cap]:
+        severity = f"**{one.severity.lower()}** · " if one.severity else ""
+        times = f" (×{len(one.nodeids)})" if len(one.nodeids) > 1 else ""
+        lines.append(f"- {severity}{_plain(one.text or 'failed')}{times}  ")
+        where = f"{_plain(one.standard)} · " if one.standard else ""
+        lines.append(f"  {where}{_code(one.nodeids[0])}")
+    if len(groups) > cap:
+        rest = sum(len(one.nodeids) for one in groups[cap:])
+        lines.append(f"- … and {rest} more failed tests, see `report.jsonl` in the report")
+    return lines
+
+
+def _folded(title: str, lines: list[str]) -> list[str]:
+    return ["", f"<details><summary>{title}</summary>", "", *lines, "", "</details>"]
+
+
+def _change_lines(ctx: SummaryContext) -> list[str]:
+    """What is new and what is gone since the baseline, by name, with its sentence."""
+    changes = ctx.changes
+    if changes is None:
+        return []
+    by_name = {one.nodeid: one for one in ctx.findings}
+    out: list[str] = []
+    if changes.failing:
+        out += ["", f"#### Newly failing ({len(changes.failing)})", ""]
+        out += _finding_lines([by_name.get(n) or findings.Finding(n) for n in changes.failing])
+    for title, names in (
+        ("Newly crashing", changes.crashing),
+        ("Passed before, now without a result", changes.without_result),
+        ("No longer failing or xfailed", changes.fixed),
+    ):
+        if names:
+            out += ["", f"#### {title} ({len(names)})", ""]
+            out += [f"- {_code(name)}" for name in names[:_FAILING_SUMMARY_CAP]]
+            if len(names) > _FAILING_SUMMARY_CAP:
+                out.append(f"- … and {len(names) - _FAILING_SUMMARY_CAP} more")
+    return out
+
+
+def _known_lines(ctx: SummaryContext) -> list[str]:
+    """The failures against the list of the project, and what the list should lose."""
+    known = ctx.known
+    if known is None:
+        return []
+    if not known.reviewed:
+        why = "because the run is incomplete"
+        return ["", f"The list of known failures could not be checked, {why}."]
+    out = ["", f"Known failures: {_tests(len(known.expected))} failed as listed."]
+    listed = set(known.expected)
+    fresh = [one for one in ctx.findings if one.nodeid not in listed]
+    if fresh:
+        out += ["", f"#### Not in the list of known failures ({len(fresh)})", ""]
+        out += _finding_lines(fresh)
+    for title, decision in (
+        ("Now passing, remove from the list", "now_passing"),
+        ("In the list, but not run", "not_observed"),
+    ):
+        names = known.cases.get(decision, [])
+        if names:
+            out += ["", f"#### {title} ({len(names)})", ""]
+            out += [f"- {_code(name)}" for name in names[:_FAILING_SUMMARY_CAP]]
+            if len(names) > _FAILING_SUMMARY_CAP:
+                out.append(f"- … and {len(names) - _FAILING_SUMMARY_CAP} more")
+    return out
+
+
+def _profile_lines(ctx: SummaryContext) -> list[str]:
+    """What the module does with each mechanism, and what changed since the baseline."""
+    if not ctx.profile_text:
+        return []
+    result, _, rest = ctx.profile_text.partition("\n\n")
+    lead, _, wrong = result.strip().partition("\n")
+    out = ["", "#### Behavior profile", "", _plain(lead) or "The profile has no result."]
+    fence = _fence_for(ctx.profile_text + ctx.profile_differences)
+    if wrong.strip():
+        out += ["", f"{fence}text", wrong, fence]
+    for title, text in (
+        ("What changed since the baseline", ctx.profile_differences),
+        ("The whole profile", rest),
+    ):
+        lines = text.strip("\n").splitlines()
+        if not lines:
+            continue
+        shown = [line[:240] for line in lines[:_PROFILE_LINES]]
+        if len(lines) > _PROFILE_LINES:
+            shown.append(f"… {len(lines) - _PROFILE_LINES} more lines, see the report")
+        out += _folded(title, [f"{fence}text", *shown, fence])
+    return out
+
+
 def build_summary(ctx: SummaryContext) -> str:
     """Markdown for $GITHUB_STEP_SUMMARY."""
     status = "PASS" if ctx.verdict[0] == 0 else "FAIL"
-    if ctx.verdict[1]:
-        out = [f"### pkcs11-check: {status} — {ctx.verdict[1]}", ""]
-    else:
-        out = [f"### pkcs11-check: {status}", ""]
+    name = (ctx.call_name or _basename(ctx.module)).replace("\r", " ").replace("\n", " ")
+    # Several calls in one job can test the same module.
+    again = f" (call {ctx.call_number})" if ctx.call_number not in ("", "1") else ""
+    title = f"### pkcs11-check {status}: {_plain(name)}{again}"
+    out = [title + (f", {ctx.verdict[1]}" if ctx.verdict[1] else ""), ""]
     if ctx.crash_banner:
         out += [ctx.crash_banner, ""]
     if ctx.failed_phase:
@@ -766,114 +1021,109 @@ def build_summary(ctx: SummaryContext) -> str:
             out += [f"{fence}text", ctx.failed_tail, fence, ""]
         else:
             out += [f"{ctx.failed_phase} did not run (no log captured)", ""]
-        # R1.2: the doctor tail renders "when doctor ran". A doctor failure
-        # already leads with its 20-line failed block, so the collapsed
-        # details show only beside a NON-doctor failed phase.
+        # A doctor failure already leads with its own lines.
         if ctx.failed_phase != "doctor" and ctx.doctor_text:
-            out += [
-                "",
-                "### Setup diagnosis (doctor)",
-                "",
-                "<details><summary>doctor output (last 40 lines)</summary>",
-                "",
-                "````text",
-                ctx.doctor_text,
-                "````",
-                "",
-                "</details>",
-            ]
+            fence = _fence_for(ctx.doctor_text)
+            out += _folded(
+                "Setup diagnosis (doctor), last 40 lines", [f"{fence}text", ctx.doctor_text, fence]
+            )
+            out.append("")
     if ctx.incomplete:
         out += [
             "> **Run incomplete:** some evidence could not be verified or was lost; "
             "treat the counts as a lower bound.",
             "",
         ]
-    call_no = ctx.call_number or "?"
-    name = (ctx.call_name or _basename(ctx.module)).replace("\r", " ").replace("\n", " ")
-    out += [f"#### pkcs11-check call {call_no}: {name}", ""]
     if ctx.pinless:
         out += [
             "> **PIN-less run:** empty `pin` input and no job `P11TEST_PIN`; "
             "login-dependent tests skip.",
             "",
         ]
-    out += [f"## pkcs11-check: {ctx.result} (exit {ctx.exit_code or 'n/a'})", ""]
-    marker = ctx.marker or "(full collection)"
     target = "worker targets" if ctx.worker_mode else f"slot {ctx.slot or '0'}"
     if ctx.shard_index:
         target += f" · shard {_code(ctx.shard_index)}"
     out += [
-        f"{_code(_basename(ctx.module))} · {target} · marker {_code(marker)}"
-        f" · pkcs11-check {ctx.tool_version or '?'} · vectors: {ctx.vectors}",
+        f"{_code(_basename(ctx.module))} · {target} · "
+        f"tests: {_code(ctx.marker) if ctx.marker else 'all'}"
+        f" · vectors: {ctx.vectors} · pkcs11-check {ctx.tool_version or '?'}",
         "",
-        "| outcome | count |",
-        "|---|---|",
     ]
-    out += [f"| {key} | {value} |" for key, value in ctx.counts.items()]
-    out += [f"| {escape_cell(key)} | {value} |" for key, value in ctx.extra_counts.items()]
-    if ctx.failing:
-        out += ["", "### Failing tests", ""]
-        for func, count, status in ctx.failing[:_FAILING_SUMMARY_CAP]:
-            out.append(f"- {_code(func)} ×{count} ({status})")
-        if len(ctx.failing) > _FAILING_SUMMARY_CAP:
-            extra = len(ctx.failing) - _FAILING_SUMMARY_CAP
-            out.append(f"- … and {extra} more functions")
-    if ctx.skip_rows:
-        out += ["", "### Top skip reasons", "", "| count | category | reason |", "|---|---|---|"]
-        out += [
-            f"| {count} | {escape_cell(category)} | {escape_cell(reason)} |"
-            for count, category, reason in ctx.skip_rows
-        ]
-    if ctx.warnings:
-        out += ["", "### Data-quality warnings", ""]
-        out += [f"- {escape_cell(w)}" for w in ctx.warnings]
+    out += _count_table({**ctx.counts, **ctx.extra_counts})
+    if ctx.counts.get("xfailed"):
+        out += ["", _XFAILED_NOTE]
     if ctx.missing_vectors:
         out += [
             "",
-            "**Vectors requested but not visible to the run:** "
-            + ", ".join(ctx.missing_vectors),
+            "**Vectors requested but not visible to the run:** " + ", ".join(ctx.missing_vectors),
         ]
     if ctx.baseline_spec and not ctx.baseline_path:
         note = ctx.reference_note or "no reference"
-        out += ["", "### Baseline comparison", "",
-                f"{_code(ctx.baseline_spec)}: comparison not run: {note}"]
+        out += ["", f"Not compared with {_code(ctx.baseline_spec)}: {note}"]
     if ctx.baseline_path:
         verdict = {"0": "no regressions", "1": "regressions found", "": "comparison not run"}.get(
             ctx.baseline_exit, "comparison invalid"
         )
         label = _code(ctx.baseline_path)
         if ctx.baseline_spec:
-            label = f"{_code(ctx.baseline_spec)} → {ctx.reference_note}"
-        out += ["", "### Baseline comparison", "", f"{label}: {verdict}"]
+            label = f"{_code(ctx.baseline_spec)} ({ctx.reference_note})"
+        out += ["", f"Compared with {label}: **{verdict}**"]
         if ctx.baseline_version and ctx.tool_version and ctx.baseline_version != ctx.tool_version:
             out += [
                 "",
-                f"> Baseline was produced by pkcs11-check {ctx.baseline_version}, this run used "
+                f"> The baseline is from pkcs11-check {ctx.baseline_version}, this run used "
                 f"{ctx.tool_version}: counts can change for reasons other than the provider, "
                 "so regressions do not gate. Pin `pkcs11-check-version` to compare like with like.",
             ]
-        if ctx.baseline_text:
-            excerpt = "\n".join(ctx.baseline_text.splitlines()[:_EXCERPT_LINES])
-            out += ["", "````text", excerpt, "````"]
+        out += _change_lines(ctx)
+    out += _known_lines(ctx)
     if ctx.crash_details:
-        out += [
-            "",
-            f"<details><summary>Crashed/timed-out units ({len(ctx.crash_details)})</summary>",
-            "",
-        ]
-        for target, signal, tests, stderr_lines in ctx.crash_details:
+        out += ["", f"#### Crashed or timed out ({len(ctx.crash_details)})", ""]
+        for unit, signal, tests, stderr_lines in ctx.crash_details:
             shown = [_code(normalize_target(nodeid)) for nodeid in tests[:_FAILING_SUMMARY_CAP]]
             if len(tests) > _FAILING_SUMMARY_CAP:
                 shown.append(f"… and {len(tests) - _FAILING_SUMMARY_CAP} more tests")
-            row = f"- {_code(normalize_target(target))} ({signal})"
-            if shown:
-                row += ": " + ", ".join(shown)
-            out.append(row)
+            row = f"- {_code(normalize_target(unit))} ({signal})"
+            out.append(row + (": " + ", ".join(shown) if shown else ""))
             if stderr_lines:
                 excerpt = "\n".join(stderr_lines)
                 fence = _fence_for(excerpt)
-                out += [f"{fence}text", excerpt, fence]
-        out += ["", "Full output: see the test step log.", "", "</details>"]
+                out += [f"  {fence}text", *("  " + line for line in stderr_lines), f"  {fence}"]
+    if ctx.findings:
+        lines = _finding_lines(ctx.findings, cap=100)
+        total = f"All failed tests ({len(ctx.findings)})"
+        if ctx.starter_file:
+            lines += [
+                "",
+                f"{_code(ctx.starter_file)} in the report has these failures in the format of the "
+                "input `known-failures`.",
+            ]
+        if ctx.unlistable:
+            lines += [
+                "",
+                f"{_tests(ctx.unlistable)} cannot be in such a file, because the test crashed or "
+                "failed in several ways. Use a `baseline` for them, or leave them out.",
+            ]
+        folded = ctx.changes is not None or ctx.known is not None
+        out += _folded(total, lines) if folded else ["", f"#### {total}", "", *lines]
+    elif ctx.failing:
+        out += ["", "#### Failed tests", ""]
+        for func, count, status in ctx.failing[:_FAILING_SUMMARY_CAP]:
+            out.append(f"- {_code(func)} ×{count} ({status})")
+        if len(ctx.failing) > _FAILING_SUMMARY_CAP:
+            extra = len(ctx.failing) - _FAILING_SUMMARY_CAP
+            out.append(f"- … and {extra} more functions")
+    out += _profile_lines(ctx)
+    if ctx.baseline_path and ctx.baseline_text:
+        excerpt = "\n".join(ctx.baseline_text.splitlines()[:_EXCERPT_LINES])
+        fence = _fence_for(excerpt)
+        out += _folded("The whole comparison", [f"{fence}text", excerpt, fence])
+    if ctx.skip_rows:
+        out += _folded(
+            "Why tests were skipped, most frequent first",
+            ["| tests | reason |", "|---|---|"]
+            + [f"| {count} | {escape_cell(reason)} |" for count, _, reason in ctx.skip_rows],
+        )
     return "\n".join(out) + "\n"
 
 
@@ -942,23 +1192,64 @@ def _decide_from_env(env: Mapping[str, str]) -> tuple[int, str]:
     lost = lost_evidence(results, baseline_path)
     current_version = tool_version_of(results) or env.get("P11CA_TOOL_VERSION", "")
     base_version = tool_version_of(baseline_path) if baseline_path is not None else None
+    known = read_known(results)
+    baseline_exit = env.get("P11CA_BASELINE_EXIT", "").strip()
+    listed = 0  # new failures that this change itself lists as known
+    if baseline_exit == "1" and known is not None and known.reviewed:
+        changes = read_changes(results.parent / "baseline-compare.json")
+        if changes is not None and changes.only(known.expected):
+            listed = len(changes.failing)
+            baseline_exit = "0"
     code, message = decide(
         env.get("P11CA_EXIT_CODE", ""),
         env.get("P11CA_FAIL_ON_FINDINGS", "auto"),
         bool(baseline),
-        env.get("P11CA_BASELINE_EXIT", "").strip(),
+        baseline_exit,
         baseline_shape_ok(results),
         lost,
         crashed=crashed_units(results),
         reference_missing=bool(spec) and not baseline,
         from_reference=bool(spec) and bool(baseline),
         version_mismatch=bool(current_version and base_version and current_version != base_version),
+        known=known,
     )
+    if listed and message == "no regressions vs baseline":
+        message = f"{listed} newly failing, all in the list of known failures"
+    if message == "regressions vs baseline":
+        changes = read_changes(results.parent / "baseline-compare.json")
+        parts = changes.counts() if changes else []
+        message += ": " + ", ".join(parts) if parts else ""
     if spec and not baseline and code == 0:
         message += f" ({mismatch or _reference_note(env)})"
     if code == 0 and baseline_path is not None and not lost and load_counts(results)[1]:
         message += " (run incomplete, as in the baseline)"
     return code, message
+
+
+def _read_text(path: Path) -> str:
+    try:
+        return strip_ansi(path.read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        return ""
+
+
+def _write_starter_file(
+    report_dir: Path, found: list[findings.Finding], known: Known | None
+) -> tuple[str, int]:
+    """Write the failures that are not listed yet as a `known-failures` file.
+
+    Returns its name, or "" without one, and how many of them no such file can name.
+    """
+    listed = set(known.expected) if known else set()
+    fresh = [one for one in found if one.nodeid not in listed]
+    text, left = findings.known_failures_toml(fresh, "not reviewed yet")
+    if len(left) == len(fresh):
+        return "", len(left)
+    try:
+        (report_dir / "known-failures.toml").write_text(text, encoding="utf-8")
+    except OSError:
+        return "", len(left)
+    return "known-failures.toml", len(left)
 
 
 def _summarize(env: Mapping[str, str]) -> int:
@@ -976,7 +1267,9 @@ def _summarize(env: Mapping[str, str]) -> int:
         normalize_target(n) for n in failing_nodeids(report_dir / "report.jsonl", results)
     ))
     groups = failing_groups(report_dir / "report.jsonl", results, limit=None)
-    skip_rows, warnings = read_quality(report_dir / "quality.json")
+    known = read_known(results)
+    skip_rows = read_quality(report_dir / "quality.json")
+    found = findings.read_findings(_iter_records(report_dir / "report.jsonl"), normalize_target)
     baseline = env.get("P11CA_BASELINE", "")
     baseline_exit = env.get("P11CA_BASELINE_EXIT", "").strip()
     baseline_spec = env.get("P11CA_BASELINE_SPEC", "")
@@ -1017,6 +1310,7 @@ def _summarize(env: Mapping[str, str]) -> int:
         baseline_text = ""
     failed = failed_phase(env)
     failed_tail = log_tail(_logs_dir(env) / _PHASE_LOGS[failed]) if failed else ""
+    starter_file, unlistable = _write_starter_file(report_dir, found, known)
     ctx = SummaryContext(
         result=result,
         exit_code=exit_code,
@@ -1028,7 +1322,6 @@ def _summarize(env: Mapping[str, str]) -> int:
         tool_version=env.get("P11CA_TOOL_VERSION") or tool_version_of(results) or "",
         failing=groups,
         skip_rows=skip_rows,
-        warnings=warnings,
         doctor_failed=env.get("P11CA_DOCTOR_OUTCOME") == "failure",
         doctor_text=doctor_tail(report_dir / "doctor.txt"),
         baseline_path=baseline,
@@ -1054,6 +1347,13 @@ def _summarize(env: Mapping[str, str]) -> int:
         and env.get("P11CA_JOB_PIN_SET") != "true",
         crash_banner=crash_banner,
         crash_details=crash_rows,
+        findings=found,
+        changes=read_changes(report_dir / "baseline-compare.json") if baseline else None,
+        known=known,
+        starter_file=starter_file,
+        unlistable=unlistable,
+        profile_text=_read_text(report_dir / "profile.txt"),
+        profile_differences=_read_text(report_dir / "profile-differences.txt"),
     )
 
     # The rollup sub-action reads this (R3.7): the policy verdict plus the
@@ -1081,6 +1381,7 @@ def _summarize(env: Mapping[str, str]) -> int:
         f"regressions={regressions}",
         f"vectors={vectors}",
         f"reference={reference}",
+        f"unknown-failures={known.unlisted if known and known.reviewed else ''}",
     ]
     _append(env.get("GITHUB_OUTPUT"), "\n".join(lines) + "\n")
 
@@ -1093,7 +1394,15 @@ def _summarize(env: Mapping[str, str]) -> int:
         f"result={result} exit={exit_code or 'n/a'} "
         + " ".join(f"{k}={v}" for k, v in counts.items()),
     )
-    if failing:
+    if ctx.changes and ctx.changes.failing:
+        by_name = {one.nodeid: one for one in found}
+        fresh = [by_name.get(n) or findings.Finding(n) for n in ctx.changes.failing]
+        groups = findings.group(fresh, _function_of)
+        shown = "\n".join(
+            f"{g.text or 'failed'} [{g.nodeids[0]}]" for g in groups[:_FAILING_ANNOTATION_CAP]
+        )
+        _annotate("warning", f"pkcs11-check: {len(fresh)} newly failing tests", shown)
+    elif failing:
         shown = "; ".join(n[:160] for n in failing[:_FAILING_ANNOTATION_CAP])
         extra = len(failing) - _FAILING_ANNOTATION_CAP
         suffix = f" (+{extra} more)" if extra > 0 else ""

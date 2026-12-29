@@ -77,6 +77,14 @@ inputs:
     description: "auto, true or false. auto (default): crashes, timeouts and lost evidence fail; findings fail only as regressions against a baseline. true: any finding fails. false: findings never fail. Setup and usage errors always fail."
     required: false
     default: "auto"
+  known-failures:
+    description: "Path to a TOML file with reviewed failures (the format of --expected-failures). Then the step fails for a failed test that the file does not name, and not for one that it names. Each report has a known-failures.toml to start from."
+    required: false
+    default: ""
+  profile:
+    description: "false (default), full or quick. full also measures what the module does with each mechanism, and shows the result and the changes since the baseline. It takes one to three minutes with a software module. quick measures only a small sample. It never fails the step."
+    required: false
+    default: "false"
   upload-artifacts:
     description: "true or false. Upload the report directory as a workflow artifact."
     required: false
@@ -141,6 +149,9 @@ outputs:
   regressions:
     description: "true or false against baseline; empty without baseline or when the comparison was invalid"
     value: ${{ steps.report.outputs.regressions }}
+  unknown-failures:
+    description: "With known-failures: the number of failed tests that the file does not name; else empty"
+    value: ${{ steps.report.outputs.unknown-failures }}
   vectors:
     description: "none (not requested), present (already current), restored (from cache), fetched (downloaded), or missing (download failed; the step fails)"
     value: ${{ steps.vfetch.outputs.vectors || steps.vplan.outputs.vectors || 'none' }}
@@ -182,6 +193,7 @@ runs:
         P11CA_LEG: ${{ toJSON(matrix) }}
         P11CA_FETCH_DATA: ${{ inputs.fetch-data }}
         P11CA_SO_PIN_SET: ${{ inputs.so-pin != '' }}
+        P11CA_PIN_SET: ${{ inputs.pin != '' }}
         P11CA_MODULE: ${{ inputs.module }}
         P11CA_SLOT: ${{ inputs.slot }}
         P11CA_MARKER: ${{ inputs.marker }}
@@ -194,6 +206,8 @@ runs:
         P11CA_SHARD_ATTEMPT_ID: ${{ inputs.shard-attempt-id }}
         P11CA_SHARD_RESOURCE_ID: ${{ inputs.shard-resource-id }}
         P11CA_RUNTIME_EQUIVALENCE_SHA256: ${{ inputs.runtime-equivalence-sha256 }}
+        P11CA_KNOWN_FAILURES: ${{ inputs.known-failures }}
+        P11CA_PROFILE: ${{ inputs.profile }}
       run: bash "$GITHUB_ACTION_PATH/scripts/prepare.sh"
 
     - name: Pick a Python interpreter
@@ -399,12 +413,32 @@ runs:
         P11CA_MARKER: ${{ inputs.marker }}
         P11CA_MATCH: ${{ inputs.match }}
         P11CA_ARGS: ${{ inputs.args }}
+        P11CA_KNOWN_FAILURES: ${{ steps.prepare.outputs.known-failures }}
         P11CA_DATA_DIR: ${{ steps.vplan.outputs.data-dir }}
         P11CA_REPORT_DIR: ${{ steps.prepare.outputs.report-dir }}
         P11CA_LOG: ${{ steps.prepare.outputs.work-dir }}/logs/test.log
         P11CA_DRY_RUN: ""
         P11CA_DRY_RUN_ENV: ""
       run: bash "$GITHUB_ACTION_PATH/scripts/run.sh" test
+
+    # A measurement, not a test: it never fails the step.
+    - name: Measure the behavior (profile)
+      id: profile
+      if: steps.prepare.outputs.profile != '' && (steps.test.outputs.exit-code == '0' || steps.test.outputs.exit-code == '1')
+      continue-on-error: true
+      shell: bash
+      env:
+        P11CA_PROFILE: ${{ steps.prepare.outputs.profile }}
+        P11CA_BIN: ${{ steps.install.outputs.bin }}
+        P11CA_MODULE: ${{ inputs.module }}
+        P11CA_SLOT: ${{ inputs.slot }}
+        P11CA_PIN: ${{ inputs.pin }}
+        P11CA_ARGS: ${{ inputs.args }}
+        P11CA_REPORT_DIR: ${{ steps.prepare.outputs.report-dir }}
+        P11CA_LOG: ${{ steps.prepare.outputs.work-dir }}/logs/profile.log
+        P11CA_DRY_RUN: ""
+        P11CA_DRY_RUN_ENV: ""
+      run: bash "$GITHUB_ACTION_PATH/scripts/run.sh" profile
 
     # `baseline: branch | release[:glob]`: find the same check's report in an earlier trusted
     # run (or on a GitHub Release). Missing or unreachable: a warning, never a failure.
@@ -445,6 +479,18 @@ runs:
         P11CA_CURRENT: ${{ steps.prepare.outputs.report-dir }}/results.json
         P11CA_OUT: ${{ steps.prepare.outputs.report-dir }}/baseline-compare.txt
       run: bash "$GITHUB_ACTION_PATH/scripts/baseline.sh"
+
+    - name: Report the behavior (profile)
+      id: profile-report
+      if: always() && steps.profile.outcome == 'success'
+      continue-on-error: true
+      shell: bash
+      env:
+        P11CA_BIN: ${{ steps.install.outputs.bin }}
+        P11CA_REPORT_DIR: ${{ steps.prepare.outputs.report-dir }}
+        P11CA_LOG: ${{ steps.prepare.outputs.work-dir }}/logs/profile.log
+        P11CA_BASELINE: ${{ steps.baseline.outputs.baseline }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/profile.sh"
 
     - name: Report (outputs, job summary, annotations)
       id: report

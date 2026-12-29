@@ -21,21 +21,22 @@ INPUTS = [
     "module", "pin", "so-pin", "slot", "worker-config", "workers", "shard-plan", "shard-index",
     "shard-attempt-id", "shard-resource-id", "runtime-equivalence-sha256",
     "marker", "match", "fetch-data", "args", "baseline",
-    "fail-on-findings", "upload-artifacts", "artifact-name", "pkcs11-check-version",
-    "python", "cache",
+    "fail-on-findings", "known-failures", "profile", "upload-artifacts", "artifact-name",
+    "pkcs11-check-version", "python", "cache",
 ]
 DEFAULTS = {
     "worker-config": "", "workers": "", "shard-plan": "", "shard-index": "",
     "shard-attempt-id": "", "shard-resource-id": "", "runtime-equivalence-sha256": "",
     "pin": "1234", "so-pin": "", "slot": "0", "marker": "smoke", "match": "", "fetch-data": "",
     "args": "", "baseline": "", "fail-on-findings": "auto", "upload-artifacts": "true",
+    "known-failures": "", "profile": "false",
     "artifact-name": "", "pkcs11-check-version": "latest", "python": "", "cache": "true",
 }
 OUTPUTS = {
     "exit-code", "result", "report-dir", "passed", "failed", "crashed", "timeout", "xfailed",
     "skipped", "total", "xpassed", "error", "incomplete", "regressions", "vectors",
     "tool-version", "tool-reused", "artifact-name", "artifact-url", "identity", "reference",
-    "junit-file",
+    "junit-file", "unknown-failures",
 }
 
 _COND_TOKEN_RE = re.compile(r"\(|\)|&&|\|\||==|!=|'[^']*'|\"[^\"]*\"|[A-Za-z0-9_.-]+")
@@ -168,8 +169,8 @@ def test_step_ids_in_order():
              "vrestore-wycheproof", "vrestore-cctv", "vrestore-acvp", "vrestore-x509-limbo",
              "vfetch",
              "vsave-wycheproof", "vsave-cctv", "vsave-acvp", "vsave-x509-limbo",
-             "doctor", "test", "ref", "refdl",
-             "baseline", "report", "upload", "policy"]
+             "doctor", "test", "profile", "ref", "refdl",
+             "baseline", "profile-report", "report", "upload", "policy"]
     assert ids == [i for i in order if i in ids]
     assert {"prepare", "py", "install", "doctor", "test", "report", "upload", "policy"} <= set(ids)
 

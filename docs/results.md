@@ -8,6 +8,7 @@
 | `exit-code` | pkcs11-check's exit code: 0 clean, 1 findings, 2 usage/harness error, 3 module not loadable |
 | `passed` `failed` `crashed` `timeout` `xfailed` `xpassed` `skipped` `error` `total` | Counts from `results.json` |
 | `incomplete` | `true` when pkcs11-check marked the run incomplete (a unit timed out, hit the crash limit, or could not be verified) |
+| `unknown-failures` | With `known-failures`: how many failed tests the file does not name; empty without one |
 | `regressions` | `true`/`false` against `baseline`; empty without one, when no reference was found, or when the comparison was invalid |
 | `vectors` | `none`, `present` (already current), `restored` (cache), `fetched` (downloaded), `missing` (download failed; the step fails) |
 | `tool-version` | The pkcs11-check version that ran |
@@ -29,12 +30,13 @@
 | `none-rate-limited` | The lookup hit the GitHub API rate limit |
 | `none-error` | The lookup failed (network or API error, unusable reference material, or the run failed before the lookup) |
 | `unusable` | A reference was found but could not be compared (its download failed, or the comparison was invalid) |
-| `mismatch` | A reference was found but belongs to a different check (same `artifact-name`, different matrix leg or inputs) |
+| `mismatch` | A reference was found but belongs to a different check (same `artifact-name`, different matrix leg or inputs), or the reference run had a PIN and this one has none |
 
 The report directory holds `results.json` (summary, per-unit status, provenance),
 `report.jsonl` (one record per test phase), `quality.json` (skip reasons, data-quality
 warnings), `doctor.txt`, `verdict.json` (the policy verdict, for `rollup`),
-`baseline-compare.txt` when a baseline is set, and `junit.xml` (see below).
+`baseline-compare.txt` and `.json` when a baseline is set, `known-failures.toml` (a file to start
+from, see below), `profile/` and `profile.txt` with `profile`, and `junit.xml` (see below).
 
 ```yaml
 - uses: mingulov/pkcs11-check-action@v1
@@ -75,8 +77,9 @@ match the action's categories exactly. The action already passes `--output-file`
 `--state-file`, `--policy-file` and `--junit-file` itself; do not repeat them in
 `args`.
 
-The job summary shows the counts, failing tests, top skip reasons, the vectors line, the
-baseline comparison and, when setup fails, the last lines of `doctor` output.
+The job summary starts with the verdict and the counts. Then it shows what got worse since the
+baseline, crashes, and each failed test with its severity and the rule of the standard. The whole
+comparison and the skip reasons are folded. When setup fails, it shows the last lines of `doctor`.
 
 ## When the step fails
 
@@ -91,6 +94,8 @@ baseline comparison and, when setup fails, the last lines of `doctor` output.
 | With baseline: regressions (new failures and crashes) | fails with `fail-on-findings: true` or `auto` (default); passes with `false` |
 | With baseline, `fail-on-findings: auto` (default) | exactly like `true`: regressions and new lost evidence fail |
 | With baseline: no regressions | passes |
+| With `known-failures`: a failed test that neither the file nor the baseline has | fails with `true` or `auto` (default); passes with `false` |
+| With `known-failures`: only failures that the file names | passes, also when they are new since the baseline |
 | `baseline: branch` / `release` and no reference found | passes with a warning (nothing to compare: findings, crashes, timeouts and lost evidence do not gate) |
 | `baseline: branch` / `release` found a reference that cannot be compared (its run failed early) | passes with a warning |
 | Baseline made by a different pkcs11-check version | comparison shown with a warning, never gating |
@@ -98,21 +103,26 @@ baseline comparison and, when setup fails, the last lines of `doctor` output.
 
 A test that passed before and is skipped now counts as a regression.
 
+`SIGKILL` in the summary means that something else ended the process, often because the machine ran
+out of memory. A few tests give the module a length of 4 GiB, and they run only with 24 GiB of free
+memory. Do not start several runs at once on such a machine.
+
 A newer pkcs11-check adds tests and changes counts, so pin `pkcs11-check-version` when gating
 on a baseline: a baseline from a different version is reported but does not gate.
 
 ## Known failures
 
-List reviewed failures in a file, so that a new one stands out:
+List the failures that you know in a file. Then only a new one fails the step:
 
 ```yaml
 - uses: mingulov/pkcs11-check-action@v1
   with:
     module: ./build/libmymodule.so
-    args: --expected-failures ci/known-failures.toml
+    known-failures: ci/known-failures.toml
 ```
 
-One entry per failure, with every field that the failure has in `report.jsonl`:
+To start, take `known-failures.toml` from the report of a run. It has an entry for each failed test
+that is not in your file yet. Look at each one, say in `note` why it is accepted, and delete the rest:
 
 ```toml
 version = 1
@@ -126,9 +136,36 @@ operation = "C_CreateObject"
 actual_ckr = "CKR_TEMPLATE_INCOMPLETE"
 ```
 
-The log and `results.json` then say which failures are expected and which are new or changed. The
-verdict and the exit code stay the same, so use a `baseline` to gate. All fields are in the
+- **Changed failures are new.** An entry matches only the same failure. If the module now returns
+  another error code, the test is no longer known.
+- **Repaired tests are shown,** so that you can remove their entries. They do not fail the step.
+- **Not everything can be listed:** no crash, no timeout, and no test that failed in several ways at
+  once. The summary says how many. Use a `baseline` for them, or leave them out (below).
+- **With a baseline** both count: a failure that the baseline has needs no entry, and a pull request
+  can add an entry for a failure that it accepts.
+
+All fields are in the
 [pkcs11-check documentation](https://github.com/mingulov/pkcs11-check/blob/main/docs/commands.md#review-known-findings-without-deselecting-tests).
+
+## Behavior profile
+
+The tests say what is wrong. The profile says what the module does: which mechanisms work, with which
+keys and sizes, and which are refused. It is useful to see what a change or a new version brings.
+
+```yaml
+- uses: mingulov/pkcs11-check-action@v1
+  with:
+    module: ./build/libmymodule.so
+    baseline: branch
+    profile: full
+```
+
+The summary shows how many operations gave a right result, the wrong ones, and what changed since the
+baseline, if its report has a profile too. `full` measures every mechanism that it knows, which takes 1 to 3 minutes with a software module.
+`quick` takes seconds, but it measures only a few common mechanisms. A profile never fails the step,
+and it works with one token, so not with `worker-config` or shards.
+
+It runs after the tests, on the same token, and creates and deletes keys there.
 
 ## Leaving tests out
 

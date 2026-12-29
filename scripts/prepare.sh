@@ -60,6 +60,28 @@ if [[ ${P11CA_ARGS-} =~ (^|[[:space:]])--(worker-config|workers|shard-plan|shard
   fail "use the dedicated worker and shard inputs instead of args"
 fi
 
+profile=${P11CA_PROFILE-}
+case "$profile" in
+  "" | false) profile="" ;;
+  quick | full) [ -z "$parallel" ] || fail "profile measures one token: use it without workers and shards" ;;
+  *) fail "profile must be false, quick or full, got '$profile'" ;;
+esac
+
+# A list of reviewed failures: a path in the workspace, or an absolute one.
+known=${P11CA_KNOWN_FAILURES-}
+if [ -n "$known" ]; then
+  single_line known-failures "$known"
+  [ -z "${P11CA_SHARD_PLAN-}" ] || fail "known-failures works with a whole run, not with one shard"
+  if [[ ${P11CA_ARGS-} =~ (^|[[:space:]])--expected-failures(=|[[:space:]]|$) ]]; then
+    fail "known-failures is --expected-failures: use only one of them"
+  fi
+  case "$known" in
+    /* | [A-Za-z]:[\\/]*) ;;
+    *) known="${GITHUB_WORKSPACE:?GITHUB_WORKSPACE is not set}/$known" ;;
+  esac
+  [ -f "$known" ] || fail "known-failures: no such file: $known"
+fi
+
 check_fail_on_findings "${P11CA_FAIL_ON_FINDINGS-}"
 check_bool upload-artifacts "${P11CA_UPLOAD-}"
 check_bool cache "${P11CA_CACHE-}"
@@ -160,11 +182,13 @@ fi
 # Planned shard admission requires an empty directory until the CLI starts.
 identity_dir=$report_dir
 if [ -n "${P11CA_SHARD_PLAN-}" ]; then identity_dir=$work_dir; fi
-printf 'identity=%s\nconfig=%s\n' "$identity" "$cfg" >"$identity_dir/identity.txt"
 
 # Whether the caller's job sets P11TEST_PIN. Presence only: ${var+x} expands to
 # "x" or nothing, so the value itself is never read, logged or persisted.
 if [ -n "${P11TEST_PIN+x}" ]; then job_pin_set=true; else job_pin_set=false; fi
+# A pull request from a fork gets no secrets, and a run without a PIN skips most tests.
+if [ "$job_pin_set" = true ] || [ "${P11CA_PIN_SET-}" = true ]; then pin=yes; else pin=no; fi
+printf 'identity=%s\nconfig=%s\npin=%s\n' "$identity" "$cfg" "$pin" >"$identity_dir/identity.txt"
 
 {
   echo "invocation=$n"
@@ -175,4 +199,6 @@ if [ -n "${P11TEST_PIN+x}" ]; then job_pin_set=true; else job_pin_set=false; fi
   echo "identity=$identity"
   echo "baseline=$baseline"
   echo "baseline-spec=$baseline_spec"
+  echo "known-failures=$known"
+  echo "profile=$profile"
 } >>"${GITHUB_OUTPUT:?GITHUB_OUTPUT is not set}"

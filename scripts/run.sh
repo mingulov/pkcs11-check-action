@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# run.sh doctor|test: run pkcs11-check against the provider with env-only inputs.
+# run.sh doctor|test|profile: run pkcs11-check against the provider with env-only inputs.
 #   doctor: output tee'd to REPORT_DIR/doctor.txt; the doctor's exit code is preserved.
+#   profile: measures the module into REPORT_DIR/profile. It judges nothing, so it exits 0
+#           also when a case could not be measured; the profile-exit-code output says so.
 #   test:   records the exit code as the exit-code output and exits 0 (policy decides later).
 # Except in planned shards, test asks for REPORT_DIR/junit.xml as well. The junit-file
 # output is its path, or empty when the tool did not write it.
@@ -34,23 +36,32 @@ else
   common+=(--slot "${P11CA_SLOT:-0}")
 fi
 
+# doctor and profile must open the same interface version as the tests.
+interface_from_args() {
+  local i=0 word
+  while [ "$i" -lt "${#extra[@]}" ]; do
+    word=${extra[$i]}
+    case "$word" in
+      --interface | -i)
+        if [ $((i + 1)) -lt "${#extra[@]}" ]; then
+          argv+=(--interface "${extra[$((i + 1))]}")
+        fi
+        ;;
+      --interface=*) argv+=(--interface "${word#--interface=}") ;;
+    esac
+    i=$((i + 1))
+  done
+}
+
 case "$mode" in
+  profile)
+    argv=(profile "${common[@]}" --disposable --run-dir "$report_dir/profile")
+    if [ "${P11CA_PROFILE-}" = quick ]; then argv+=(--quick); fi
+    interface_from_args
+    ;;
   doctor)
     argv=(doctor "${common[@]}")
-    # doctor must open the same interface version the tests will use.
-    i=0
-    while [ "$i" -lt "${#extra[@]}" ]; do
-      word=${extra[$i]}
-      case "$word" in
-        --interface | -i)
-          if [ $((i + 1)) -lt "${#extra[@]}" ]; then
-            argv+=(--interface "${extra[$((i + 1))]}")
-          fi
-          ;;
-        --interface=*) argv+=(--interface "${word#--interface=}") ;;
-      esac
-      i=$((i + 1))
-    done
+    interface_from_args
     ;;
   test)
     argv=(test "${common[@]}"
@@ -73,10 +84,11 @@ case "$mode" in
     fi
     if [ -n "${P11CA_MARKER-}" ]; then argv+=(--marker "$P11CA_MARKER"); fi
     if [ -n "${P11CA_MATCH-}" ]; then argv+=(--match "$P11CA_MATCH"); fi
+    if [ -n "${P11CA_KNOWN_FAILURES-}" ]; then argv+=(--expected-failures "$P11CA_KNOWN_FAILURES"); fi
     argv+=(${extra[@]+"${extra[@]}"})
     ;;
   *)
-    echo "usage: run.sh doctor|test" >&2
+    echo "usage: run.sh doctor|test|profile" >&2
     exit 2
     ;;
 esac
@@ -112,6 +124,14 @@ if [ "$mode" = doctor ]; then
   code=${PIPESTATUS[0]}
   set -e
   exit "$code"
+fi
+if [ "$mode" = profile ]; then
+  ensure_log_dir
+  "$bin" "${argv[@]}" 2>&1 | tee "${P11CA_LOG:?P11CA_LOG is not set}"
+  code=${PIPESTATUS[0]}
+  set -e
+  echo "profile-exit-code=$code" >>"${GITHUB_OUTPUT:?GITHUB_OUTPUT is not set}"
+  exit 0
 fi
 if [ -n "${P11CA_LOG-}" ]; then
   ensure_log_dir

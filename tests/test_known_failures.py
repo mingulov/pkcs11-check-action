@@ -1,0 +1,308 @@
+"""The inputs known-failures and profile: the verdict, the job summary and the scripts."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+from test_findings import classified
+from test_report_summary import _env, _outputs
+from test_shell import dry, prep, sh, tool_script
+
+import report
+from conftest import make_test_report
+
+A, B, C = "a.py::t", "b.py::t", "c.py::t"
+
+posix = pytest.mark.skipif(sys.platform == "win32", reason="bash helpers tested on POSIX")
+
+
+def _review(path, *, failed: int, status: str = "reviewed", **cases: list[str]) -> None:
+    """Add to results.json what `--expected-failures` writes."""
+    results = path / "results.json"
+    doc = json.loads(results.read_text(encoding="utf-8"))
+    doc["expected_failures"] = {
+        "status": status,
+        "remaining": {"failed": failed, "xfailed": 0},
+        "cases": [{"nodeid": f"testcases/{name}", "decision": decision}
+                  for decision, names in cases.items() for name in names],
+    }
+    results.write_text(json.dumps(doc), encoding="utf-8")
+
+
+def _changes(path, *, failing=(), crashing=(), lost=(), new_failures=(), transitions=None) -> None:
+    (path / "baseline-compare.json").write_text(json.dumps({
+        "verdict": "regressions", "new_failing_tests": list(failing),
+        "newly_crashing_tests": list(crashing), "no_longer_passing": list(lost),
+        "no_longer_failing": [], "new_failures": list(new_failures),
+        "transitions": transitions or {},
+    }), encoding="utf-8")
+
+
+def _failed_run(path, write_run, *names: str) -> None:
+    write_run(path, summary={"failed": len(names), "total": len(names)},
+              records=[classified(name) for name in names])
+
+
+def test_known_failures_pass(monkeypatch, tmp_path, write_run):
+    _failed_run(tmp_path, write_run, A, B)
+    _review(tmp_path, failed=0, expected=[A, B])
+    out, summary = _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1", P11CA_FAIL_ON_FINDINGS="auto")
+    assert report.main(["summarize"]) == 0
+    assert report.main(["policy"]) == 0
+    text = summary.read_text(encoding="utf-8")
+    assert text.startswith("### pkcs11-check PASS: m.so, only known failures\n")
+    assert "Known failures: 2 tests failed as listed." in text
+    assert "Not in the list" not in text
+    assert _outputs(out)["unknown-failures"] == "0"
+    assert not (tmp_path / "known-failures.toml").exists()
+
+
+@pytest.mark.parametrize("mode", ["auto", "true"])
+def test_a_failure_outside_of_the_list_fails(monkeypatch, tmp_path, write_run, mode):
+    _failed_run(tmp_path, write_run, A, B)
+    _review(tmp_path, failed=1, expected=[A], now_passing=[C])
+    out, summary = _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1", P11CA_FAIL_ON_FINDINGS=mode)
+    assert report.main(["summarize"]) == 0
+    assert report.main(["policy"]) == 1
+    text = summary.read_text(encoding="utf-8")
+    new = text[text.index("#### Not in the list of known failures (1)"):text.index("<details>")]
+    assert B in new and A not in new
+    assert "#### Now passing, remove from the list (1)" in new and C in new
+    assert _outputs(out)["unknown-failures"] == "1"
+    # The starter file has only what the list lacks.
+    starter = (tmp_path / "known-failures.toml").read_text(encoding="utf-8")
+    assert B in starter and A not in starter
+
+
+def test_fail_on_findings_false_never_fails(monkeypatch, tmp_path, write_run):
+    _failed_run(tmp_path, write_run, A)
+    _review(tmp_path, failed=1)
+    _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1", P11CA_FAIL_ON_FINDINGS="false")
+    assert report.main(["policy"]) == 0
+
+
+def test_a_list_that_could_not_be_checked_fails(monkeypatch, tmp_path, write_run):
+    _failed_run(tmp_path, write_run, A)
+    _review(tmp_path, failed=0, status="unverified", expected=[A])
+    out, _ = _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1", P11CA_FAIL_ON_FINDINGS="auto")
+    assert report.main(["summarize"]) == 0
+    assert report.main(["policy"]) == 1
+    assert _outputs(out)["unknown-failures"] == ""
+
+
+def test_a_crash_is_never_a_known_failure(monkeypatch, tmp_path, write_run):
+    write_run(tmp_path, summary={"crashed": 1, "total": 1},
+              units=[{"target": "a.py", "status": "crashed", "returncode": 11}])
+    _review(tmp_path, failed=0)
+    _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1", P11CA_FAIL_ON_FINDINGS="auto")
+    assert report.main(["policy"]) == 1
+
+
+def _with_baseline(monkeypatch, tmp_path, write_run, baseline_exit: str):
+    base = tmp_path / "base"
+    base.mkdir()
+    write_run(base, summary={"failed": 1, "total": 1})
+    return _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1", P11CA_FAIL_ON_FINDINGS="auto",
+                P11CA_BASELINE=str(base / "results.json"), P11CA_BASELINE_EXIT=baseline_exit)
+
+
+def test_a_failure_of_the_baseline_needs_no_entry(monkeypatch, tmp_path, write_run):
+    _failed_run(tmp_path, write_run, A)
+    _review(tmp_path, failed=1)
+    _with_baseline(monkeypatch, tmp_path, write_run, "0")
+    assert report.main(["policy"]) == 0
+
+
+def test_a_change_can_list_its_new_failure(monkeypatch, tmp_path, write_run, capsys):
+    _failed_run(tmp_path, write_run, A)
+    _review(tmp_path, failed=0, expected=[A])
+    _with_baseline(monkeypatch, tmp_path, write_run, "1")
+    _changes(tmp_path, failing=[A])
+    assert report.main(["policy"]) == 0
+    assert "1 newly failing, all in the list of known failures" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("worse", [
+    {"failing": [A, B]},
+    {"failing": [A], "crashing": [B]},
+    {"failing": [A], "lost": [B]},
+    {"failing": [A], "new_failures": ["b.py"], "transitions": {"b.py": {"current": "crashed"}}},
+    {},
+])
+def test_other_regressions_still_fail(monkeypatch, tmp_path, write_run, worse):
+    _failed_run(tmp_path, write_run, A)
+    _review(tmp_path, failed=0, expected=[A])
+    _with_baseline(monkeypatch, tmp_path, write_run, "1")
+    _changes(tmp_path, **worse)
+    assert report.main(["policy"]) == 1
+
+
+def test_a_run_without_a_pin_is_not_compared_with_one_that_had_it(
+    monkeypatch, tmp_path, write_run
+):
+    # A pull request from a fork gets no secrets: without a PIN most tests are skipped, and
+    # each of them would be a regression.
+    _failed_run(tmp_path, write_run, A)
+    out, summary = _with_baseline(monkeypatch, tmp_path, write_run, "1")
+    monkeypatch.setenv("P11CA_BASELINE_SPEC", "branch")
+    _changes(tmp_path, lost=[B])
+    for path, pin in ((tmp_path / "base", "yes"), (tmp_path, "no")):
+        (path / "identity.txt").write_text(f"identity=x\nconfig=c\npin={pin}\n", encoding="utf-8")
+    assert report.main(["summarize"]) == 0
+    assert report.main(["policy"]) == 0
+    text = summary.read_text(encoding="utf-8")
+    assert "the reference run had a PIN and this one has none" in text
+    assert _outputs(out)["reference"] == "mismatch"
+
+
+@posix
+@pytest.mark.parametrize(("env", "want"), [
+    ({}, "no"), ({"P11CA_PIN_SET": "true"}, "yes"), ({"P11TEST_PIN": "1"}, "yes"),
+])
+def test_prepare_says_whether_there_is_a_pin(tmp_path, env, want):
+    proc, outputs = prep(tmp_path, **env)
+    assert proc.returncode == 0, proc.stdout
+    text = (Path(outputs["report-dir"]) / "identity.txt").read_text(encoding="utf-8")
+    assert f"pin={want}\n" in text
+
+
+def test_verdict_says_how_much_got_worse(monkeypatch, tmp_path, write_run):
+    _failed_run(tmp_path, write_run, A, B)
+    _, summary = _with_baseline(monkeypatch, tmp_path, write_run, "1")
+    _changes(tmp_path, failing=[B], lost=[C])
+    assert report.main(["summarize"]) == 0
+    text = summary.read_text(encoding="utf-8")
+    assert text.splitlines()[0] == (
+        "### pkcs11-check FAIL: m.so, regressions vs baseline: "
+        "1 newly failing, 1 without a result now"
+    )
+    new = text[text.index("#### Newly failing (1)"):text.index("<details>")]
+    assert B in new and A not in new
+    assert "PKCS\\#11 v3.2 section 5.1" in new
+
+
+def test_an_end_from_outside_says_so():
+    unit = {"returncode": -9, "executions": [{"termination": {"signal_name": "SIGKILL"}}]}
+    assert "memory" in report._crash_signal(unit)
+
+
+def test_summary_shows_the_profile(monkeypatch, tmp_path, write_run):
+    write_run(tmp_path, summary={"passed": 1, "total": 1})
+    lead = "Pairs of a mechanism and an operation: 5 measured, 4 right by an independent check"
+    (tmp_path / "profile.txt").write_text(
+        f"{lead}\nWrong: CKM_AES_CBC wrap\n\nThe whole\n" + "row\n" * 400, encoding="utf-8")
+    (tmp_path / "profile-differences.txt").write_text("CKM_AES_GCM is new\n", encoding="utf-8")
+    _, summary = _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="0")
+    assert report.main(["summarize"]) == 0
+    text = summary.read_text(encoding="utf-8")
+    assert "#### Behavior profile" in text
+    assert "Wrong: CKM_AES_CBC wrap" in text
+    assert "<summary>What changed since the baseline</summary>" in text
+    assert "CKM_AES_GCM is new" in text
+    assert "more lines, see the report" in text and text.count("\nrow") < 200
+
+
+@posix
+def test_prepare_known_failures(tmp_path):
+    (tmp_path / "known.toml").write_text("version = 1\n", encoding="utf-8")
+    proc, outputs = prep(
+        tmp_path, P11CA_KNOWN_FAILURES="known.toml", GITHUB_WORKSPACE=str(tmp_path)
+    )
+    assert proc.returncode == 0, proc.stdout
+    assert outputs["known-failures"] == f"{tmp_path}/known.toml"
+
+
+@posix
+@pytest.mark.parametrize(("env", "message"), [
+    ({"P11CA_KNOWN_FAILURES": "none.toml"}, "no such file"),
+    ({"P11CA_KNOWN_FAILURES": "k.toml", "P11CA_ARGS": "-x --expected-failures=o.toml"}, "only one"),
+    ({"P11CA_PROFILE": "yes"}, "false, quick or full"),
+])
+def test_prepare_refuses(tmp_path, env, message):
+    (tmp_path / "k.toml").write_text("version = 1\n", encoding="utf-8")
+    proc, _ = prep(tmp_path, GITHUB_WORKSPACE=str(tmp_path), **env)
+    assert proc.returncode != 0
+    assert message in proc.stdout + proc.stderr
+
+
+@posix
+@pytest.mark.parametrize(("value", "want"), [("", ""), ("false", ""), ("quick", "quick"),
+                                             ("full", "full")])
+def test_prepare_profile(tmp_path, value, want):
+    proc, outputs = prep(tmp_path, P11CA_PROFILE=value)
+    assert proc.returncode == 0, proc.stdout
+    assert outputs["profile"] == want
+
+
+@posix
+def test_run_sh_gives_the_list_to_the_tool(tmp_path):
+    argv = dry("test", tmp_path, P11CA_KNOWN_FAILURES="/a b/k.toml")
+    assert argv[argv.index("--expected-failures") + 1] == "/a b/k.toml"
+    assert "--expected-failures" not in dry("test", tmp_path)
+
+
+@posix
+def test_run_sh_profile_argv(tmp_path):
+    argv = dry("profile", tmp_path, P11CA_PROFILE="quick", P11CA_ARGS="--interface 3.0 --timeout 3")
+    assert argv == [
+        "/v/bin/pkcs11-check", "profile", "--module", "m.so", "--slot", "0", "--disposable",
+        "--run-dir", f"{tmp_path}/profile", "--quick", "--interface", "3.0",
+    ]
+    assert "--quick" not in dry("profile", tmp_path, P11CA_PROFILE="full")
+
+
+PROFILE_TOOL = """
+case "$*" in
+  *--differences*) echo "differences $*" ;;
+  *--summary*) echo "summary of all" ;;
+  *) mkdir -p "{rd}/profile"; echo x >"{rd}/profile/report.jsonl"
+     printf 'progress\\nPairs of a mechanism and an operation: 2 measured\\nWrong: X\\n'
+     echo 'Read all of it: pkcs11-check-report'; exit 1 ;;
+esac
+"""
+
+
+@posix
+def test_profile_never_fails_and_is_compared(tmp_path):
+    rd, old = tmp_path / "rd", tmp_path / "old"
+    rd.mkdir()
+    (old / "profile").mkdir(parents=True)
+    (old / "profile" / "report.jsonl").write_text("x\n", encoding="utf-8")
+    tool = tool_script(tmp_path, PROFILE_TOOL.replace("{rd}", str(rd)))
+    reporter = tmp_path / "pkcs11-check-report"
+    reporter.write_bytes(open(tool, "rb").read())
+    reporter.chmod(0o755)
+    out = tmp_path / "out.txt"
+    env = {
+        "P11CA_BIN": tool, "P11CA_MODULE": "m.so", "P11CA_SLOT": "0", "P11CA_PROFILE": "full",
+        "P11CA_REPORT_DIR": str(rd), "P11CA_LOG": str(tmp_path / "logs" / "profile.log"),
+        "P11CA_BASELINE": str(old / "results.json"), "GITHUB_OUTPUT": str(out),
+    }
+    proc = sh("run.sh", "profile", env=env, cwd=tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    assert "profile-exit-code=1" in out.read_text(encoding="utf-8")
+    assert sh("profile.sh", env=env).returncode == 0
+    text = (rd / "profile.txt").read_text(encoding="utf-8")
+    assert text == (
+        "Pairs of a mechanism and an operation: 2 measured\nWrong: X\n\nsummary of all\n"
+    )
+    differences = (rd / "profile-differences.txt").read_text(encoding="utf-8")
+    assert f"before={old}/profile/report.jsonl" in differences
+
+
+@posix
+def test_profile_without_a_measurement_writes_nothing(tmp_path):
+    env = {"P11CA_BIN": "/none", "P11CA_REPORT_DIR": str(tmp_path), "P11CA_LOG": "/none"}
+    assert sh("profile.sh", env=env).returncode == 0
+    assert not (tmp_path / "profile.txt").exists()
+
+
+def test_unclassified_failure_is_not_listable(monkeypatch, tmp_path, write_run):
+    write_run(tmp_path, summary={"failed": 1, "total": 1}, records=[make_test_report(A, "failed")])
+    _, summary = _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1")
+    assert report.main(["summarize"]) == 0
+    assert not (tmp_path / "known-failures.toml").exists()
+    assert "1 test cannot be in such a file" in summary.read_text(encoding="utf-8")
