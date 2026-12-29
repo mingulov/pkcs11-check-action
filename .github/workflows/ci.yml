@@ -116,7 +116,8 @@ jobs:
     # Usage errors fail loudly. Inputs reach the shell only through env: a PIN full of
     # shell metacharacters and a module path containing a space must arrive verbatim.
     # And `args` cannot send the JSON report elsewhere: the action would have nothing to show.
-    name: Usage errors (hostile inputs, contradicting args)
+    # The rules of main require the checks by name: a job with a new name leaves the old one waiting.
+    name: Usage errors (hostile inputs, missing evidence)
     runs-on: ubuntu-26.04
     env:
       HOSTILE_PIN: "p$$a\"b'c`d e"
