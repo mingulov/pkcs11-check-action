@@ -529,6 +529,37 @@ def failed_phase(env: Mapping[str, str]) -> str | None:
     return None
 
 
+# "Error: ..." of the tool, "ERROR: ..." of pip, "::error::..." of the scripts of this action.
+_ERROR_LINE_RE = re.compile(r"\s*(?:::error[^:]*::|(?=error\b:?))", re.IGNORECASE)
+
+
+def failure_cause(phase: str, log: str) -> str:
+    """One line that says why a phase failed, for the annotation.
+
+    The first line of a log is often no cause: doctor begins with its title, and the tool may
+    say first that it found no test vectors. So this looks for what doctor marks with a cross
+    and for an error message. The tool wraps long messages, so the lines up to the next empty
+    one belong to it.
+    """
+    lines = [line.strip() for line in strip_ansi(log).splitlines()]
+    if phase == "selection":
+        return "0 tests selected: check marker and match"
+    if phase == "doctor":
+        crossed = [" ".join(line[1:].split()) for line in lines if line.startswith("✗")]
+        if crossed:
+            return "; ".join(crossed)
+    for number, line in enumerate(lines):
+        match = _ERROR_LINE_RE.match(line)
+        if match:
+            message = [line[match.end():]]
+            for more in lines[number + 1 : number + 4]:
+                if not more or phase != "test":
+                    break
+                message.append(more)
+            return " ".join(message)
+    return next(filter(None, lines), f"{phase} did not run (no log captured)")
+
+
 def _identity_config(identity_file: Path) -> str | None:
     """The `config=` line of an identity.txt, or None when absent or unreadable."""
     try:
@@ -1052,11 +1083,7 @@ def _summarize(env: Mapping[str, str]) -> int:
     _append(env.get("GITHUB_OUTPUT"), "\n".join(lines) + "\n")
 
     if failed:
-        first = next(
-            (line for line in failed_tail.splitlines() if line.strip()),
-            f"{failed} did not run (no log captured)",
-        )
-        _annotate("error", f"pkcs11-check {failed}", first[:1000])
+        _annotate("error", f"pkcs11-check {failed}", failure_cause(failed, failed_tail)[:1000])
     level = "notice" if result == "pass" else "warning"
     _annotate(
         level,

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import string
+from pathlib import Path
 
 import pytest
 
@@ -256,6 +257,25 @@ def test_readme_where_it_runs_covers_runners():
         assert needle in section, needle
     assert "GitHub Enterprise Server" in section
     assert "untested" in section  # the reason GHES is unsupported
+    alpine = next(line for line in section.splitlines() if "Alpine" in line)
+    assert "Unsupported" not in alpine
+
+
+def test_links_between_the_documents_work():
+    files = [ROOT / "README.md", ROOT / "CONTRIBUTING.md", *sorted((ROOT / "docs").glob("*.md"))]
+
+    def anchors(path: Path) -> set[str]:
+        titles = re.findall(r"^#+ (.+)$", path.read_text(encoding="utf-8"), re.MULTILINE)
+        return {re.sub(r"[^\w -]", "", title.lower()).replace(" ", "-") for title in titles}
+
+    bad = []
+    for path in files:
+        for target in re.findall(r"\]\((?!https?:)([^)\s]+)\)", path.read_text(encoding="utf-8")):
+            name, _, anchor = target.partition("#")
+            linked = (path.parent / name).resolve() if name else path
+            if not linked.exists() or (anchor and anchor not in anchors(linked)):
+                bad.append(f"{path.name}: {target}")
+    assert bad == []
 
 
 def _emitted_vectors_values() -> set[str]:
@@ -291,24 +311,17 @@ def test_vectors_output_description_names_every_emitted_value():
     assert not missing, f"vectors description omits emitted value(s) {missing}: {description!r}"
 
 
-def test_profiles_counts_cite_tool_floor():
-    """Profiles counts must cite the minimum supported tool version.
+def test_profiles_counts_cite_the_pinned_version():
+    """The counts of the Profiles section belong to the version that the Quick start pins.
 
-    The README Profiles section reports exact per-profile test counts for a
-    named pkcs11-check version; that version must equal MIN_TOOL_VERSION from
-    scripts/install.sh (the floor the action refuses to install below), so the
-    citation can never name a version the action will not run.
+    So a new pkcs11-check release cannot move the pin and leave old counts behind.
     """
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     cited = re.search(r"exact for pkcs11-check (\d+\.\d+\.\d+)", readme)
     assert cited, "Profiles section cites no pkcs11-check version"
-    install = (ROOT / "scripts" / "install.sh").read_text(encoding="utf-8")
-    floor = re.search(r"^MIN_TOOL_VERSION=(\S+)", install, re.MULTILINE)
-    assert floor, "MIN_TOOL_VERSION not found in scripts/install.sh"
-    assert cited.group(1) == floor.group(1), (
-        f"Profiles counts cite pkcs11-check {cited.group(1)} "
-        f"but the action minimum is {floor.group(1)}"
-    )
+    pinned = re.search(r'pkcs11-check-version: "([^"]+)"', readme)
+    assert pinned, "the Quick start pins no pkcs11-check version"
+    assert cited.group(1) == pinned.group(1)
 
 
 def test_table_parser_handles_escaped_pipes():

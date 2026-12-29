@@ -786,6 +786,72 @@ def test_summary_shows_install_tail(monkeypatch, tmp_path, capsys):
     )
 
 
+SELECTED_NONE = "0 tests selected: check marker and match"
+NO_VECTORS = (
+    "No vectors of wycheproof, acvp in /data: their tests are skipped. Run "
+    "`pkcs11-check fetch-data all` to get them.\n"
+)
+
+
+@pytest.mark.parametrize(
+    "phase, log, cause",
+    [
+        # The line about the vectors is no error, and it comes first.
+        (
+            "test",
+            NO_VECTORS + "Error: --junit-file requires --output json\n",
+            "Error: --junit-file requires --output json",
+        ),
+        # The tool wraps its messages at 80 columns.
+        (
+            "test",
+            NO_VECTORS + "Error: --expected-failures requires --output json and no\n"
+            "worker options\n\nUsage: pkcs11-check test\n",
+            "Error: --expected-failures requires --output json and no worker options",
+        ),
+        ("selection", NO_VECTORS + SELECTED_NONE + "\n", SELECTED_NONE),
+        (
+            "doctor",
+            "pkcs11-check doctor — /lib/x.so\n\n  ✓ module file  exists\n"
+            "  ✗ PIN  incorrect for slot 0\n\nSome checks failed — fix the items above.\n",
+            "PIN incorrect for slot 0",
+        ),
+        (
+            "doctor",
+            "pkcs11-check doctor — /lib/x.so\n\n  ✗ slot index  5 out of range\n"
+            "  ✗ PIN  not checked\n",
+            "slot index 5 out of range; PIN not checked",
+        ),
+        (
+            "install",
+            "Collecting pkcs11-check==99\nERROR: No matching distribution found\n",
+            "ERROR: No matching distribution found",
+        ),
+        ("vectors", "::error::fetch-data failed for: acvp\n", "fetch-data failed for: acvp"),
+        # Nothing looks like an error: the first line, as before.
+        ("test", "\nsomething odd\nand more\n", "something odd"),
+        ("test", "", "test did not run (no log captured)"),
+    ],
+)
+def test_annotation_names_the_cause(phase, log, cause):
+    assert report.failure_cause(phase, log) == cause
+
+
+def test_annotation_of_a_run_without_vectors(monkeypatch, tmp_path, capsys):
+    work = tmp_path / "work"
+    (work / "logs").mkdir(parents=True)
+    (work / "logs" / "test.log").write_text(
+        NO_VECTORS + "Error: --junit-file requires --output json\n", encoding="utf-8"
+    )
+    _env(
+        monkeypatch, tmp_path, P11CA_EXIT_CODE="2", P11CA_WORK_DIR=str(work),
+        P11CA_OUTCOME_TEST="success",
+    )
+    assert report.main(["summarize"]) == 0
+    out = capsys.readouterr().out
+    assert "::error title=pkcs11-check test::Error: --junit-file requires" in out
+
+
 def test_summary_tail_is_fenced_and_bounded(tmp_path):
     log = tmp_path / "big.log"
     log.write_text("".join(f"line {i}\n" for i in range(500)), encoding="utf-8")

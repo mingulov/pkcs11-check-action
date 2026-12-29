@@ -398,7 +398,7 @@ echo "argv: $*" >> "$LOG"
 # toolcache.py needs a real interpreter: run it instead of impersonating it, so the
 # install tests exercise the real reuse gate through the fake venv interpreter.
 case "${1-} ${2-}" in
-  *toolcache.py\ check | *toolcache.py\ preview) exec python3 "$@" ;;
+  *toolcache.py\ check) exec python3 "$@" ;;
 esac
 if [ "${1-}" = -m ] && [ "${2-}" = venv ]; then
   mkdir -p "$3/bin"; cp "$0" "$3/bin/python"; cp "$0" "$3/bin/pkcs11-check"; exit 0
@@ -1425,7 +1425,7 @@ def test_musl_unsupported(tmp_path):
         **clean_host(tmp_path),
     )
     assert proc.returncode == 2
-    assert "::error::unsupported: musl libc (Alpine); use a glibc-based image" in proc.stdout
+    assert "::error::Alpine needs its own Python 3.12+: run apk add python3 first" in proc.stdout
     # The musl refusal fires before any uv download is attempted.
     assert not (tmp_path / "rt" / "p11ca-uv").exists()
 
@@ -1444,7 +1444,7 @@ def test_musl_loader_glob_without_ldd(tmp_path):
         **clean_host(tmp_path),
     )
     assert proc.returncode == 2
-    assert "::error::unsupported: musl libc (Alpine); use a glibc-based image" in proc.stdout
+    assert "::error::Alpine needs its own Python 3.12+: run apk add python3 first" in proc.stdout
     assert not (tmp_path / "rt" / "p11ca-uv").exists()
 
 
@@ -1490,13 +1490,6 @@ def test_missing_sha_tools_reports_error_text(tmp_path):
     combined = proc.stdout + proc.stderr
     assert "::error::" in combined, f"empty failure log: rc={proc.returncode}"
     assert "need sha256sum or shasum" in combined
-
-
-def test_preview_install_uses_fixed_source(tmp_path):
-    proc, _, log = fake_install(tmp_path, "0.4.1", "preview")
-    assert proc.returncode == 0
-    pattern = r"pip install .*github.com/mingulov/pkcs11-check/archive/[a-f0-9]{40}\.zip"
-    assert re.search(pattern, log)
 
 
 SHARD = {

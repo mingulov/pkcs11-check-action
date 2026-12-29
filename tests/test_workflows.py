@@ -77,8 +77,7 @@ def test_tool_canary_targets_upstream_main():
     assert upstream and all(s["with"].get("persist-credentials") is False for s in upstream)
     calls = [s for s in steps if s.get("uses") == "./"]
     versions = {s["id"]: s["with"]["pkcs11-check-version"] for s in calls}
-    assert versions.pop("parallel") == "preview"
-    assert {"first", "second", "parallel-main"} <= versions.keys()
+    assert {"first", "second", "parallel"} <= versions.keys()
     assert all(v == "${{ steps.build.outputs.version }}" for v in versions.values())
     assert {"action.yml", "scripts/**"} <= set(doc["on"]["pull_request"]["paths"])
     e2e = doc["jobs"]["e2e"]
@@ -276,7 +275,7 @@ def test_ci_pr_job_count_at_most_14():
         ("vectors-warm", "cctv visible to the run"),
         ("vectors-reuse", "want restored"),
         ("hostile-inputs", "no tests ran"),
-        ("no-evidence", "junit.xml not written"),
+        ("no-evidence", "elsewhere.json not written"),
     ],
 )
 def test_every_old_assertion_present(job_id, marker):
@@ -555,16 +554,19 @@ def test_examples_have_no_pin_fallback():
     assert bad == []
 
 
-def test_examples_pin_minimum():
-    # Task 4: examples pin the tool floor or take the default; nothing may
-    # pin a tool older than the minimum the action supports.
+def test_examples_pin_the_version_of_the_quick_start():
+    # An example takes the default or pins the version that the README pins, so a new
+    # tool release needs one change and no example stays behind.
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    quick_start = readme.split("## Quick start", 1)[1].split("\n## ", 1)[0]
+    pinned = re.search(r'pkcs11-check-version: "([^"]+)"', quick_start).group(1)
     bad: dict[str, list[str]] = {}
     for path in sorted(EXAMPLES.glob("*.yml")):
         doc = yaml.safe_load(path.read_text(encoding="utf-8"))
         for job in (doc.get("jobs") or {}).values():
             for step in (job.get("steps") or []):
                 version = (step.get("with") or {}).get("pkcs11-check-version")
-                if version is not None and str(version) != "0.3.5":
+                if version is not None and str(version) != pinned:
                     bad.setdefault(path.name, []).append(str(version))
     assert bad == {}
 
@@ -616,12 +618,12 @@ def test_hsm_examples_bound_time_and_concurrency(name, job_id, timeout, group):
     )
 
 
-def test_readme_time_limits_note():
+def test_hsm_time_limits_note():
     # R2.5: the note states all three bounds: the job timeout, the per-test
     # timeout, and the per-HSM concurrency group.
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    assert "**Time limits:**" in readme
-    note = readme.split("**Time limits:**", 1)[1].split("\n## ", 1)[0]
+    text = (ROOT / "docs" / "hsm.md").read_text(encoding="utf-8")
+    assert "**Time limits:**" in text
+    note = text.split("**Time limits:**", 1)[1].split("\n## ", 1)[0]
     assert "composite action cannot time out" in note
     assert "`timeout-minutes`" in note
     assert "`--timeout`" in note and "per-test" in note
@@ -656,11 +658,8 @@ def test_readme_quick_start_has_push_trigger():
 
 
 def test_user_facing_docs_claim_no_lost_coverage():
-    # compare-results does not count pass->skip as regressions, so user-facing
-    # docs must not list "lost coverage" among regressions. Scope is exactly
-    # the user-facing files: .github/workflows/ci.yml legitimately uses the
-    # phrase in fixture step names, docs/ discusses the removed claim, and
-    # tests/ assert on it.
+    # "Lost coverage" is no name that the tool or the action uses, so the texts for
+    # users say what happened instead: a test that passed before is skipped now.
     files = [
         ROOT / "README.md",
         ROOT / "action.yml",
@@ -668,6 +667,7 @@ def test_user_facing_docs_claim_no_lost_coverage():
         ROOT / "compare" / "action.yml",
         ROOT / "rollup" / "action.yml",
         *sorted(EXAMPLES.glob("*.yml")),
+        *sorted((ROOT / "docs").glob("*.md")),
     ]
     bad = sorted(
         str(p.relative_to(ROOT)) for p in files if "lost coverage" in p.read_text(encoding="utf-8")
@@ -794,6 +794,7 @@ def test_ci_has_container_legs():
         "fedora": "fedora:45",
         "debian": "debian:12",
         "almalinux": "almalinux:9",
+        "alpine": "alpine:3.25",
     }
     # Per-distro install: SoftHSM+python3 always, curl only when missing
     # (EL/fedora minimal images ship curl-minimal, which conflicts with curl).

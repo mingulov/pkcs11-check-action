@@ -118,8 +118,8 @@ jobs:
             printf '[[worker]]\nid = "%s"\nslot = 0\nenv = { SOFTHSM2_CONF = "%s" }\n' \
               "$id" "$conf" >> "$RUNNER_TEMP/workers.toml"
           done
-      - name: Run two workers on upstream main
-        id: parallel-main
+      - name: Run two workers
+        id: parallel
         uses: ./
         with:
           pkcs11-check-version: ${{ steps.build.outputs.version }}
@@ -128,26 +128,13 @@ jobs:
           workers: "2"
           args: --isolation file
           upload-artifacts: false
-      - name: Run two workers on the pinned preview
-        id: parallel
-        uses: ./
-        with:
-          pkcs11-check-version: preview
-          module: /usr/lib/softhsm/libsofthsm2.so
-          worker-config: ${{ runner.temp }}/workers.toml
-          workers: "2"
-          args: --isolation file
-          upload-artifacts: false
       - name: Check worker evidence
         env:
-          PREVIEW_REPORT: ${{ steps.parallel.outputs.report-dir }}
-          MAIN_REPORT: ${{ steps.parallel-main.outputs.report-dir }}
+          REPORT: ${{ steps.parallel.outputs.report-dir }}
         run: |
-          for report in "$MAIN_REPORT" "$PREVIEW_REPORT"; do
-            test ! -f "$report/doctor.txt"
-            jq -e '(.summary.total > 0) and (.summary.incomplete != true) and
-              ([.workers.targets[].id] | sort == ["a","b"])' "$report/results.json"
-          done
+          test ! -f "$REPORT/doctor.txt"
+          jq -e '(.summary.total > 0) and (.summary.incomplete != true) and
+            ([.workers.targets[].id] | sort == ["a","b"])' "$REPORT/results.json"
 
   scheduled-failure:
     # On a scheduled failure, open or update the one tracking issue with the

@@ -2,20 +2,21 @@
 
 ## Unreleased
 
-- Remove macOS runners from repository CI to avoid queue delays. The action
-  still supports macOS.
+For pkcs11-check 0.5.0. Version 0.3.5 still works.
 
-- Add a Docker/QEMU example comparing four SoftHSM2 operations on native
-  x86-64 and emulated IBM POWER (ppc64le) with prebuilt packages.
+- **Workers and shards:** share a long run between several tokens or several jobs
+  (`worker-config`, `workers`, `shard-*`). See [docs/parallel.md](docs/parallel.md).
+- **Clear errors:** the annotation says why a step failed, for example "PIN incorrect for slot 0".
+  Before, it could show the first line of the log.
+- **Alpine:** `container:` jobs on Alpine work with its own Python 3.12+.
+- **Shorter README:** details moved to [docs](docs), and all numbers and examples are for 0.5.0.
+- **IBM POWER example:** compare SoftHSM2 on x86-64 and on emulated ppc64le.
 
-- Support independent worker targets and one planned shard per invocation,
-  including multiple workers within a shard. The CLI owns target preflight
-  and shard receipts. Planned shards omit JUnit.
-- Add an opt-in `preview` snapshot of pkcs11-check for pre-release testing.
-  Keep the existing PyPI default and test worker runs against preview and main.
-- Check artifact names after both matrix jobs finish. Use packaged
-  SoftHSM2 and Kryoptic on pull requests and scheduled runs. Remove source
-  builds of provider forks and OpenSSL from CI.
+The first run with a new pkcs11-check version is not compared with the old one as a gate. The run
+on your main branch makes the new reference.
+
+In the CI of this repository: no macOS jobs because of long queues (macOS is still supported), and
+provider jobs with packaged modules only.
 
 ## v1.1.0 (2026-12-06)
 

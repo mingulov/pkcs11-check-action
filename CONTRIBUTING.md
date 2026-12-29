@@ -36,7 +36,7 @@ Keep the action thin: `action.yml` only wires steps together, logic lives in
 ```sh
 python -m pip install pytest ruff pyyaml pkcs11-check
 pytest -q && ruff check scripts tests
-shellcheck scripts/*.sh .github/scripts/*.sh
+shellcheck scripts/*.sh
 ```
 
 `pytest -q` runs the unit tests for `scripts/` plus the static contracts of
@@ -82,7 +82,10 @@ version, not a minor; deprecations warn for at least one minor release first.
    confirm green: its jobs install the default `latest`, which resolves to
    the new release from PyPI. A red run means the release needs an action
    change before users hit it.
-2. When CI is green, ship a minor release that adopts the new tool
+2. Put the new version and its test counts into the README (Quick start and Profiles). The
+   tests then name every example that still pins the old version. `examples/power.sh` has its
+   own line.
+3. When CI is green, ship a minor release that adopts the new tool
    (raise `MIN_TOOL_VERSION` in `scripts/install.sh` when the floor moves).
 
 The Tool canary is the advance signal, not the release gate: it builds
