@@ -22,7 +22,7 @@ def _load(name: str) -> dict:
     return doc
 
 
-@pytest.mark.parametrize("name", ["ci.yml", "provider-matrix.yml"])
+@pytest.mark.parametrize("name", ["ci.yml", "provider-matrix.yml", "behavior-profile.yml"])
 def test_workflows_cancel_superseded_runs(name):
     concurrency = _load(name)["concurrency"]
     assert "github.workflow" in concurrency["group"]
@@ -428,7 +428,7 @@ def test_scheduled_failure_reports_to_issue():
     assert "gh issue create" in runs and "gh issue comment" in runs
     assert "RUN_URL" in runs  # the body carries the run URL...
     assert "gh run view" not in runs and "--log" not in runs  # ...and no logs
-    for name in ("ci.yml", "provider-matrix.yml", "tool-canary.yml"):
+    for name in ("ci.yml", "provider-matrix.yml", "tool-canary.yml", "behavior-profile.yml"):
         caller = _load(name)
         reporters = [
             (job_id, job)

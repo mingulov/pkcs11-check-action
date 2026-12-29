@@ -69,6 +69,27 @@ gets no secrets, so its run has no PIN. It is then not compared.
 | Compare two installed provider versions on one test runner | [provider-upgrade.yml](examples/provider-upgrade.yml) |
 | Post-quantum mechanisms (PKCS#11 3.2 PQC) | [pqc.yml](examples/pqc.yml) |
 
+## What you see
+
+A table with the results, each failed test with its severity and the rule of the standard, and what
+changed. With `profile: full` also what the module does with each mechanism. This is SoftHSM2 `main`
+compared with its release 2.7.0:
+
+```text
+before  library 2.7, Cryptoki 3.2, firmware 2.7, 79 mechanisms
+now  library 2.7, Cryptoki 3.2, firmware 2.7, 113 mechanisms
+
+  CKM_AES_CBC C_WrapKey, 1 case
+    before  mismatch  C_WrapKey
+    now  match  C_WrapKey
+  CKM_RSA_PKCS_OAEP C_Encrypt, 10 cases
+    before  rejected  C_EncryptInit CKR_ARGUMENTS_BAD
+    now  match  C_Encrypt
+```
+
+[The newest page](https://github.com/mingulov/pkcs11-check-action/actions/workflows/behavior-profile.yml)
+is made every week.
+
 ## Profiles
 
 `marker` selects the tests. The counts are for pkcs11-check 0.5.0 without `fetch-data`. Tests that
@@ -80,6 +101,7 @@ depend on the mechanisms of the module, and those from the vectors, come on top.
 | `pqc` | 253: ML-DSA, SLH-DSA, ML-KEM and stateful signatures |
 | `v32` | 108: new functions and rules of PKCS#11 v3.2 |
 | `acvp` | 4 of ECDH. The NIST answers need `fetch-data: acvp` |
+| `security` | 1,020: wrong keys, protected attributes, damaged lengths and parameters |
 | `destructive` | 76: change PINs or erase the token. They need `--destructive` in `args` and a throwaway token |
 
 `marker: ""` runs everything, 4,476 tests and those from the vectors of `fetch-data`. `match` narrows
