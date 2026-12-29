@@ -1259,3 +1259,22 @@ def test_unrestored_source_skips_verification(tmp_path, monkeypatch, capsys, hit
         '{"v": "tampered"}'
     )
     assert vectors.verify(data, "cctv", manifest) is False
+
+
+FULL = {"commit": "abc", "repo": "https://x/y", "archive_sha256": "1" * 64, "include_sha256": ""}
+
+
+def test_the_record_of_the_tool_stays_whole(tmp_path):
+    """The tool calls a source stale if its row has only the commit."""
+    _pin(tmp_path, "cctv", "abc")
+    _versions(tmp_path, json.dumps({"cctv": FULL}))
+    vectors.merge_restored_pins(tmp_path, ["cctv"])
+    assert json.loads((tmp_path / "versions.json").read_text(encoding="utf-8")) == {"cctv": FULL}
+
+
+def test_a_restored_source_brings_the_record_of_the_tool(tmp_path):
+    _pin(tmp_path, "cctv", "abc")
+    (tmp_path / "cctv" / vectors._TREE_FILENAME).write_text(
+        json.dumps({"pin": "abc", "tree": "t", "receipt": FULL}), encoding="utf-8")
+    vectors.merge_restored_pins(tmp_path, ["cctv"])
+    assert json.loads((tmp_path / "versions.json").read_text(encoding="utf-8")) == {"cctv": FULL}

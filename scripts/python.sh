@@ -5,7 +5,7 @@
 #
 # Order: the `python` input (P11CA_PYTHON) wins outright; then setup-python on
 # runners that can run it (github-hosted, not in a container); then a system
-# python3/python that is 3.12+; then a pinned uv that installs 3.13 under
+# python3/python that is 3.12+ and can make a venv; then a pinned uv that installs 3.13 under
 # RUNNER_TEMP. musl libc (Alpine) stops before the uv attempt: uv's standalone
 # Python needs glibc, so trying would only bury the real cause under a download
 # failure.
@@ -42,6 +42,12 @@ version_ok() {
   if [ "$major" -gt 3 ]; then return 0; fi
   if [ "$major" -eq 3 ] && [ "$((10#$minor))" -ge 12 ]; then return 0; fi
   return 1
+}
+
+# venv_ok PATH: true when PATH can make an environment with pip. Debian and Ubuntu keep that part
+# in a package of its own, so a new enough python3 may still lack it.
+venv_ok() {
+  "$1" -c 'import ensurepip, venv' >/dev/null 2>&1
 }
 
 # in_container: true inside a container job, where setup-python cannot run
@@ -128,6 +134,8 @@ if [ -n "${P11CA_PYTHON-}" ]; then
   [ -e "$P11CA_PYTHON" ] || fail "python input '$P11CA_PYTHON' does not exist"
   version_ok "$P11CA_PYTHON" \
     || fail "python input '$P11CA_PYTHON' must run and report Python 3.12 or newer"
+  venv_ok "$P11CA_PYTHON" \
+    || fail "python input '$P11CA_PYTHON' cannot make a venv: install its package (Debian, Ubuntu: python3-venv)"
   {
     echo "python=$P11CA_PYTHON"
     echo "source=input"
@@ -144,11 +152,11 @@ if [ "${RUNNER_ENVIRONMENT-}" = github-hosted ] && ! in_container; then
   exit 0
 fi
 
-# 3. A system interpreter that is 3.12 or newer.
+# 3. A system interpreter that is 3.12 or newer and has venv.
 for name in python3 python; do
   if command -v "$name" >/dev/null 2>&1; then
     candidate=$(command -v "$name")
-    if version_ok "$candidate"; then
+    if version_ok "$candidate" && venv_ok "$candidate"; then
       {
         echo "python=$candidate"
         echo "source=system"

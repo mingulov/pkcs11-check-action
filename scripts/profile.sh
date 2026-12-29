@@ -32,7 +32,12 @@ if [ -n "$old" ]; then
   [ -d "$old" ] || old=${old%/*}
   old="$old/profile/report.jsonl"
   if [ -f "$old" ]; then
-    bash "$here/pristine.sh" "$reporter" profile --differences --report "before=$old" \
-      --report "now=$new" >"$report_dir/profile-differences.txt" 2>&1 || true
+    out="$report_dir/profile-differences.txt"
+    if ! bash "$here/pristine.sh" "$reporter" profile --differences --report "before=$old" \
+      --report "now=$new" >"$out" 2>&1; then
+      echo "::warning title=pkcs11-check profile::the profile could not be compared with the baseline"
+      cat "$out"
+      rm -f "$out"
+    fi
   fi
 fi

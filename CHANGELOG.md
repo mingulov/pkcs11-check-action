@@ -13,12 +13,14 @@ automatically. If your workflow pins an older `pkcs11-check-version`, the step s
 - **`known-failures`:** a file with reviewed failures. Only a new failure fails the step. Each report
   has a file to start from.
 - **`profile`:** also show what the module does with each mechanism, and what changed.
+- **Fewer wrong green runs:** a crash that a test caught in a process of its own, a passed test that is
+  gone, and a damaged result now fail the step.
 - **Pull requests from forks:** a run without a PIN is not compared with one that had it.
 - **Workers and shards:** share a long run between several tokens or several jobs
   (`worker-config`, `workers`, `shard-*`). See [docs/parallel.md](docs/parallel.md).
 - **Clear errors:** the annotation says why a step failed, for example "PIN incorrect for slot 0".
   Before, it could show the first line of the log.
-- **Alpine:** `container:` jobs on Alpine work with its own Python 3.12+.
+- **Containers:** Alpine works with its own Python 3.12+, and Debian also without `python3-venv`.
 - **Shorter README:** details moved to [docs](docs), and all numbers and examples are for 0.5.0.
 - **IBM POWER example:** compare SoftHSM2 on x86-64 and on emulated ppc64le.
 

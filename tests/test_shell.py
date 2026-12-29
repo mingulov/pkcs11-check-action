@@ -1159,8 +1159,28 @@ def test_container_uses_system_python_312(tmp_path, signal):
     assert outputs == {"python": system, "source": "system"}
 
 
-def test_system_39_falls_to_uv(tmp_path):
+NO_VENV = """#!/bin/sh
+# Debian without python3-venv: a good version that cannot make an environment.
+if [ "$1" = --version ]; then echo "Python 3.13.5"; exit 0; fi
+case "$*" in *ensurepip*) exit 1 ;; esac
+exit 0
+"""
+
+
+def test_a_python_input_without_venv_says_what_to_install(tmp_path):
+    python = tmp_path / "mypy"
+    python.write_text(NO_VENV, encoding="utf-8")
+    python.chmod(0o755)
+    proc, _ = pick(tmp_path, P11CA_PYTHON=str(python), RUNNER_ENVIRONMENT="self-hosted")
+    assert proc.returncode == 2
+    assert "::error::" in proc.stdout and "python3-venv" in proc.stdout
+
+
+@pytest.mark.parametrize("kind", ["too old", "no venv"])
+def test_an_unusable_system_python_falls_to_uv(tmp_path, kind):
     bindir = old_system_bin(tmp_path)
+    if kind == "no venv":
+        (bindir / "python3").write_text(NO_VENV, encoding="utf-8")
     managed = fake_interpreter(tmp_path / "uv-python", "3.13.1")
     digest = fake_uv_tarball(tmp_path / "uv.tar.gz", bindir)
     marker = tmp_path / "uv-ran"

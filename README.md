@@ -193,12 +193,14 @@ modified.
 | Runner | How the interpreter is picked |
 |---|---|
 | GitHub-hosted Linux, macOS, Windows (x64 and ARM64) | `actions/setup-python` (Python 3.13) |
-| `container:` jobs on glibc images (Debian, Fedora, AlmaLinux, Ubuntu, ...) | System `python3` when it is 3.12+, else uv installs 3.13 under `RUNNER_TEMP` (pinned release, SHA-256 verified) |
+| `container:` jobs on glibc images (Debian, Fedora, AlmaLinux, Ubuntu, ...) | System `python3` when it is 3.12+ with venv, else uv installs 3.13 under `RUNNER_TEMP` (pinned release, SHA-256 verified) |
 | Self-hosted runners | Same as containers: system 3.12+, else uv; or pass an explicit `python:` path |
 | `container:` jobs on Alpine (x64) | System `python3` 3.12+. Run `apk add bash python3` in an earlier step |
 | GitHub Enterprise Server | Unsupported: validated on github.com runners only; GHES differences (tool cache, APIs) are untested |
 
-Override with `python: /usr/bin/python3` (it must run and report 3.12+).
+Override with `python: /usr/bin/python3`. It must be 3.12+ and have venv (Debian, Ubuntu:
+`python3-venv`). The uv fallback needs `curl` or `wget`. The actions `compare`, `attach` and `rollup`
+always use `actions/setup-python`: run them in a job on a GitHub-hosted runner.
 On a `container:` job without a new-enough system Python, either install
 `python3` from the distro or let the uv fallback handle it.
 

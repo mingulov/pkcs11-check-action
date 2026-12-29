@@ -226,7 +226,7 @@ def test_verdict_says_how_much_got_worse(monkeypatch, tmp_path, write_run):
     text = summary.read_text(encoding="utf-8")
     assert text.splitlines()[0] == (
         "### pkcs11-check FAIL: m.so, regressions vs baseline: "
-        "1 newly failing, 1 without a result now, 1 test files not run"
+        "1 newly failing, 1 no longer passing, 1 test files not run"
     )
     assert "#### Test files that passed before and did not run now (1)\n\n- `gone.py`" in text
     new = text[text.index("#### Newly failing (1)"):text.index("<details>")]
@@ -380,9 +380,9 @@ def test_a_passed_test_that_disappeared_is_a_regression(monkeypatch, tmp_path, w
     assert report.main(["summarize"]) == 0
     assert report.main(["policy"]) == 1
     text = summary.read_text(encoding="utf-8")
-    assert "regressions vs baseline: 1 without a result now" in text
+    assert "regressions vs baseline: 1 no longer passing" in text
     assert "**regressions found**" in text
-    assert "#### Passed before, now without a result (1)" in text and f"`{A}`" in text
+    assert f"#### Passed before, not now (1)\n\n- `{A}`: not run\n" in text
     assert B not in text
     assert "regressions=true" in out.read_text(encoding="utf-8").splitlines()
 
@@ -413,3 +413,107 @@ def test_compare_reports_a_passed_test_that_disappeared(
     assert "regressions found" in text
     assert "1 test that passed in the baseline has no result" in text
     assert "regressions=true" in out.read_text(encoding="utf-8").splitlines()
+
+
+def test_what_became_of_a_passed_test(monkeypatch, tmp_path, write_run):
+    """The tool gives a number instead of names if a report.jsonl is missing."""
+    _failed_run(tmp_path, write_run, A)
+    out, summary = _with_baseline(monkeypatch, tmp_path, write_run, "1")
+    _changes(tmp_path, lost=[
+        {"target": B, "number": 1, "baseline": "passed", "current": "xfailed"},
+        {"target": "c.py", "number": 4, "baseline": "passed", "current": "skipped"},
+    ])
+    assert report.main(["summarize"]) == 0
+    text = summary.read_text(encoding="utf-8")
+    assert "regressions vs baseline: 5 no longer passing" in text
+    assert "#### Passed before, not now (5)" in text
+    assert f"- `{B}`: xfailed" in text and "- `c.py`: skipped (×4)" in text
+
+
+@pytest.mark.parametrize("decision", ["changed", "expected"])
+def test_a_changed_failure_is_new_although_the_baseline_failed_too(
+    monkeypatch, tmp_path, write_run, decision, capsys
+):
+    _failed_run(tmp_path, write_run, A)
+    _review(tmp_path, failed=int(decision == "changed"), **{decision: [A]})
+    _, summary = _with_baseline(monkeypatch, tmp_path, write_run, "0")
+    _failed_run(tmp_path / "base", write_run, A)
+    want = int(decision == "changed")
+    assert report.main(["summarize"]) == 0
+    assert report.main(["policy"]) == want
+    text = summary.read_text(encoding="utf-8")
+    assert ("#### Fails in another way than listed (1)" in text) is bool(want)
+    assert ("1 listed failure is another one now" in capsys.readouterr().out) is bool(want)
+
+
+@pytest.mark.parametrize(("args", "fail", "want"), [
+    ("--fail-on-now-passing", "auto", 1),
+    ("--timeout 9\n--fail-on-now-passing", "true", 1),
+    ("--fail-on-now-passing", "false", 0),
+    ("--timeout 9", "auto", 0),
+])
+def test_a_job_can_ask_to_fail_on_a_repaired_test(
+    monkeypatch, tmp_path, write_run, args, fail, want
+):
+    _failed_run(tmp_path, write_run, A)
+    _review(tmp_path, failed=0, expected=[A], now_passing=[B])
+    _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1", P11CA_FAIL_ON_FINDINGS=fail, P11CA_ARGS=args)
+    assert report.main(["policy"]) == want
+
+
+def test_the_baseline_names_its_failures_without_a_report_jsonl(monkeypatch, tmp_path, write_run):
+    """A committed baseline is often only a results.json."""
+    _failed_run(tmp_path, write_run, A, B)
+    _review(tmp_path, failed=1, expected=[A])
+    _with_baseline(monkeypatch, tmp_path, write_run, "1")
+    write_run(tmp_path / "base", summary={"failed": 1, "total": 1}, units=[
+        {"target": "b.py", "status": "failed",
+         "tests": [{"nodeid": f"x/testcases/{B}", "outcome": "failed"}]}])
+    (tmp_path / "base" / "report.jsonl").unlink()
+    _changes(tmp_path, failing=[A])
+    assert report.main(["policy"]) == 0
+
+
+def test_no_profile_changes_against_a_rejected_reference(monkeypatch, tmp_path, write_run):
+    write_run(tmp_path, summary={"passed": 1, "total": 1})
+    _, summary = _with_baseline(monkeypatch, tmp_path, write_run, "0")
+    monkeypatch.setenv("P11CA_BASELINE_SPEC", "branch")
+    for path, config in ((tmp_path / "base", "1"), (tmp_path, "2")):
+        (path / "identity.txt").write_text(f"identity=x\nconfig={config}\n", encoding="utf-8")
+    (tmp_path / "profile.txt").write_text("Pairs: 2 measured\n\nall\n", encoding="utf-8")
+    (tmp_path / "profile-differences.txt").write_text("CKM_X differs\n", encoding="utf-8")
+    assert report.main(["summarize"]) == 0
+    text = summary.read_text(encoding="utf-8")
+    assert "Pairs: 2 measured" in text and "CKM_X differs" not in text
+
+
+@pytest.mark.parametrize(("code", "missing"), [("2", True), ("", False)])
+def test_a_profile_that_was_not_measured_is_named(
+    monkeypatch, tmp_path, write_run, capsys, code, missing
+):
+    write_run(tmp_path, summary={"passed": 1, "total": 1})
+    _, summary = _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="0", P11CA_PROFILE_EXIT=code)
+    assert report.main(["summarize"]) == 0
+    assert report.main(["policy"]) == 0
+    text = summary.read_text(encoding="utf-8")
+    assert ("The profile was not measured (exit 2)" in text) is missing
+    assert ("::warning title=pkcs11-check profile::" in capsys.readouterr().out) is missing
+
+
+@posix
+def test_an_error_of_the_reporter_is_no_difference(tmp_path):
+    new, old, log = tmp_path / "rd", tmp_path / "old", tmp_path / "profile.log"
+    for folder in (new, old):
+        (folder / "profile").mkdir(parents=True)
+        (folder / "profile" / "report.jsonl").write_text("x\n", encoding="utf-8")
+    log.write_text("Pairs of a mechanism and an operation: 2\nRead all of it: x\n", "utf-8")
+    tool = tool_script(tmp_path, 'case "$*" in *--differences*) echo "Error: no"; exit 2 ;; esac')
+    reporter = tmp_path / "pkcs11-check-report"
+    reporter.write_bytes(Path(tool).read_bytes())
+    reporter.chmod(0o755)
+    env = {"P11CA_BIN": tool, "P11CA_REPORT_DIR": str(new), "P11CA_LOG": str(log),
+           "P11CA_BASELINE": str(old)}
+    proc = sh("profile.sh", env=env)
+    assert proc.returncode == 0
+    assert not (new / "profile-differences.txt").exists()
+    assert "::warning" in proc.stdout and "Error: no" in proc.stdout

@@ -101,7 +101,11 @@ comparison and the skip reasons are folded. When setup fails, it shows the last 
 | Baseline made by a different pkcs11-check version | comparison shown with a warning, never gating |
 | Incomplete run (a unit timed out, hit the crash limit, or could not be verified) | fails with `fail-on-findings: true` or `auto` (default), else passes with a warning. With a baseline, only incompleteness the baseline did not have counts, so a provider's known hang does not keep the gate red |
 
-A test that passed before and is skipped now counts as a regression.
+A test that passed before and is skipped, xfailed or gone now counts as a regression. A test can be
+gone because the module no longer offers its mechanism.
+
+A crash counts also when a test caught it in a process of its own: the report then has a failed test
+and `child_crash` or `child_timeout` in the counts.
 
 `SIGKILL` in the summary means that something else ended the process, often because the machine ran
 out of memory. A few tests give the module a length of 4 GiB, and they run only with 24 GiB of free
@@ -119,10 +123,12 @@ List the failures that you know in a file. Then only a new one fails the step:
   with:
     module: ./build/libmymodule.so
     known-failures: ci/known-failures.toml
+    marker: not (stress or fuzz or slow)   # the tests that the list is about
 ```
 
-To start, take `known-failures.toml` from the report of a run. It has an entry for each failed test
-that is not in your file yet. Look at each one, say in `note` why it is accepted, and delete the rest:
+Your repository has the file, so the job needs `actions/checkout` before this step. To start, take
+`known-failures.toml` from the report of a run with the same `marker`. It has an entry for each failed
+test that is not in your file yet, and it is missing when there is none. Look at each one, say in `note` why it is accepted, and delete the rest:
 
 ```toml
 version = 1
@@ -137,8 +143,9 @@ actual_ckr = "CKR_TEMPLATE_INCOMPLETE"
 ```
 
 - **Changed failures are new.** An entry matches only the same failure. If the module now returns
-  another error code, the test is no longer known.
-- **Repaired tests are shown,** so that you can remove their entries. They do not fail the step.
+  another error code, the test is no longer known and the step fails, also if the baseline failed too.
+- **Repaired tests are shown,** so that you can remove their entries. They fail the step only with
+  `args: --fail-on-now-passing`.
 - **Not everything can be listed:** no crash, no timeout, and no test that failed in several ways at
   once. The summary says how many. Use a `baseline` for them, or leave them out (below).
 - **With a baseline** both count: a failure that the baseline has needs no entry, and a pull request

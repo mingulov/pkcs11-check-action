@@ -333,3 +333,23 @@ def test_a_run_with_only_skipped_tests_is_a_pass(monkeypatch, tmp_path, write_ru
     monkeypatch.setenv("P11CA_EXIT_CODE", "0")
     monkeypatch.setenv("P11CA_FAIL_ON_FINDINGS", "auto")
     assert report.main(["policy"]) == 0
+
+
+@pytest.mark.parametrize(("spec", "want"), [("", 2), ("branch", 0)])
+def test_a_damaged_baseline_of_another_version_is_invalid(
+    monkeypatch, tmp_path, write_run, spec, want
+):
+    """The version excuses a comparison, not a file that cannot be compared at all."""
+    base = tmp_path / "base"
+    base.mkdir()
+    write_run(base, provenance={"framework": {"version": "0.4.0"}})
+    write_run(tmp_path, summary={"total": 1, "passed": 1},
+              units=[{"target": "a.py", "status": "passed"}],
+              provenance={"framework": {"version": "0.5.0"}})
+    monkeypatch.setenv("P11CA_REPORT_DIR", str(tmp_path))
+    monkeypatch.setenv("P11CA_EXIT_CODE", "0")
+    monkeypatch.setenv("P11CA_FAIL_ON_FINDINGS", "auto")
+    monkeypatch.setenv("P11CA_BASELINE", str(base))
+    monkeypatch.setenv("P11CA_BASELINE_EXIT", "2")
+    monkeypatch.setenv("P11CA_BASELINE_SPEC", spec)
+    assert report.main(["policy"]) == want

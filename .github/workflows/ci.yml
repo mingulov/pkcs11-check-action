@@ -275,6 +275,9 @@ jobs:
     name: Quick start, profile and known failures
     runs-on: ubuntu-26.04
     timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read # find the report of main
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Init token
@@ -289,6 +292,7 @@ jobs:
           baseline: branch
           fail-on-findings: false # SoftHSM2 crashes in this version
           profile: full
+          pkcs11-check-version: "0.5.0"
       - name: Known failures of one area
         id: some
         uses: ./
@@ -310,11 +314,17 @@ jobs:
       - name: Assert
         env:
           ALL: ${{ steps.all.outputs.report-dir }}
+          REFERENCE: ${{ steps.all.outputs.reference }}
           SOME_FAILED: ${{ steps.some.outputs.failed }}
           FAILED: ${{ steps.listed.outputs.failed }}
           UNKNOWN: ${{ steps.listed.outputs.unknown-failures }}
         run: |
           grep '^Pairs of a mechanism' "$ALL/profile.txt"
+          echo "reference: $REFERENCE"
+          case "$REFERENCE" in
+            compared | none-first-run | none-identity-changed) ;;
+            *) echo "::error::the report of main could not be looked up"; exit 1 ;;
+          esac
           test -s "$ALL/known-failures.toml"
           echo "failed: $SOME_FAILED, with the list: $FAILED, not in it: $UNKNOWN"
           test "$SOME_FAILED" -gt 0

@@ -677,6 +677,17 @@ class Known:
     def expected(self) -> list[str]:
         return self.cases.get("expected", [])
 
+    def broken(self, fail_on_now_passing: bool) -> str:
+        """Why the list itself is wrong, whatever a baseline says; empty if it is right."""
+        changed, repaired = (len(self.cases.get(key, [])) for key in ("changed", "now_passing"))
+        if changed:
+            what = "failure is another one" if changed == 1 else "failures are other ones"
+            return f"{changed} listed {what} now, so the entry does not fit"
+        if repaired and fail_on_now_passing:
+            what = "failure passes" if repaired == 1 else "failures pass"
+            return f"{repaired} listed {what} now (--fail-on-now-passing)"
+        return ""
+
 
 def read_known(results_path: Path) -> Known | None:
     """The review of the known failures; None if the run had no list."""
@@ -716,6 +727,7 @@ def decide(
     version_mismatch: bool = False,
     from_reference: bool = False,
     known: Known | None = None,
+    fail_on_now_passing: bool = False,
 ) -> tuple[int, str]:
     """Final step verdict: (process exit code, message). See the design's policy table.
 
@@ -751,6 +763,8 @@ def decide(
     if known is not None and mode != "false":
         if not known.reviewed:
             return 1, "the list of known failures could not be checked (see the job summary)"
+        if broken := known.broken(fail_on_now_passing):
+            return 1, broken
         compared = baseline_set and baseline_exit in ("0", "1") and not version_mismatch
         if known.unlisted and not compared:
             are = "test is" if known.unlisted == 1 else "tests are"
@@ -816,10 +830,11 @@ class Changes:
 
     failing: list[str] = field(default_factory=list)
     crashing: list[str] = field(default_factory=list)
-    without_result: list[str] = field(default_factory=list)
+    # Tests that passed before: name, what they are now, and how many (without names, of a file).
+    no_longer_passing: list[tuple[str, str, int]] = field(default_factory=list)
     gone_files: list[str] = field(default_factory=list)
     fixed: list[str] = field(default_factory=list)
-    # Tests that passed in the baseline and are not in this run: also part of without_result.
+    # Tests that passed in the baseline and are not in this run: also in no_longer_passing.
     vanished: list[str] = field(default_factory=list)
     # Whether the newly failing tests are all that got worse.
     only_failing: bool = False
@@ -827,12 +842,16 @@ class Changes:
     def counts(self) -> list[str]:
         """What got worse, in numbers."""
         worse = (
-            (self.failing, "newly failing"),
-            (self.crashing, "newly crashing"),
-            (self.without_result, "without a result now"),
-            (self.gone_files, "test files not run"),
+            (len(self.failing), "newly failing"),
+            (len(self.crashing), "newly crashing"),
+            (self.lost, "no longer passing"),
+            (len(self.gone_files), "test files not run"),
         )
-        return [f"{len(names)} {what}" for names, what in worse if names]
+        return [f"{number} {what}" for number, what in worse if number]
+
+    @property
+    def lost(self) -> int:
+        return sum(number for _, _, number in self.no_longer_passing)
 
     def listed(self, known: list[str]) -> bool:
         """Whether nothing got worse but tests that the project lists as known failures."""
@@ -906,6 +925,23 @@ def _vanished(doc: dict) -> list[str]:
     ]
 
 
+def _no_longer_passing(
+    doc: dict, vanished: list[str], named: set[str]
+) -> list[tuple[str, str, int]]:
+    """What became of the tests that passed in the baseline, without those in *named*."""
+    found: dict[tuple[str, str], int] = {}
+    rows = doc.get("no_longer_passing")
+    for row in rows if isinstance(rows, list) else []:
+        row = row if isinstance(row, dict) else {"target": row}
+        name, number = row.get("target"), row.get("number")
+        if isinstance(name, str) and normalize_target(name) not in named:
+            key = (normalize_target(name), str(row.get("current") or "not run"))
+            found[key] = found.get(key, 0) + (number if _whole(number) and number else 1)
+    for name in vanished:
+        found.setdefault((name, "not run"), 1)
+    return [(name, now, number) for (name, now), number in found.items()]
+
+
 def comparison_exit(code: str, changes: Changes | None) -> str:
     """The exit code of `compare-results`, with a passed test that is gone as a regression."""
     return "1" if code == "0" and changes is not None and changes.vanished else code
@@ -925,17 +961,15 @@ def read_changes(path: Path) -> Changes | None:
     failing, crashing = names("new_failing_tests"), names("newly_crashing_tests")
     named = {*failing, *crashing}
     vanished = _vanished(doc)
-    without_result = [
-        n for n in dict.fromkeys(names("no_longer_passing") + vanished) if n not in named
-    ]
+    lost = _no_longer_passing(doc, vanished, named)
     return Changes(
         failing=failing,
         crashing=crashing,
-        without_result=without_result,
+        no_longer_passing=lost,
         gone_files=_gone_files(doc),
         fixed=names("no_longer_failing"),
         vanished=vanished,
-        only_failing=not crashing and not without_result and _only_failing(doc, failing),
+        only_failing=not crashing and not lost and _only_failing(doc, failing),
     )
 
 
@@ -989,6 +1023,7 @@ class SummaryContext:
     unlistable: int = 0
     profile_text: str = ""
     profile_differences: str = ""
+    profile_exit: str = ""
 
 
 def _caught_lines(caught: tuple[int, int]) -> list[str]:
@@ -1074,9 +1109,14 @@ def _change_lines(ctx: SummaryContext) -> list[str]:
     if changes.failing:
         out += ["", f"#### Newly failing ({len(changes.failing)})", ""]
         out += _finding_lines([by_name.get(n) or findings.Finding(n) for n in changes.failing])
+    if changes.no_longer_passing:
+        out += ["", f"#### Passed before, not now ({changes.lost})", ""]
+        for name, now, number in changes.no_longer_passing[:_FAILING_SUMMARY_CAP]:
+            out.append(f"- {_code(name)}: {now}" + (f" (×{number})" if number > 1 else ""))
+        if len(changes.no_longer_passing) > _FAILING_SUMMARY_CAP:
+            out.append(f"- … and {len(changes.no_longer_passing) - _FAILING_SUMMARY_CAP} more")
     for title, names in (
         ("Newly crashing", changes.crashing),
-        ("Passed before, now without a result", changes.without_result),
         ("Test files that passed before and did not run now", changes.gone_files),
         ("No longer failing or xfailed", changes.fixed),
     ):
@@ -1103,6 +1143,7 @@ def _known_lines(ctx: SummaryContext) -> list[str]:
         out += ["", f"#### Not in the list of known failures ({len(fresh)})", ""]
         out += _finding_lines(fresh)
     for title, decision in (
+        ("Fails in another way than listed", "changed"),
         ("Now passing, remove from the list", "now_passing"),
         ("In the list, but not run", "not_observed"),
     ):
@@ -1115,10 +1156,19 @@ def _known_lines(ctx: SummaryContext) -> list[str]:
     return out
 
 
+def _profile_missing(code: str) -> str:
+    return (
+        f"The profile was not measured (exit {code}). "
+        "The log of the step `Measure the behavior (profile)` says why."
+    )
+
+
 def _profile_lines(ctx: SummaryContext) -> list[str]:
     """What the module does with each mechanism, and what changed since the baseline."""
     if not ctx.profile_text:
-        return []
+        if not ctx.profile_exit:
+            return []
+        return ["", "#### Behavior profile", "", _profile_missing(ctx.profile_exit)]
     result, _, rest = ctx.profile_text.partition("\n\n")
     lead, _, wrong = result.strip().partition("\n")
     out = ["", "#### Behavior profile", "", _plain(lead) or "The profile has no result."]
@@ -1350,6 +1400,14 @@ def _all_named(results: Path, baseline_path: Path | None, known: Known) -> bool:
 
     def failed(path: Path) -> set[str]:
         names = failing_nodeids(path.with_name("report.jsonl"), path)
+        # results.json names them too, and a committed baseline is often only this file.
+        doc = _read_json(path)
+        units = doc.get("units") if isinstance(doc, dict) else None
+        for unit in units if isinstance(units, list) else []:
+            tests = unit.get("tests") if isinstance(unit, dict) else None
+            for test in tests if isinstance(tests, list) else []:
+                if isinstance(test, dict) and test.get("outcome") in ("failed", "error"):
+                    names.append(str(test.get("nodeid")))
         return {normalize_target(name) for name in names}
 
     if baseline_path is None:
@@ -1371,7 +1429,12 @@ def _decide_from_env(env: Mapping[str, str]) -> tuple[int, str]:
     baseline_path = resolve_results_path(Path(baseline)) if baseline else None
     lost = lost_evidence(results, baseline_path)
     current_version = tool_version_of(results) or env.get("P11CA_TOOL_VERSION", "")
-    base_version = tool_version_of(baseline_path) if baseline_path is not None else None
+    # A damaged baseline is not excused by its version.
+    base_version = (
+        tool_version_of(baseline_path)
+        if baseline_path is not None and evidence_ok(baseline_path)
+        else None
+    )
     known = read_known(results)
     changes = read_changes(results.parent / "baseline-compare.json")
     baseline_exit = comparison_exit(env.get("P11CA_BASELINE_EXIT", "").strip(), changes)
@@ -1396,6 +1459,7 @@ def _decide_from_env(env: Mapping[str, str]) -> tuple[int, str]:
         from_reference=bool(spec) and bool(baseline),
         version_mismatch=bool(current_version and base_version and current_version != base_version),
         known=known,
+        fail_on_now_passing="--fail-on-now-passing" in env.get("P11CA_ARGS", "").split(),
     )
     if listed and message == "no regressions vs baseline":
         message = f"{listed} newly failing, all in the list of known failures"
@@ -1494,6 +1558,9 @@ def _summarize(env: Mapping[str, str]) -> int:
         )
     except OSError:
         baseline_text = ""
+    profile_exit = env.get("P11CA_PROFILE_EXIT", "").strip()
+    if profile_exit and not (report_dir / "profile.txt").exists():
+        _annotate("warning", "pkcs11-check profile", _profile_missing(profile_exit))
     failed = failed_phase(env)
     failed_tail = log_tail(_logs_dir(env) / _PHASE_LOGS[failed]) if failed else ""
     starter_file, unlistable = _write_starter_file(report_dir, found, known)
@@ -1541,7 +1608,10 @@ def _summarize(env: Mapping[str, str]) -> int:
         starter_file=starter_file,
         unlistable=unlistable,
         profile_text=_read_text(report_dir / "profile.txt"),
-        profile_differences=_read_text(report_dir / "profile-differences.txt"),
+        profile_differences=""
+        if mismatch
+        else _read_text(report_dir / "profile-differences.txt"),
+        profile_exit=profile_exit,
     )
 
     # The rollup sub-action reads this (R3.7): the policy verdict plus the
