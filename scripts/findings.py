@@ -58,6 +58,7 @@ def _one_line(text: object) -> str:
         return ""
     lines = (re.sub(r"^(stdout|stderr):\s*", "", line.strip()) for line in text.splitlines())
     joined = " ".join(" ".join(filter(None, lines)).split())
+    joined = re.sub(r"\S*/pkcs11_check/(?=testcases/)", "", joined)
     return joined if len(joined) <= TEXT_LIMIT else joined[: TEXT_LIMIT - 1].rstrip() + "…"
 
 

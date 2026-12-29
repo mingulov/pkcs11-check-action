@@ -96,3 +96,16 @@ def test_starter_file_leaves_out_what_the_tool_never_matches():
     text, left = findings.known_failures_toml(found, "n")
     assert left == ["a.py::crash", "a.py::setup", "a.py::odd", "a.py::plain"]
     assert "case" not in tomllib.loads(text)
+
+
+def test_a_path_in_a_message_starts_at_the_test_folder():
+    text = findings._one_line(
+        "C_FindObjectsInit: CKR_GENERAL_ERROR\n"
+        "../../_temp/venv/lib/python3.13/site-packages/pkcs11_check/testcases/test_a.py:10: in f"
+    )
+    assert text == "C_FindObjectsInit: CKR_GENERAL_ERROR testcases/test_a.py:10: in f"
+
+
+def test_the_shortened_path_leaves_room_for_the_message():
+    path = "/x" * 400 + "/site-packages/pkcs11_check/testcases/test_a.py"
+    assert findings._one_line(path + " the end") == "testcases/test_a.py the end"

@@ -541,6 +541,8 @@ runs:
         path: |
           ${{ steps.prepare.outputs.report-dir }}
           !${{ steps.prepare.outputs.report-dir }}/**/*.lock
+          !${{ steps.prepare.outputs.report-dir }}/profile/state.json*
+          !${{ steps.prepare.outputs.report-dir }}/profile/state.json*/**
         if-no-files-found: warn
 
     - name: Apply failure policy
