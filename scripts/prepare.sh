@@ -99,6 +99,7 @@ check_bool upload-artifacts "${P11CA_UPLOAD-}"
 check_bool cache "${P11CA_CACHE-}"
 single_line artifact-name "${P11CA_ARTIFACT_NAME-}"
 single_line baseline "${P11CA_BASELINE-}"
+single_line since "${P11CA_SINCE-}"
 single_line unique "${P11CA_UNIQUE-}"
 
 # GitHub rewrites other characters in release-asset names, so explicit names are strict.
@@ -110,23 +111,28 @@ if [ -n "${P11CA_ARTIFACT_NAME-}" ]; then
   fi
 fi
 
-# `baseline` is a path, or a keyword naming a reference to look up after the run
+# `baseline` and `since` are each a path, or a keyword naming a reference to look up after the run
 # (branch, branch:<name>, release, release:<glob>; scripts/reference.py).
-baseline=""
-baseline_spec=""
-case "${P11CA_BASELINE-}" in
-  branch | branch:* | release | release:*) baseline_spec=$P11CA_BASELINE ;;
-esac
-if [ -n "${P11CA_BASELINE-}" ] && [ -z "$baseline_spec" ]; then
-  case "$P11CA_BASELINE" in
-    /* | [A-Za-z]:[\\/]*) baseline=$P11CA_BASELINE ;;
-    *) baseline="${GITHUB_WORKSPACE:?GITHUB_WORKSPACE is not set}/$P11CA_BASELINE" ;;
+# earlier_report INPUT VALUE: sets `path` or `spec`.
+earlier_report() {
+  path="" spec=""
+  case "$2" in
+    "") return 0 ;;
+    branch | branch:* | release | release:*) spec=$2; return 0 ;;
+    /* | [A-Za-z]:[\\/]*) path=$2 ;;
+    *) path="${GITHUB_WORKSPACE:?GITHUB_WORKSPACE is not set}/$2" ;;
   esac
-  [ -e "$baseline" ] || fail "baseline not found: $baseline"
-  if [ -d "$baseline" ] && [ ! -f "$baseline/results.json" ]; then
-    fail "baseline directory has no results.json: $baseline"
+  [ -e "$path" ] || fail "$1 not found: $path"
+  if [ -d "$path" ] && [ ! -f "$path/results.json" ]; then
+    fail "$1 directory has no results.json: $path"
   fi
-fi
+}
+earlier_report baseline "${P11CA_BASELINE-}"
+baseline=$path baseline_spec=$spec
+earlier_report since "${P11CA_SINCE-}"
+since=$path since_spec=$spec
+# The same reference is looked up once.
+if [ "$since_spec" = "$baseline_spec" ]; then since_spec=""; fi
 
 # Per-invocation directory under RUNNER_TEMP: the first free number, claimed atomically by
 # mkdir, so several invocations in one job (two backends, two slots) never share a report.
@@ -211,6 +217,8 @@ printf 'identity=%s\nconfig=%s\npin=%s\n' "$identity" "$cfg" "$pin" >"$identity_
   echo "identity=$identity"
   echo "baseline=$baseline"
   echo "baseline-spec=$baseline_spec"
+  echo "since=$since"
+  echo "since-spec=$since_spec"
   echo "known-failures=$known"
   echo "profile=$profile"
 } >>"${GITHUB_OUTPUT:?GITHUB_OUTPUT is not set}"

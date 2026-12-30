@@ -359,6 +359,31 @@ def test_prepare_baseline_keyword(tmp_path, value):
     assert outputs["baseline"] == ""
 
 
+@pytest.mark.parametrize(
+    ("baseline", "since", "path", "spec"),
+    [
+        ("branch", "release", "", "release"),
+        ("", "release:lib-*", "", "release:lib-*"),
+        ("release", "release", "", ""),  # one lookup is enough
+        ("branch", "b/r.json", "/ws/b/r.json", ""),
+        ("branch", "", "", ""),
+    ],
+)
+def test_prepare_since(tmp_path, baseline, since, path, spec):
+    (tmp_path / "ws" / "b").mkdir(parents=True)
+    (tmp_path / "ws" / "b" / "r.json").write_text("{}", encoding="utf-8")
+    proc, outputs = prep(tmp_path, P11CA_BASELINE=baseline, P11CA_SINCE=since)
+    assert proc.returncode == 0, proc.stdout
+    assert outputs["since"] == (f"{tmp_path}{path}" if path else "")
+    assert (outputs["since-spec"], outputs["baseline-spec"]) == (spec, baseline)
+
+
+def test_prepare_since_missing(tmp_path):
+    proc, _ = prep(tmp_path, P11CA_SINCE="nope.json")
+    assert proc.returncode == 2
+    assert "::error::since not found:" in proc.stdout
+
+
 def test_prepare_baseline_path_has_no_spec(tmp_path):
     (tmp_path / "ws").mkdir()
     (tmp_path / "ws" / "branchy.json").write_text("{}", encoding="utf-8")

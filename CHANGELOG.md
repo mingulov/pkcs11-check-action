@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **A page about your module:** pkcs11-check makes it, and the action shows it. The problems by cause,
+  the token with its flags and limits, each mechanism with its results, and what changed. It needs a
+  pkcs11-check after 0.5.0.
+- **`since`:** show the changes since the last release while `baseline` compares with the branch.
+- **`baseline: release`** takes the highest version, also from tags without `v` such as `2.7.0`, and no
+  longer the newest date.
+
 ## v1.2.0 (2026-12-29)
 
 **Before you update:** this version needs pkcs11-check 0.5.0 or later. With `@v1` you get it

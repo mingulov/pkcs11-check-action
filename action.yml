@@ -70,7 +70,11 @@ inputs:
     required: false
     default: ""
   baseline:
-    description: "What to compare with; when set, only new failures count as findings. A path to a previous results.json (or a directory holding one, such as a downloaded artifact); `branch` (the pull request's target branch, else the default branch) or `branch:<name>`, the same check's report from that branch's latest push, schedule or workflow_dispatch run (needs `permissions: actions: read`); `release` or `release:<glob>` (default v*), the report of the newest matching release. A reference that cannot be found is a warning, never a failure; a reference made by a different pkcs11-check version never gates."
+    description: "What to compare with; when set, only new failures count as findings. A path to a previous results.json (or a directory holding one, such as a downloaded artifact); `branch` (the pull request's target branch, else the default branch) or `branch:<name>`, the same check's report from that branch's latest push, schedule or workflow_dispatch run (needs `permissions: actions: read`); `release`, the report of the release or tag with the highest version, or `release:<glob>` for other tag names. A reference that cannot be found is a warning, never a failure; a reference made by a different pkcs11-check version never gates."
+    required: false
+    default: ""
+  since:
+    description: "What the job summary shows the changes since, with the same values as baseline. Never fails the step. Example: baseline `branch` finds new failures of a pull request, and since `release` shows what is different from the last release. Empty (default): the same as baseline."
     required: false
     default: ""
   fail-on-findings:
@@ -188,6 +192,7 @@ runs:
         P11CA_UPLOAD: ${{ inputs.upload-artifacts }}
         P11CA_CACHE: ${{ inputs.cache }}
         P11CA_BASELINE: ${{ inputs.baseline }}
+        P11CA_SINCE: ${{ inputs.since }}
         P11CA_ARTIFACT_NAME: ${{ inputs.artifact-name }}
         P11CA_UNIQUE: ${{ job.check_run_id }}
         P11CA_LEG: ${{ toJSON(matrix) }}
@@ -492,6 +497,46 @@ runs:
         P11CA_BASELINE: ${{ steps.baseline.outputs.baseline }}
       run: bash "$GITHUB_ACTION_PATH/scripts/profile.sh"
 
+    - name: Find the older report for the page
+      id: since
+      if: steps.prepare.outputs.since-spec != '' && (steps.test.outputs.exit-code == '0' || steps.test.outputs.exit-code == '1')
+      shell: bash
+      env:
+        P11CA_PY: ${{ steps.pick-python.outputs.python || steps.py.outputs.python-path }}
+        P11CA_BASELINE_SPEC: ${{ steps.prepare.outputs.since-spec }}
+        P11CA_REFERENCE_NAME: since
+        P11CA_IDENTITY: ${{ steps.prepare.outputs.identity }}
+        P11CA_ARTIFACT_EXACT: ${{ inputs.artifact-name }}
+        P11CA_TOKEN: ${{ github.token }}
+        P11CA_WORK_DIR: ${{ steps.prepare.outputs.work-dir }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/pristine.sh" "$P11CA_PY" "$GITHUB_ACTION_PATH/scripts/reference.py" resolve
+
+    - name: Download the older report for the page
+      id: sincedl
+      if: steps.since.outputs.source == 'artifact'
+      continue-on-error: true
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: ${{ steps.since.outputs.artifact-name }}
+        run-id: ${{ steps.since.outputs.run-id }}
+        github-token: ${{ github.token }}
+        repository: ${{ github.repository }}
+        path: ${{ steps.since.outputs.path }}
+
+    # pkcs11-check makes the page about the module. The report step only shows it.
+    - name: Make the page
+      id: page
+      if: always() && (steps.test.outputs.exit-code == '0' || steps.test.outputs.exit-code == '1')
+      continue-on-error: true
+      shell: bash
+      env:
+        P11CA_PY: ${{ steps.pick-python.outputs.python || steps.py.outputs.python-path }}
+        P11CA_BIN: ${{ steps.install.outputs.bin }}
+        P11CA_REPORT_DIR: ${{ steps.prepare.outputs.report-dir }}
+        P11CA_BEFORE: ${{ steps.prepare.outputs.since || steps.since.outputs.path || steps.baseline.outputs.baseline }}
+        P11CA_BEFORE_NAME: ${{ steps.prepare.outputs.since == '' && (steps.since.outputs.name || (steps.since.outcome == 'skipped' && steps.ref.outputs.name)) || '' }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/pristine.sh" "$P11CA_PY" "$GITHUB_ACTION_PATH/scripts/page.py"
+
     - name: Report (outputs, job summary, annotations)
       id: report
       if: always()
@@ -522,6 +567,8 @@ runs:
         P11CA_BASELINE: ${{ steps.baseline.outputs.baseline || steps.prepare.outputs.baseline }}
         P11CA_BASELINE_EXIT: ${{ steps.baseline.outputs.exit-code }}
         P11CA_BASELINE_SPEC: ${{ steps.prepare.outputs.baseline-spec }}
+        P11CA_SINCE: ${{ steps.prepare.outputs.since || steps.prepare.outputs.since-spec }}
+        P11CA_SINCE_NOTE: ${{ steps.since.outputs.found == 'false' && steps.since.outputs.description || '' }}
         P11CA_REFERENCE_NOTE: ${{ steps.ref.outputs.description }}
         P11CA_REFERENCE_DOWNLOAD: ${{ steps.refdl.outcome }}
         P11CA_REFERENCE_STATUS: ${{ steps.ref.outputs.status }}

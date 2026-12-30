@@ -1040,6 +1040,10 @@ class SummaryContext:
     profile_text: str = ""
     profile_differences: str = ""
     profile_exit: str = ""
+    #: The page that pkcs11-check made itself. Then this file only says what the action decided.
+    page: str = ""
+    since: str = ""
+    since_note: str = ""
 
 
 def _caught_lines(caught: tuple[int, int]) -> list[str]:
@@ -1210,13 +1214,76 @@ def _profile_lines(ctx: SummaryContext) -> list[str]:
     return out
 
 
+def _gate_lines(ctx: SummaryContext) -> list[str]:
+    """What the result of the job was compared with."""
+    out: list[str] = []
+    if ctx.missing_vectors:
+        out += [
+            "",
+            "**Vectors requested but not visible to the run:** " + ", ".join(ctx.missing_vectors),
+        ]
+    if ctx.baseline_spec and not ctx.baseline_path:
+        note = ctx.reference_note or "no reference"
+        out += ["", f"Not compared with {_code(ctx.baseline_spec)}: {note}"]
+    if ctx.since_note:
+        out += ["", f"No changes since {_code(ctx.since)} to show: {ctx.since_note}"]
+    if ctx.baseline_path:
+        verdict = {"0": "no regressions", "1": "regressions found", "": "comparison not run"}.get(
+            ctx.baseline_exit, "comparison invalid"
+        )
+        label = _code(ctx.baseline_path)
+        if ctx.baseline_spec:
+            label = f"{_code(ctx.baseline_spec)} ({ctx.reference_note})"
+        out += ["", f"Compared with {label}: **{verdict}**"]
+        if ctx.baseline_version and ctx.tool_version and ctx.baseline_version != ctx.tool_version:
+            out += [
+                "",
+                f"> The baseline is from pkcs11-check {ctx.baseline_version}, this run used "
+                f"{ctx.tool_version}: counts can change for reasons other than the provider, "
+                "so regressions do not gate. Pin `pkcs11-check-version` to compare like with like.",
+            ]
+    return out
+
+
+def _starter_lines(ctx: SummaryContext) -> list[str]:
+    """How to accept the failures of today."""
+    lines = []
+    if ctx.starter_file:
+        lines += [
+            "",
+            f"{_code(ctx.starter_file)} in the report has these failures in the format of the "
+            "input `known-failures`.",
+        ]
+    if ctx.unlistable:
+        lines += [
+            "",
+            f"{_tests(ctx.unlistable)} cannot be in such a file, because the test crashed or "
+            "failed in several ways. Use a `baseline` for them, or leave them out.",
+        ]
+    return lines
+
+
+def _page_lines(ctx: SummaryContext) -> list[str]:
+    """The page of pkcs11-check, after what only the action knows."""
+    out = _gate_lines(ctx)
+    changes = _change_lines(ctx) if ctx.since else []  # Else the page has them.
+    if changes:
+        out += _folded("The changed tests since the baseline", changes)
+    out += _known_lines(ctx) + _starter_lines(ctx)
+    lines = ctx.page.splitlines()
+    if lines and lines[0].startswith("## "):  # The title of the summary has the name already.
+        lines = lines[1:]
+    return [*out, "", *lines]
+
+
 def build_summary(ctx: SummaryContext) -> str:
     """Markdown for $GITHUB_STEP_SUMMARY."""
     status = "PASS" if ctx.verdict[0] == 0 else "FAIL"
     name = (ctx.call_name or _basename(ctx.module)).replace("\r", " ").replace("\n", " ")
     # Several calls in one job can test the same module.
     again = f" (call {ctx.call_number})" if ctx.call_number not in ("", "1") else ""
-    title = f"### pkcs11-check {status}: {_plain(name)}{again}"
+    level = "##" if ctx.page else "###"
+    title = f"{level} pkcs11-check {status}: {_plain(name)}{again}"
     out = [title + (f", {ctx.verdict[1]}" if ctx.verdict[1] else ""), ""]
     if ctx.crash_banner:
         out += [ctx.crash_banner, ""]
@@ -1236,7 +1303,7 @@ def build_summary(ctx: SummaryContext) -> str:
                 "Setup diagnosis (doctor), last 40 lines", [f"{fence}text", ctx.doctor_text, fence]
             )
             out.append("")
-    if ctx.incomplete:
+    if ctx.incomplete and not ctx.page:
         out += [
             "> **Run incomplete:** some evidence could not be verified or was lost; "
             "treat the counts as a lower bound.",
@@ -1257,32 +1324,13 @@ def build_summary(ctx: SummaryContext) -> str:
         f" · vectors: {ctx.vectors} · pkcs11-check {ctx.tool_version or '?'}",
         "",
     ]
+    if ctx.page:
+        return fit_summary("\n".join(out[:-1] + _page_lines(ctx)) + "\n")
     out += _count_table({**ctx.counts, **ctx.extra_counts})
     if ctx.counts.get("xfailed"):
         out += ["", _XFAILED_NOTE]
-    if ctx.missing_vectors:
-        out += [
-            "",
-            "**Vectors requested but not visible to the run:** " + ", ".join(ctx.missing_vectors),
-        ]
-    if ctx.baseline_spec and not ctx.baseline_path:
-        note = ctx.reference_note or "no reference"
-        out += ["", f"Not compared with {_code(ctx.baseline_spec)}: {note}"]
+    out += _gate_lines(ctx)
     if ctx.baseline_path:
-        verdict = {"0": "no regressions", "1": "regressions found", "": "comparison not run"}.get(
-            ctx.baseline_exit, "comparison invalid"
-        )
-        label = _code(ctx.baseline_path)
-        if ctx.baseline_spec:
-            label = f"{_code(ctx.baseline_spec)} ({ctx.reference_note})"
-        out += ["", f"Compared with {label}: **{verdict}**"]
-        if ctx.baseline_version and ctx.tool_version and ctx.baseline_version != ctx.tool_version:
-            out += [
-                "",
-                f"> The baseline is from pkcs11-check {ctx.baseline_version}, this run used "
-                f"{ctx.tool_version}: counts can change for reasons other than the provider, "
-                "so regressions do not gate. Pin `pkcs11-check-version` to compare like with like.",
-            ]
         out += _change_lines(ctx)
     out += _known_lines(ctx)
     if any(ctx.caught):
@@ -1305,18 +1353,7 @@ def build_summary(ctx: SummaryContext) -> str:
     if ctx.findings:
         lines = _finding_lines(ctx.findings, cap=100)
         total = f"All failed tests ({len(ctx.findings)})"
-        if ctx.starter_file:
-            lines += [
-                "",
-                f"{_code(ctx.starter_file)} in the report has these failures in the format of the "
-                "input `known-failures`.",
-            ]
-        if ctx.unlistable:
-            lines += [
-                "",
-                f"{_tests(ctx.unlistable)} cannot be in such a file, because the test crashed or "
-                "failed in several ways. Use a `baseline` for them, or leave them out.",
-            ]
+        lines += _starter_lines(ctx)
         folded = ctx.changes is not None or ctx.known is not None
         out += _folded(total, lines) if folded else ["", f"#### {total}", "", *lines]
     elif ctx.failing:
@@ -1642,6 +1679,9 @@ def _summarize(env: Mapping[str, str]) -> int:
         if mismatch
         else _read_text(report_dir / "profile-differences.txt"),
         profile_exit=profile_exit,
+        page=_read_text(report_dir / "page.md"),
+        since=env.get("P11CA_SINCE", ""),
+        since_note=env.get("P11CA_SINCE_NOTE", ""),
     )
 
     # The rollup sub-action reads this (R3.7): the policy verdict plus the

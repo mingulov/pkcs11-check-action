@@ -9,8 +9,16 @@ itself: the report of the **same check** from an earlier, trusted run.
 |---|---|
 | `branch` | Pull requests: the target branch. Other events: the default branch (on the default branch itself, its previous run) |
 | `branch:<name>` | That branch |
-| `release` | The newest published, non-draft, non-prerelease GitHub Release whose tag matches `v*` (never the tag being built); without releases, the highest matching tag |
-| `release:<glob>` | The same with your tag pattern, e.g. `release:engines-*` |
+| `release` | The release or tag with the highest version, with or without `v`, such as `v1.2.3` or `2.7.0`. Never a draft, a prerelease or the tag being built |
+| `release:<glob>` | The highest version among the tags of this form, e.g. `release:engines-*` |
+
+The page can show the changes since something else than the baseline. This fails only for what a pull
+request makes worse, and the page shows what is different from the last release:
+
+```yaml
+baseline: branch
+since: release
+```
 
 - **Same check.** Every call has an `identity` output: job id, OS, architecture, a hash of the
   module (workspace and temp paths hashed relative to their roots, so another checkout of
