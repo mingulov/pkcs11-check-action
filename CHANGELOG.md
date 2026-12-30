@@ -2,13 +2,25 @@
 
 ## Unreleased
 
-- **A page about your module:** pkcs11-check makes it, and the action shows it. The problems by cause,
-  the token with its flags and limits, each mechanism with its results, and what changed. It needs a
-  pkcs11-check after 0.5.0.
+## v1.3.0 (2026-12-30)
+
+**Before you update:** this version needs pkcs11-check 0.5.1 or later. With `@v1` you get it
+automatically. If your workflow pins `pkcs11-check-version: "0.5.0"`, the step stops with an error: set
+the pin to `0.5.1`, or stay with `mingulov/pkcs11-check-action@v1.2.0`.
+
+- **A page about your module:** pkcs11-check makes it, and the action shows it: the problems by cause,
+  the token with its flags and limits, each mechanism with its results, and what changed.
 - **`since`:** show the changes since the last release while `baseline` compares with the branch.
 - **`baseline: release`** takes the highest version, also from tags without `v` such as `2.7.0`, and no
-  longer the newest date.
+  longer the newest date. A branch such as `3.5.x` is compared with the last 3.5, not with 3.6.
+- **Any tag form and number of tags:** `release:openssl-*`, `release:NSS_*_RTM`. The warning names the release that has
+  no report.
+- **`since-name`** names an older report that you give as a path. The new example `compare-with-version.yml`
+  compares with one fixed version.
 - **Faster start:** a pinned `uv` installs pkcs11-check. Jobs with their own settings for pip keep pip.
+
+Some verdicts of pkcs11-check 0.5.1 changed, so look at your list of known failures. The files
+`profile.txt` and `profile-differences.txt` are gone from the report: the page has their content.
 
 ## v1.2.0 (2026-12-29)
 

@@ -29,7 +29,7 @@ the action omits its default slot and skips the separate doctor invocation.
 - uses: mingulov/pkcs11-check-action@v1
   with:
     module: /usr/lib/softhsm/libsofthsm2.so
-    pkcs11-check-version: "0.5.0"
+    pkcs11-check-version: "0.5.1"
     worker-config: workers.toml
     workers: "2"
     args: --isolation file
@@ -50,7 +50,7 @@ A plan needs all vectors, also for a smoke plan: run `pkcs11-check fetch-data al
     PKCS11_CHECK_DATA_DIR: ${{ github.workspace }}/corpus
   with:
     module: /usr/lib/softhsm/libsofthsm2.so
-    pkcs11-check-version: "0.5.0"
+    pkcs11-check-version: "0.5.1"
     marker: smoke
     worker-config: workers.toml
     workers: "2"

@@ -239,22 +239,6 @@ def test_an_end_from_outside_says_so():
     assert "memory" in report._crash_signal(unit)
 
 
-def test_summary_shows_the_profile(monkeypatch, tmp_path, write_run):
-    write_run(tmp_path, summary={"passed": 1, "total": 1})
-    lead = "Pairs of a mechanism and an operation: 5 measured, 4 right by an independent check"
-    (tmp_path / "profile.txt").write_text(
-        f"{lead}\nWrong: CKM_AES_CBC wrap\n\nThe whole\n" + "row\n" * 400, encoding="utf-8")
-    (tmp_path / "profile-differences.txt").write_text("CKM_AES_GCM is new\n", encoding="utf-8")
-    _, summary = _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="0")
-    assert report.main(["summarize"]) == 0
-    text = summary.read_text(encoding="utf-8")
-    assert "#### Behavior profile" in text
-    assert "Wrong: CKM_AES_CBC wrap" in text
-    assert "<summary>What changed since the baseline</summary>" in text
-    assert "CKM_AES_GCM is new" in text
-    assert "more lines, see the report" in text and text.count("\nrow") < 200
-
-
 @posix
 def test_prepare_known_failures(tmp_path):
     (tmp_path / "known.toml").write_text("version = 1\n", encoding="utf-8")
@@ -305,49 +289,24 @@ def test_run_sh_profile_argv(tmp_path):
 
 
 PROFILE_TOOL = """
-case "$*" in
-  *--differences*) echo "differences $*" ;;
-  *--summary*) echo "summary of all" ;;
-  *) mkdir -p "{rd}/profile"; echo x >"{rd}/profile/report.jsonl"
-     printf 'progress\\nPairs of a mechanism and an operation: 2 measured\\nWrong: X\\n'
-     echo 'Read all of it: pkcs11-check-report'; exit 1 ;;
-esac
+mkdir -p "{rd}/profile"; echo x >"{rd}/profile/report.jsonl"
+exit 1
 """
 
 
 @posix
-def test_profile_never_fails_and_is_compared(tmp_path):
-    rd, old = tmp_path / "rd", tmp_path / "old"
+def test_profile_never_fails(tmp_path):
+    rd, out = tmp_path / "rd", tmp_path / "out.txt"
     rd.mkdir()
-    (old / "profile").mkdir(parents=True)
-    (old / "profile" / "report.jsonl").write_text("x\n", encoding="utf-8")
-    tool = tool_script(tmp_path, PROFILE_TOOL.replace("{rd}", str(rd)))
-    reporter = tmp_path / "pkcs11-check-report"
-    reporter.write_bytes(open(tool, "rb").read())
-    reporter.chmod(0o755)
-    out = tmp_path / "out.txt"
     env = {
-        "P11CA_BIN": tool, "P11CA_MODULE": "m.so", "P11CA_SLOT": "0", "P11CA_PROFILE": "full",
+        "P11CA_BIN": tool_script(tmp_path, PROFILE_TOOL.replace("{rd}", str(rd))),
+        "P11CA_MODULE": "m.so", "P11CA_SLOT": "0", "P11CA_PROFILE": "full",
         "P11CA_REPORT_DIR": str(rd), "P11CA_LOG": str(tmp_path / "logs" / "profile.log"),
-        "P11CA_BASELINE": str(old / "results.json"), "GITHUB_OUTPUT": str(out),
+        "GITHUB_OUTPUT": str(out),
     }
     proc = sh("run.sh", "profile", env=env, cwd=tmp_path)
     assert proc.returncode == 0, proc.stderr
     assert "profile-exit-code=1" in out.read_text(encoding="utf-8")
-    assert sh("profile.sh", env=env).returncode == 0
-    text = (rd / "profile.txt").read_text(encoding="utf-8")
-    assert text == (
-        "Pairs of a mechanism and an operation: 2 measured\nWrong: X\n\nsummary of all\n"
-    )
-    differences = (rd / "profile-differences.txt").read_text(encoding="utf-8")
-    assert f"before={old}/profile/report.jsonl" in differences
-
-
-@posix
-def test_profile_without_a_measurement_writes_nothing(tmp_path):
-    env = {"P11CA_BIN": "/none", "P11CA_REPORT_DIR": str(tmp_path), "P11CA_LOG": "/none"}
-    assert sh("profile.sh", env=env).returncode == 0
-    assert not (tmp_path / "profile.txt").exists()
 
 
 def test_unclassified_failure_is_not_listable(monkeypatch, tmp_path, write_run):
@@ -355,7 +314,7 @@ def test_unclassified_failure_is_not_listable(monkeypatch, tmp_path, write_run):
     _, summary = _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1")
     assert report.main(["summarize"]) == 0
     assert not (tmp_path / "known-failures.toml").exists()
-    assert "1 test cannot be in such a file" in summary.read_text(encoding="utf-8")
+    assert "1 test cannot be in a `known-failures` file" in summary.read_text(encoding="utf-8")
 
 
 def _lost_tests(path, write_run, *, version="0.5.0", base_version="0.5.0", before="passed"):
@@ -474,19 +433,6 @@ def test_the_baseline_names_its_failures_without_a_report_jsonl(monkeypatch, tmp
     assert report.main(["policy"]) == 0
 
 
-def test_no_profile_changes_against_a_rejected_reference(monkeypatch, tmp_path, write_run):
-    write_run(tmp_path, summary={"passed": 1, "total": 1})
-    _, summary = _with_baseline(monkeypatch, tmp_path, write_run, "0")
-    monkeypatch.setenv("P11CA_BASELINE_SPEC", "branch")
-    for path, config in ((tmp_path / "base", "1"), (tmp_path, "2")):
-        (path / "identity.txt").write_text(f"identity=x\nconfig={config}\n", encoding="utf-8")
-    (tmp_path / "profile.txt").write_text("Pairs: 2 measured\n\nall\n", encoding="utf-8")
-    (tmp_path / "profile-differences.txt").write_text("CKM_X differs\n", encoding="utf-8")
-    assert report.main(["summarize"]) == 0
-    text = summary.read_text(encoding="utf-8")
-    assert "Pairs: 2 measured" in text and "CKM_X differs" not in text
-
-
 @pytest.mark.parametrize(("code", "missing"), [("2", True), ("", False)])
 def test_a_profile_that_was_not_measured_is_named(
     monkeypatch, tmp_path, write_run, capsys, code, missing
@@ -498,25 +444,6 @@ def test_a_profile_that_was_not_measured_is_named(
     text = summary.read_text(encoding="utf-8")
     assert ("The profile was not measured (exit 2)" in text) is missing
     assert ("::warning title=pkcs11-check profile::" in capsys.readouterr().out) is missing
-
-
-@posix
-def test_an_error_of_the_reporter_is_no_difference(tmp_path):
-    new, old, log = tmp_path / "rd", tmp_path / "old", tmp_path / "profile.log"
-    for folder in (new, old):
-        (folder / "profile").mkdir(parents=True)
-        (folder / "profile" / "report.jsonl").write_text("x\n", encoding="utf-8")
-    log.write_text("Pairs of a mechanism and an operation: 2\nRead all of it: x\n", "utf-8")
-    tool = tool_script(tmp_path, 'case "$*" in *--differences*) echo "Error: no"; exit 2 ;; esac')
-    reporter = tmp_path / "pkcs11-check-report"
-    reporter.write_bytes(Path(tool).read_bytes())
-    reporter.chmod(0o755)
-    env = {"P11CA_BIN": tool, "P11CA_REPORT_DIR": str(new), "P11CA_LOG": str(log),
-           "P11CA_BASELINE": str(old)}
-    proc = sh("profile.sh", env=env)
-    assert proc.returncode == 0
-    assert not (new / "profile-differences.txt").exists()
-    assert "::warning" in proc.stdout and "Error: no" in proc.stdout
 
 
 def test_a_missing_review_of_the_list_is_no_pass(monkeypatch, tmp_path, write_run):
@@ -565,13 +492,3 @@ def test_a_group_says_when_its_failures_differ(monkeypatch, tmp_path, write_run)
     text = summary.read_text(encoding="utf-8")
     assert "outcome 0 (and 2 more failures of this test)" in text
     assert "the same (×3)" in text
-
-
-def test_a_cut_comparison_says_so(monkeypatch, tmp_path, write_run):
-    _failed_run(tmp_path, write_run, A)
-    _, summary = _with_baseline(monkeypatch, tmp_path, write_run, "0")
-    (tmp_path / "baseline-compare.txt").write_text(
-        "".join(f"line {n}\n" for n in range(75)) + "RESULT: NO REGRESSIONS\n", encoding="utf-8")
-    assert report.main(["summarize"]) == 0
-    text = summary.read_text(encoding="utf-8")
-    assert "line 59\n… 16 more lines, see `baseline-compare.txt` in the report" in text

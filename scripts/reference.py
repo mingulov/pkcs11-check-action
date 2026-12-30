@@ -23,16 +23,18 @@ import urllib.request
 import zipfile
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, replace
-from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlencode, urlsplit
+
+import versions
 
 # Only these runs may serve as a reference: never pull requests (untrusted code wrote them).
 TRUSTED_EVENTS = frozenset({"push", "schedule", "workflow_dispatch"})
 # A tag's own runs: pushed by someone with write access, or a published release.
 TAG_EVENTS = frozenset({"push", "release", "workflow_dispatch"})
 MAX_RUNS = 3
+MAX_OLD_RELEASES = 2  # releases behind the first 100 that are read one by one
 MAX_ARTIFACT_PAGES = 5  # artifact-list pages per lookup, across all inspected runs
 MAX_LOOKUP_CALLS = 6  # real GETs per lookup; pagination stops once these are spent
 RATE_LIMIT_FLOOR = 100  # stop before the next call once Remaining drops below this
@@ -175,12 +177,16 @@ def parse_spec(value: str) -> tuple[str, str]:
     return "path", value
 
 
-def target_branch(event_name: str, base_ref: str, explicit: str, default_branch: str) -> str:
-    if explicit:
-        return explicit
-    if event_name.startswith("pull_request") and base_ref:
-        return base_ref
-    return default_branch
+def branch_of(env: Mapping[str, str]) -> str:
+    """The branch that the tested code is for: the target of a pull request or of a merge queue,
+    else the branch of the run. Nothing for a tag."""
+    event, name = env.get("GITHUB_EVENT_NAME", ""), env.get("GITHUB_REF_NAME", "")
+    if event.startswith("pull_request") and env.get("GITHUB_BASE_REF"):
+        return env["GITHUB_BASE_REF"]
+    if env.get("GITHUB_REF_TYPE") == "tag":
+        return ""
+    queue = re.fullmatch(r"gh-readonly-queue/(.+)/pr-\d+-[0-9a-f]+", name)
+    return queue[1] if queue else name
 
 
 def workflow_file(workflow_ref: str) -> str:
@@ -376,46 +382,53 @@ def asset_name(identity: str) -> str:
     return f"pkcs11-check-{identity}.zip"
 
 
-def _natural(text: str) -> tuple[tuple[int, int, str], ...]:
-    return tuple(
-        (0, int(t), "") if t.isdigit() else (1, 0, t) for t in re.findall(r"\d+|\D+", text)
-    )
+def all_tags(api: GitHubApi, repo: str) -> list[str]:
+    """Each tag of the project, with one call. The list of `/tags` has 100 on a page, and its order
+    is not that of the versions."""
+    listing = api.get_json(f"/repos/{repo}/git/matching-refs/tags/") or []
+    return [str(one.get("ref", "")).removeprefix("refs/tags/") for one in listing]
 
 
-def version_key(tag: str) -> tuple:
-    """Sort key for version-like tags: v0.10.0 > v0.9.10 > v0.9.1; v1.0.0 > v1.0.0-rc1."""
-    m = re.match(r"\D*(\d+(?:\.\d+)*)(.*)$", tag)
-    if not m:
-        return ((), 0, _natural(tag))
-    numbers = tuple(int(x) for x in m.group(1).split("."))
-    suffix = m.group(2)
-    return (numbers, 0 if suffix else 1, _natural(suffix))
+def choose_release(
+    api: GitHubApi, repo: str, pattern: str, current_tag: str, branch: str
+) -> tuple[dict | None, list[str]]:
+    """The release that `release` or `release:<glob>` means here, and the names of all tags."""
+    releases = list(api.get_json(f"/repos/{repo}/releases", {"per_page": "100"}) or [])
+    tags = all_tags(api, repo)
+    is_all = len(releases) < 100
+    listed = {str(one.get("tag_name", "")) for one in releases}
+    for _ in range(MAX_OLD_RELEASES):
+        chosen = versions.pick(releases, tags, pattern, current_tag, branch)
+        if chosen is None or is_all or chosen["tag_name"] in listed:
+            return chosen, tags
+        # An old release that is not in the list: only this shows its files, or that it is early.
+        tag = str(chosen["tag_name"])
+        try:
+            release = api.get_json(f"/repos/{repo}/releases/tags/{quote(tag, safe='')}")
+        except ApiError as exc:
+            if exc.status != 404:
+                raise
+            release = {"tag_name": tag}
+        listed.add(tag)
+        releases.append(release)
+    return versions.pick(releases, tags, pattern, current_tag, branch), tags
 
 
-# `v1.2.3`, `1.2.3` or `2.7`. Not `v1`, which often moves, and not `v1.0-rc1`.
-_VERSION_TAG = re.compile(r"[vV]?\d+(?:\.\d+)+")
-
-
-def pick_release(
-    releases: list[dict], tags: list[str], pattern: str, current_tag: str
-) -> dict | None:
-    """The release or tag with the highest version, because the newest one can be a repair of an
-    old version. Without a pattern only tags that are a plain version count. Drafts,
-    prereleases and the tag being built are never the reference."""
-
-    def wanted(tag: str) -> bool:
-        matches = fnmatchcase(tag, pattern) if pattern else _VERSION_TAG.fullmatch(tag)
-        return bool(matches) and tag != current_tag
-
-    found: dict[str, dict] = {tag: {"tag_name": tag} for tag in tags}
-    for release in releases:
-        tag = str(release.get("tag_name", ""))
-        if release.get("draft") or release.get("prerelease"):
-            found.pop(tag, None)
-        else:
-            found[tag] = release
-    names = [tag for tag in found if wanted(tag)]
-    return found[max(names, key=version_key)] if names else None
+def no_release(chosen: dict | None, tags: list[str], pattern: str) -> str:
+    """Why there is no report of an older release, so that a person can repair it."""
+    if chosen is not None:
+        return (
+            f"{chosen['tag_name']} is the release to compare with, and it has no report of this "
+            "check: see `attach` in docs/comparing.md"
+        )
+    if pattern:
+        return f"no older release or tag fits {pattern!r}"
+    if tags and not any(versions.is_plain(tag) for tag in tags):
+        return (
+            f"no tag is a plain version such as 1.2.3. If yours look like "
+            f"{max(tags, key=versions.key)!r}, write their form: `release:<glob>`"
+        )
+    return "no older release or tag with a version"
 
 
 def find_release_reference(
@@ -426,11 +439,9 @@ def find_release_reference(
     current_tag: str,
     match: Matcher,
     asset: str,
+    branch: str = "",
 ) -> Reference | None:
-    releases = api.get_json(f"/repos/{repo}/releases", {"per_page": "100"}) or []
-    listing = api.get_json(f"/repos/{repo}/tags", {"per_page": "100"}) or []
-    tags = [str(one.get("name", "")) for one in listing]
-    chosen = pick_release(releases, tags, pattern, current_tag)
+    chosen, _ = choose_release(api, repo, pattern, current_tag, branch)
     if chosen is None:
         return None
     tag = str(chosen["tag_name"])
@@ -691,15 +702,11 @@ def resolve(env: Mapping[str, str], fetch: Fetch) -> int:
     attestation_unverified = False
     try:
         if kind == "branch":
-            default = ""
-            if not argument and not (
-                env.get("GITHUB_EVENT_NAME", "").startswith("pull_request")
-                and env.get("GITHUB_BASE_REF")
-            ):
-                default = str(api.get_json(f"/repos/{repo}").get("default_branch", ""))
-            branch = target_branch(
-                env.get("GITHUB_EVENT_NAME", ""), env.get("GITHUB_BASE_REF", ""), argument, default
-            )
+            branch = argument or branch_of(env)
+            is_target = env.get("GITHUB_EVENT_NAME", "").startswith(("pull_request", "merge_group"))
+            # The branch of an older version is compared with itself, each other one with `main`.
+            if not (argument or is_target and branch or versions.branch_version(branch)):
+                branch = str(api.get_json(f"/repos/{repo}").get("default_branch", ""))
             where = f"branch {branch}"
             workflow = workflow_file(env.get("GITHUB_WORKFLOW_REF", ""))
             current = int(env.get("GITHUB_RUN_ID") or 0)
@@ -734,10 +741,13 @@ def resolve(env: Mapping[str, str], fetch: Fetch) -> int:
                 current_tag,
                 _matcher(env),
                 asset_name(env["P11CA_IDENTITY"]),
+                branch_of(env),
             )
-            named = f"matching {argument!r}" if argument else "with a version"
-            reason = f"the highest release or tag {named} has no report of this check"
             if ref is None:
+                # The answers of the first look are kept, so this asks for nothing new.
+                reason = no_release(
+                    *choose_release(api, repo, argument, current_tag, branch_of(env)), argument
+                )
                 status = "none-first-run"
             elif ref.source == "asset":
                 archive = Path(f"{path}.zip")

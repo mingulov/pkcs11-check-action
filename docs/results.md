@@ -36,7 +36,7 @@ The report directory holds `results.json` (summary, per-unit status, provenance)
 `report.jsonl` (one record per test phase), `quality.json` (skip reasons, data-quality
 warnings), `doctor.txt`, `verdict.json` (the policy verdict, for `rollup`),
 `baseline-compare.txt` and `.json` when a baseline is set, `page.md` (the page of the job summary), `known-failures.toml` (a file to start
-from, see below), `profile/` and `profile.txt` with `profile`, and `junit.xml` (see below).
+from, see below), `profile/` with `profile`, and `junit.xml` (see below).
 
 ```yaml
 - uses: mingulov/pkcs11-check-action@v1
@@ -87,10 +87,21 @@ The job summary starts with the verdict. Then comes a page that pkcs11-check mak
 - each mechanism with its sizes and results, post-quantum first
 - what was not tested, and why
 
-pkcs11-check 0.5.0 cannot make this page yet. With it, the summary is a shorter one of the action.
 When setup fails, the summary shows the last lines of `doctor`.
 
 ## When the step fails
+
+**To start, let it never fail.** Then everybody sees the results, and nobody is blocked:
+
+```yaml
+- uses: mingulov/pkcs11-check-action@v1
+  with:
+    module: ./build/libmymodule.so
+    fail-on-findings: "false"   # no test result fails the job, also no crash
+```
+
+Only a wrong set-up still fails, for example a module that does not load. To accept that too, give the
+step `continue-on-error: true`. Later, `baseline: branch` without `fail-on-findings` stops only what is new.
 
 | Situation | Step |
 |---|---|
@@ -201,5 +212,20 @@ Tests that crash or hang a provider can be excluded so the rest of the suite sti
     match: "(test_encrypt or test_sign or test_digest) and not (test_digest_init_null_mechanism or test_sign_flag_callable)"
 ```
 
-A **disabled-tests file** (`P11TEST_DISABLED_TESTS_FILE` in the `env` of the step, one node id per
-line) leaves out exact tests. Copy the node ids from the job summary.
+A **file of disabled tests** leaves out exact tests:
+
+```yaml
+- uses: mingulov/pkcs11-check-action@v1
+  env:
+    P11TEST_DISABLED_TESTS_FILE: ${{ github.workspace }}/ci/disabled-tests.txt
+  with:
+    module: ./build/libmymodule.so
+```
+
+```text
+# ci/disabled-tests.txt: one test in each line, as the job summary names it
+testcases/test_finalize_live_threads.py::TestUnloadAfterFinalize::test_unload_and_load_again
+```
+
+A name that fits no test gives a warning in the log. A disabled test does not run. To let a failing test
+run and only accept its failure, use [known failures](#known-failures).

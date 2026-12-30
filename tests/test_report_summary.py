@@ -24,12 +24,10 @@ def _ctx(**overrides) -> report.SummaryContext:
         marker="smoke",
         tool_version="0.3.2",
         failing=[("t::a", 1, "failed")],
-        skip_rows=[],
         doctor_failed=False,
         doctor_text="",
         baseline_path="",
         baseline_exit="",
-        baseline_text="",
         baseline_version=None,
         vectors="none",
         missing_vectors=[],
@@ -46,11 +44,6 @@ def test_summary_header_and_counts():
     assert "| 0 | 1 | 0 | 0 | 0 | 1 |" in text
     assert "pkcs11-check 0.3.2" in text
     assert "`t::a`" in text
-
-
-def test_summary_escapes_pipe_in_reason():
-    text = report.build_summary(_ctx(skip_rows=[(3, "cat", "a|b")]))
-    assert "a\\|b" in text
 
 
 def test_summary_strips_backticks_from_nodeids():
@@ -115,13 +108,6 @@ def test_summary_baseline_version_warning():
         _ctx(baseline_path="b.json", baseline_exit="0", baseline_version="0.3.1")
     )
     assert any("0.3.1" in line and "0.3.2" in line for line in text.splitlines())
-
-
-def test_summary_baseline_excerpt():
-    text = report.build_summary(
-        _ctx(baseline_path="b.json", baseline_exit="1", baseline_text="NEW FAILURE: t::z")
-    )
-    assert "NEW FAILURE: t::z" in text
 
 
 def test_summary_incomplete_banner():
@@ -1463,7 +1449,7 @@ def test_a_caught_crash_that_does_not_gate_is_loud(monkeypatch, tmp_path, write_
     _, summary = _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1", P11CA_FAIL_ON_FINDINGS="false")
     assert report.main(["summarize"]) == 0
     text = summary.read_text(encoding="utf-8")
-    assert "⚠ 3 crashes or timeouts" in text and "fail-on-findings is false" in text
+    assert "⚠ Crashes or timeouts: 3" in text and "fail-on-findings is false" in text
     assert "2 failed tests with a crash" in text and "1 failed test that hung" in text
     assert "::warning title=pkcs11-check crashed units::" in capsys.readouterr().out
 

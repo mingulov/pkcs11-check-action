@@ -39,7 +39,7 @@ jobs:
           marker: not (stress or fuzz or slow)      # the default, smoke, checks only the basics
           baseline: branch                          # fail only on regressions
           profile: full                             # also show what each mechanism does
-          pkcs11-check-version: "0.5.0"             # pinned: comparisons gate on one version
+          pkcs11-check-version: "0.5.1"             # pinned: comparisons gate on one version
 ```
 
 The run on `main` makes the report that pull requests are compared with (`baseline: branch`). For
@@ -75,23 +75,24 @@ is made every week.
 | PIN-less provider (NSS softoken) | [pinless-nss.yml](examples/pinless-nss.yml) |
 | Compare native x86-64 with IBM POWER under QEMU | [POWER demo](docs/ci.md#softhsm2-on-ibm-power) |
 | Linux, macOS and Windows | [multi-os.yml](examples/multi-os.yml) |
+| Show what changed since one fixed version, such as 1.0, that has no report yet | [compare-with-version.yml](examples/compare-with-version.yml) |
 | Compare two installed provider versions on one test runner | [provider-upgrade.yml](examples/provider-upgrade.yml) |
 | Post-quantum mechanisms (PKCS#11 3.2 PQC) | [pqc.yml](examples/pqc.yml) |
 
 ## Profiles
 
-`marker` selects the tests. The counts are for pkcs11-check 0.5.0 without `fetch-data`. Tests that
+`marker` selects the tests. The counts are for pkcs11-check 0.5.1 without `fetch-data`. Tests that
 depend on the mechanisms of the module, and those from the vectors, come on top.
 
 | Profile | Tests |
 |---|---|
-| `smoke` | 133: interface, slots and mechanism basics |
-| `pqc` | 253: ML-DSA, SLH-DSA, ML-KEM and stateful signatures |
+| `smoke` | 135: interface, slots, mechanism basics and unloading |
+| `pqc` | 766: ML-DSA, SLH-DSA, ML-KEM, stateful signatures, and the draft of PKCS#11 3.3 |
 | `v32` | 108: new functions and rules of PKCS#11 v3.2 |
 | `acvp` | 4 of ECDH. The NIST answers need `fetch-data: acvp` |
 | `destructive` | 76: change PINs or erase the token. They need `--destructive` in `args` and a throwaway token |
 
-`marker: ""` runs everything, 4,476 tests and those from the vectors of `fetch-data`. `match` narrows
+`marker: ""` runs everything, 5,375 tests and those from the vectors of `fetch-data`. `match` narrows
 any selection by test name. A profile selects tests for a job. It does not show that a module meets an
 OASIS PKCS #11 profile.
 
@@ -116,12 +117,13 @@ OASIS PKCS #11 profile.
 | `args` | `""` | Extra `pkcs11-check test` arguments, split on whitespace (no globbing, no quotes). `--interface X` / `-i X` is also passed to doctor. |
 | `baseline` | `""` | What to compare with; findings then mean *new* findings. A path to a previous `results.json` (or a directory holding one), or `branch`, `branch:<name>`, `release`, `release:<glob>`: see [comparing reports](docs/comparing.md). |
 | `since` | `""` | What the page shows the changes since, with the values of `baseline`. It never fails the step. `baseline: branch` with `since: release` stops new failures, and shows what is different from the last release. Empty: the same as `baseline`. |
+| `since-name` | `""` | What the page calls the older version when `since` or `baseline` is a path, such as `MyModule 1.0`. |
 | `fail-on-findings` | `auto` | `auto` (default): crashes, timeouts and lost evidence fail; findings fail only as regressions against a baseline. `true`: any finding fails. `false`: findings never fail. Setup and usage errors always fail. |
 | `known-failures` | `""` | Path to a TOML file with reviewed failures. A failed test that it does not name fails the step, one that it names does not: see [known failures](docs/results.md#known-failures). |
 | `profile` | `false` | `full`: also measure what the module does with each mechanism, and show it with the changes since the baseline. `quick`: only a small sample of them. It never fails the step. See [behavior profile](docs/results.md#behavior-profile). |
 | `upload-artifacts` | `true` | `true` or `false`. |
 | `artifact-name` | `""` | Empty: a name unique per job, matrix leg and invocation. |
-| `pkcs11-check-version` | `latest` | A PyPI version such as `0.5.0`, or `latest` for the newest `0.x` below `1.0`. Pin it for reproducible runs and when gating on a baseline. |
+| `pkcs11-check-version` | `latest` | A PyPI version such as `0.5.1`, or `latest` for the newest `0.x` below `1.0`. Pin it for reproducible runs and when gating on a baseline. |
 | `python` | `""` | Path to a Python 3.12+ interpreter for the tool venv. Empty picks one automatically. |
 | `cache` | `true` | Cache the tool venv across jobs when pip installs it. `uv`, the usual way, needs no cache. |
 
@@ -227,9 +229,9 @@ The public interface is the inputs, the outputs, the artifact names and the
 identity format. Removing or renaming any of them needs a major version;
 deprecations warn for at least one minor release. `v1` moves to each `v1.x.y`.
 
-- **Minimum pkcs11-check: 0.5.0.** An older version fails the install step with a clear error.
-  For 0.3.5, use `mingulov/pkcs11-check-action@v1.1.0`.
-- **`latest` means the newest 0.x below 1.0, never 1.0.** It installs `pkcs11-check>=0.5.0,<1.0`:
+- **Minimum pkcs11-check: 0.5.1.** An older version fails the install step with a clear error.
+  For 0.5.0, use `mingulov/pkcs11-check-action@v1.2.0`, and `@v1.1.0` for 0.3.5.
+- **`latest` means the newest 0.x below 1.0, never 1.0.** It installs `pkcs11-check>=0.5.1,<1.0`:
   a new tool major can need an action change first, so it stays an explicit opt-in (pin
   `pkcs11-check-version: "1.0.0"`) instead of a surprise. An explicit pin above the cap is
   always allowed.

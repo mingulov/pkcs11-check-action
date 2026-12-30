@@ -467,13 +467,13 @@ def fake_install(tmp_path: Path, version: str, spec: str = "latest",
 def test_install_rejects_tool_below_minimum(tmp_path):
     proc, _, _ = fake_install(tmp_path, "0.3.1")
     assert proc.returncode == 2
-    assert "older than the minimum supported 0.5.0" in proc.stdout
+    assert "older than the minimum supported 0.5.1" in proc.stdout
 
 
-# "0.5.0rc1": a pre-release of the floor compares equal under version_lt
+# "0.5.1rc1": a pre-release of the floor compares equal under version_lt
 # (leading numeric fields only) and is accepted by design.
 @pytest.mark.parametrize(
-    "version", ["0.5.0", "0.5.0rc1", "0.5.0+main.abc1234", "0.10.0", "1.0"]
+    "version", ["0.5.1", "0.5.1rc1", "0.5.1+main.abc1234", "0.10.0", "1.0"]
 )
 def test_install_accepts_minimum_and_local_versions(tmp_path, version):
     proc, outputs, _ = fake_install(tmp_path, version)
@@ -482,7 +482,7 @@ def test_install_accepts_minimum_and_local_versions(tmp_path, version):
 
 
 def test_install_passes_pip_env_through(tmp_path):
-    _, _, log = fake_install(tmp_path, "0.5.0", PIP_FIND_LINKS="/w/dist",
+    _, _, log = fake_install(tmp_path, "0.5.1", PIP_FIND_LINKS="/w/dist",
                              PIP_INDEX_URL="https://mirror/simple")
     assert "pip-env: PIP_FIND_LINKS=/w/dist PIP_INDEX_URL=https://mirror/simple" in log
 
@@ -506,27 +506,27 @@ def fake_uv(tmp_path: Path) -> str:
 
 def test_uv_installs_without_pip(tmp_path):
     proc, outputs, log = fake_install(
-        tmp_path, "0.5.0", spec="0.5.0", P11CA_UV=fake_uv(tmp_path))
+        tmp_path, "0.5.1", spec="0.5.1", P11CA_UV=fake_uv(tmp_path))
     assert proc.returncode == 0, proc.stdout + proc.stderr
     venv = tmp_path / "rt" / "p11ca-venv" / "testkey123"
     made, installed = [line for line in log.splitlines() if line.startswith("uv: ")]
     assert made.startswith(f"uv: venv --quiet --python {tmp_path / 'fakepy'} {venv} ")
-    assert f"pip install --python {venv}/bin/python pkcs11-check==0.5.0 " in installed
+    assert f"pip install --python {venv}/bin/python pkcs11-check==0.5.1 " in installed
     assert f"CACHE={tmp_path / 'rt'}/p11ca-uv/cache CONFIG=1" in installed
     assert "pip-env:" not in log and "-m venv" not in log
     assert "reused=false" in outputs
     proc, outputs, _ = fake_install(
-        tmp_path, "0.5.0", spec="0.5.0", P11CA_UV=fake_uv(tmp_path))
+        tmp_path, "0.5.1", spec="0.5.1", P11CA_UV=fake_uv(tmp_path))
     assert "reused=true" in outputs
 
 
 def test_pip_installs_when_uv_cannot(tmp_path):
     proc, outputs, log = fake_install(
-        tmp_path, "0.5.0", spec="0.5.0", P11CA_UV=fake_uv(tmp_path), FAKE_UV_EXIT="1")
+        tmp_path, "0.5.1", spec="0.5.1", P11CA_UV=fake_uv(tmp_path), FAKE_UV_EXIT="1")
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "uv could not install it, so pip tries" in proc.stdout
     assert log.count("pip-env:") == 1
-    assert "tool-version=0.5.0" in outputs
+    assert "tool-version=0.5.1" in outputs
 
 
 def plan(tmp_path: Path, **env: str):
@@ -539,7 +539,7 @@ def plan(tmp_path: Path, **env: str):
     values = {
         "GITHUB_OUTPUT": str(out), "RUNNER_TEMP": str(tmp_path / "rt"),
         "RUNNER_OS": "Linux", "RUNNER_ARCH": "X64", "P11CA_PY": sys.executable,
-        "P11CA_VERSION": "0.5.0", "P11CA_UV_URL": f"file://{tmp_path / 'uv.tar.gz'}",
+        "P11CA_VERSION": "0.5.1", "P11CA_UV_URL": f"file://{tmp_path / 'uv.tar.gz'}",
         "P11CA_UV_SHA": digest, "P11CA_MUSL_GLOB": str(tmp_path / "no-loader-*"),
         "PIP_CONFIG_FILE": os.devnull,
     }
@@ -553,7 +553,7 @@ def test_the_plan_with_uv_asks_pip_nothing(tmp_path):
     proc, outputs = plan(tmp_path)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert outputs["uv"] == f"{tmp_path}/rt/p11ca-uv/fake-uv-dist/uv"
-    assert outputs["expected-version"] == "0.5.0"
+    assert outputs["expected-version"] == "0.5.1"
     assert outputs["cache-key"].startswith("p11ca-tool-linux-x64-py3.")
     # A second call in the job takes the same uv, without its archive.
     (tmp_path / "rt" / "p11ca-uv" / "uv-x86_64-unknown-linux-gnu.tar.gz").unlink()
@@ -573,7 +573,7 @@ def test_the_plan_with_uv_asks_pip_nothing(tmp_path):
 )
 def test_the_plan_without_uv_leaves_it_to_pip(tmp_path, env, why):
     # The version is one that pip cannot find, so its dry run ends at once.
-    given = {"P11CA_VERSION": "0.5.0.dev0", "PIP_RETRIES": "0"}
+    given = {"P11CA_VERSION": "0.5.1.dev0", "PIP_RETRIES": "0"}
     proc, outputs = plan(tmp_path, **given | env)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert why in proc.stdout
@@ -581,12 +581,12 @@ def test_the_plan_without_uv_leaves_it_to_pip(tmp_path, env, why):
 
 
 def test_install_reuses_valid_venv(tmp_path):
-    proc, _, _ = fake_install(tmp_path, "0.5.0", spec="0.5.0")
+    proc, _, _ = fake_install(tmp_path, "0.5.1", spec="0.5.1")
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "install: installed 0.5.0" in proc.stdout.splitlines()
-    proc, outputs, log = fake_install(tmp_path, "0.5.0", spec="0.5.0")
+    assert "install: installed 0.5.1" in proc.stdout.splitlines()
+    proc, outputs, log = fake_install(tmp_path, "0.5.1", spec="0.5.1")
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "install: reused 0.5.0" in proc.stdout.splitlines()
+    assert "install: reused 0.5.1" in proc.stdout.splitlines()
     # The fake pip ran once (first call); the second call reused without it.
     assert log.count("pip-env:") == 1
     assert log.count("argv: -I -m venv ") == 1
@@ -595,23 +595,23 @@ def test_install_reuses_valid_venv(tmp_path):
     assert f"venv={venv}" in outputs
     assert "cache-key=testkey123" in outputs
     assert "reused=true" in outputs
-    assert "tool-version=0.5.0" in outputs
+    assert "tool-version=0.5.1" in outputs
 
 
 @pytest.mark.parametrize("breakage", ["missing", "not-executable", "version-mismatch"])
 def test_install_rebuilds_broken_venv(tmp_path, breakage):
-    proc, _, _ = fake_install(tmp_path, "0.5.0", spec="0.5.0")
+    proc, _, _ = fake_install(tmp_path, "0.5.1", spec="0.5.1")
     assert proc.returncode == 0, proc.stdout + proc.stderr
     venv = tmp_path / "rt" / "p11ca-venv" / "testkey123"
     interp = venv / "bin" / "python"
-    installed = "0.5.0"
+    installed = "0.5.1"
     if breakage == "missing":
         interp.unlink()
     elif breakage == "not-executable":
         interp.chmod(0o644)
     else:
-        installed = "0.5.1"  # the venv now reports a version the pin did not ask for
-    proc, outputs, log = fake_install(tmp_path, installed, spec="0.5.0")
+        installed = "0.5.2"  # the venv now reports a version the pin did not ask for
+    proc, outputs, log = fake_install(tmp_path, installed, spec="0.5.1")
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert f"install: installed {installed}" in proc.stdout.splitlines()
     assert "reused=false" in outputs
@@ -624,7 +624,7 @@ def test_install_rebuilds_relocated_venv(tmp_path, breakage):
     """A venv whose interpreter is fine but whose entry point is broken (a
     cache restored where RUNNER_TEMP differs: absolute shebang points at a
     dead prefix) must rebuild, not reuse."""
-    proc, _, _ = fake_install(tmp_path, "0.5.0", spec="0.5.0")
+    proc, _, _ = fake_install(tmp_path, "0.5.1", spec="0.5.1")
     assert proc.returncode == 0, proc.stdout + proc.stderr
     tool = tmp_path / "rt" / "p11ca-venv" / "testkey123" / "bin" / "pkcs11-check"
     if breakage == "bad-shebang":
@@ -635,11 +635,11 @@ def test_install_rebuilds_relocated_venv(tmp_path, breakage):
         tool.write_text("#!/bin/sh\necho 'tool is broken' >&2\nexit 3\n",
                         encoding="utf-8")
     tool.chmod(0o755)
-    proc, outputs, log = fake_install(tmp_path, "0.5.0", spec="0.5.0")
+    proc, outputs, log = fake_install(tmp_path, "0.5.1", spec="0.5.1")
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "install: installed 0.5.0" in proc.stdout.splitlines()
+    assert "install: installed 0.5.1" in proc.stdout.splitlines()
     assert "reused=false" in outputs
-    assert "tool-version=0.5.0" in outputs
+    assert "tool-version=0.5.1" in outputs
     assert log.count("pip-env:") == 2
 
 
@@ -647,13 +647,13 @@ def test_install_reuses_latest_fallback_above_min(tmp_path):
     """Latest-under-fallback (empty expectation): a restored venv at or above
     the floor reuses instead of throwing the daily cache away."""
     proc, _, _ = fake_install(
-        tmp_path, "0.5.0", spec="latest", P11CA_EXPECTED_VERSION="")
+        tmp_path, "0.5.1", spec="latest", P11CA_EXPECTED_VERSION="")
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "install: installed 0.5.0" in proc.stdout.splitlines()
+    assert "install: installed 0.5.1" in proc.stdout.splitlines()
     proc, outputs, log = fake_install(
-        tmp_path, "0.5.0", spec="latest", P11CA_EXPECTED_VERSION="")
+        tmp_path, "0.5.1", spec="latest", P11CA_EXPECTED_VERSION="")
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "install: reused 0.5.0" in proc.stdout.splitlines()
+    assert "install: reused 0.5.1" in proc.stdout.splitlines()
     assert "reused=true" in outputs
     assert log.count("pip-env:") == 1
 
@@ -662,7 +662,7 @@ def test_install_rebuilds_latest_fallback_below_min(tmp_path):
     """Latest-under-fallback (empty expectation): a restored venv below the
     floor rebuilds; the fresh install then reports its own version."""
     proc, _, _ = fake_install(
-        tmp_path, "0.5.0", spec="latest", P11CA_EXPECTED_VERSION="")
+        tmp_path, "0.5.1", spec="latest", P11CA_EXPECTED_VERSION="")
     assert proc.returncode == 0, proc.stdout + proc.stderr
     interp = tmp_path / "rt" / "p11ca-venv" / "testkey123" / "bin" / "python"
     interp.write_text(
@@ -674,11 +674,11 @@ def test_install_rebuilds_latest_fallback_below_min(tmp_path):
     )
     interp.chmod(0o755)
     proc, outputs, log = fake_install(
-        tmp_path, "0.5.0", spec="latest", P11CA_EXPECTED_VERSION="")
+        tmp_path, "0.5.1", spec="latest", P11CA_EXPECTED_VERSION="")
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "install: installed 0.5.0" in proc.stdout.splitlines()
+    assert "install: installed 0.5.1" in proc.stdout.splitlines()
     assert "reused=false" in outputs
-    assert "tool-version=0.5.0" in outputs
+    assert "tool-version=0.5.1" in outputs
     assert log.count("pip-env:") == 2
 
 
@@ -686,10 +686,10 @@ def test_install_rebuilds_latest_fallback_below_min(tmp_path):
 def test_install_latest_spec_is_capped(tmp_path, spec):
     """`latest` installs the newest release from the floor below the next
     major — never 1.0, which users opt into with an explicit pin."""
-    proc, _, log = fake_install(tmp_path, "0.5.0", spec=spec)
+    proc, _, log = fake_install(tmp_path, "0.5.1", spec=spec)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     (pip_line,) = [line for line in log.splitlines() if " -m pip install " in line]
-    assert pip_line.endswith("pkcs11-check>=0.5.0,<1.0")
+    assert pip_line.endswith("pkcs11-check>=0.5.1,<1.0")
 
 
 @pytest.mark.parametrize("spec", ["0.3.5", "latest"])
@@ -697,24 +697,24 @@ def test_install_rejects_0_3_5_and_says_what_to_do(tmp_path, spec):
     proc, _, _ = fake_install(tmp_path, "0.3.5", spec=spec)
     assert proc.returncode == 2
     (error,) = [line for line in proc.stdout.splitlines() if line.startswith("::error::")]
-    assert "0.3.5 is older than the minimum supported 0.5.0" in error
+    assert "0.3.5 is older than the minimum supported 0.5.1" in error
     assert "pkcs11-check-version" in error and "mingulov/pkcs11-check-action@v1.1.0" in error
 
 
 def test_install_rejects_below_floor_pin_twice_without_reuse(tmp_path):
     proc, _, _ = fake_install(tmp_path, "0.4.1", spec="0.4.1")
     assert proc.returncode == 2
-    assert "older than the minimum supported 0.5.0" in proc.stdout
+    assert "older than the minimum supported 0.5.1" in proc.stdout
     proc, _, _ = fake_install(tmp_path, "0.4.1", spec="0.4.1")
     assert proc.returncode == 2
-    assert "older than the minimum supported 0.5.0" in proc.stdout
+    assert "older than the minimum supported 0.5.1" in proc.stdout
     assert "install: reused" not in proc.stdout
 
 
 def test_install_rejects_below_floor_pin_without_pip(tmp_path):
     proc, _, log = fake_install(tmp_path, "0.4.1", spec="0.4.1")
     assert proc.returncode == 2
-    assert "older than the minimum supported 0.5.0" in proc.stdout
+    assert "older than the minimum supported 0.5.1" in proc.stdout
     assert "pip-env:" not in log
 
 
@@ -728,15 +728,15 @@ def test_install_rejects_below_floor_pin_with_live_venv(tmp_path):
     assert pip_calls == 1
     proc, _, log = fake_install(tmp_path, "0.4.1", spec="0.4.1")
     assert proc.returncode == 2
-    assert "older than the minimum supported 0.5.0" in proc.stdout
+    assert "older than the minimum supported 0.5.1" in proc.stdout
     assert "install: reused" not in proc.stdout
     assert log.count("pip-env:") == pip_calls
 
 
 def test_install_accepts_prerelease_of_floor_pin(tmp_path):
-    proc, outputs, _ = fake_install(tmp_path, "0.5.0rc1", spec="0.5.0rc1")
+    proc, outputs, _ = fake_install(tmp_path, "0.5.1rc1", spec="0.5.1rc1")
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "tool-version=0.5.0rc1" in outputs
+    assert "tool-version=0.5.1rc1" in outputs
 
 
 def test_install_explicit_version_above_cap_allowed(tmp_path):
@@ -1050,9 +1050,9 @@ def test_run_sh_empty_signal_without_log_is_silent(tmp_path):
 
 def test_install_sh_tees_and_keeps_exit_code(tmp_path):
     log = tmp_path / "logs" / "install.log"
-    proc, _, _ = fake_install(tmp_path, "0.5.0", P11CA_LOG=str(log))
+    proc, _, _ = fake_install(tmp_path, "0.5.1", P11CA_LOG=str(log))
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "pkcs11-check 0.5.0" in log.read_text(encoding="utf-8")
+    assert "pkcs11-check 0.5.1" in log.read_text(encoding="utf-8")
 
     bad = tmp_path / "bad"
     bad.mkdir()
@@ -1065,7 +1065,7 @@ def test_install_sh_tees_and_keeps_exit_code(tmp_path):
     broken = tmp_path / "broken"
     broken.mkdir()
     broken_log = broken / "install.log"
-    proc, _, _ = fake_install(broken, "0.5.0", P11CA_LOG=str(broken_log),
+    proc, _, _ = fake_install(broken, "0.5.1", P11CA_LOG=str(broken_log),
                               FAKE_TOOL_FAIL="1")
     assert proc.returncode == 5
     assert "tool is broken" in broken_log.read_text(encoding="utf-8")

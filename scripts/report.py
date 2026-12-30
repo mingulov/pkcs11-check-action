@@ -13,7 +13,7 @@ import os
 import re
 import sys
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import findings
@@ -203,28 +203,6 @@ def escape_annotation(text: str) -> str:
 def escape_cell(text: str) -> str:
     """Make text safe inside a markdown table cell."""
     return text.replace("|", "\\|").replace("\r", " ").replace("\n", " ")
-
-
-def read_quality(quality_path: Path) -> list[tuple[int, str, str]]:
-    """The most frequent reasons for a skip: count, category, reason."""
-    doc = _read_json(quality_path)
-    buckets = doc.get("framework_skip_candidates") if isinstance(doc, dict) else None
-    rows: list[tuple[int, str, str]] = []
-    for bucket in buckets if isinstance(buckets, list) else []:
-        if len(rows) == 10:
-            break
-        if not isinstance(bucket, dict):
-            continue
-        count = bucket.get("count", 0)
-        if not isinstance(count, int) or isinstance(count, bool):
-            count = 0
-        reason = str(bucket.get("reason", "?"))
-        reason = reason if len(reason) <= 160 else reason[:159].rstrip() + "…"
-        rows.append((count, str(bucket.get("category", "?")), reason))
-    return rows
-
-
-# --- baseline and provenance helpers -------------------------------------------------
 
 
 def resolve_results_path(path: Path) -> Path:
@@ -990,8 +968,6 @@ def read_changes(path: Path) -> Changes | None:
 
 
 _FAILING_ANNOTATION_CAP = 10
-_EXCERPT_LINES = 60
-_PROFILE_LINES = 150
 _COMPARE_DETAILS_CAP_BYTES = 512 * 1024
 # GitHub refuses the whole summary of a step above 1 MiB.
 _SUMMARY_CAP_BYTES = 1000 * 1000
@@ -1008,12 +984,10 @@ class SummaryContext:
     marker: str
     tool_version: str
     failing: list[tuple[str, int, str]]
-    skip_rows: list[tuple[int, str, str]]
     doctor_failed: bool
     doctor_text: str
     baseline_path: str
     baseline_exit: str
-    baseline_text: str
     baseline_version: str | None
     vectors: str
     missing_vectors: list[str]
@@ -1037,10 +1011,9 @@ class SummaryContext:
     known: Known | None = None
     starter_file: str = ""
     unlistable: int = 0
-    profile_text: str = ""
-    profile_differences: str = ""
-    profile_exit: str = ""
-    #: The page that pkcs11-check made itself. Then this file only says what the action decided.
+    #: Why there is no profile, if one was asked for.
+    profile_note: str = ""
+    #: The page that pkcs11-check made. Without results, or when that fails, there is none.
     page: str = ""
     since: str = ""
     since_note: str = ""
@@ -1188,32 +1161,6 @@ def _profile_missing(code: str) -> str:
     )
 
 
-def _profile_lines(ctx: SummaryContext) -> list[str]:
-    """What the module does with each mechanism, and what changed since the baseline."""
-    if not ctx.profile_text:
-        if not ctx.profile_exit:
-            return []
-        return ["", "#### Behavior profile", "", _profile_missing(ctx.profile_exit)]
-    result, _, rest = ctx.profile_text.partition("\n\n")
-    lead, _, wrong = result.strip().partition("\n")
-    out = ["", "#### Behavior profile", "", _plain(lead) or "The profile has no result."]
-    fence = _fence_for(ctx.profile_text + ctx.profile_differences)
-    if wrong.strip():
-        out += ["", f"{fence}text", wrong, fence]
-    for title, text in (
-        ("What changed since the baseline", ctx.profile_differences),
-        ("The whole profile", rest),
-    ):
-        lines = text.strip("\n").splitlines()
-        if not lines:
-            continue
-        shown = [line[:240] for line in lines[:_PROFILE_LINES]]
-        if len(lines) > _PROFILE_LINES:
-            shown.append(f"… {len(lines) - _PROFILE_LINES} more lines, see the report")
-        out += _folded(title, [f"{fence}text", *shown, fence])
-    return out
-
-
 def _gate_lines(ctx: SummaryContext) -> list[str]:
     """What the result of the job was compared with."""
     out: list[str] = []
@@ -1222,6 +1169,8 @@ def _gate_lines(ctx: SummaryContext) -> list[str]:
             "",
             "**Vectors requested but not visible to the run:** " + ", ".join(ctx.missing_vectors),
         ]
+    if ctx.profile_note:
+        out += ["", ctx.profile_note]
     if ctx.baseline_spec and not ctx.baseline_path:
         note = ctx.reference_note or "no reference"
         out += ["", f"Not compared with {_code(ctx.baseline_spec)}: {note}"]
@@ -1257,8 +1206,8 @@ def _starter_lines(ctx: SummaryContext) -> list[str]:
     if ctx.unlistable:
         lines += [
             "",
-            f"{_tests(ctx.unlistable)} cannot be in such a file, because the test crashed or "
-            "failed in several ways. Use a `baseline` for them, or leave them out.",
+            f"{_tests(ctx.unlistable)} cannot be in a `known-failures` file, because the test "
+            "crashed or failed in several ways. Use a `baseline`, or leave such a test out.",
         ]
     return lines
 
@@ -1266,7 +1215,11 @@ def _starter_lines(ctx: SummaryContext) -> list[str]:
 def _page_lines(ctx: SummaryContext) -> list[str]:
     """The page of pkcs11-check, after what only the action knows."""
     out = _gate_lines(ctx)
-    changes = _change_lines(ctx) if ctx.since else []  # Else the page has them.
+    if not ctx.since and ctx.changes:
+        # The page has the changes since the baseline. But a passed test that is skipped or gone
+        # is not worse there, and for the gate it is.
+        ctx = replace(ctx, changes=replace(ctx.changes, failing=[], crashing=[], fixed=[]))
+    changes = _change_lines(ctx)
     if changes:
         out += _folded("The changed tests since the baseline", changes)
     out += _known_lines(ctx) + _starter_lines(ctx)
@@ -1363,23 +1316,6 @@ def build_summary(ctx: SummaryContext) -> str:
         if len(ctx.failing) > _FAILING_SUMMARY_CAP:
             extra = len(ctx.failing) - _FAILING_SUMMARY_CAP
             out.append(f"- … and {extra} more functions")
-    out += _profile_lines(ctx)
-    if ctx.baseline_path and ctx.baseline_text:
-        lines = ctx.baseline_text.splitlines()
-        if len(lines) > _EXCERPT_LINES:
-            left = len(lines) - _EXCERPT_LINES
-            lines[_EXCERPT_LINES:] = [
-                f"… {left} more lines, see `baseline-compare.txt` in the report"
-            ]
-        excerpt = "\n".join(lines)
-        fence = _fence_for(excerpt)
-        out += _folded("The whole comparison", [f"{fence}text", excerpt, fence])
-    if ctx.skip_rows:
-        out += _folded(
-            "Why tests were skipped, most frequent first",
-            ["| tests | reason |", "|---|---|"]
-            + [f"| {count} | {escape_cell(reason)} |" for count, _, reason in ctx.skip_rows],
-        )
     return fit_summary("\n".join(out) + "\n")
 
 
@@ -1582,7 +1518,6 @@ def _summarize(env: Mapping[str, str]) -> int:
     ))
     groups = failing_groups(report_dir / "report.jsonl", results, limit=None)
     known = read_known(results, bool(env.get("P11CA_KNOWN_FAILURES")))
-    skip_rows = read_quality(report_dir / "quality.json")
     found = findings.read_findings(_iter_records(report_dir / "report.jsonl"), normalize_target)
     baseline = env.get("P11CA_BASELINE", "")
     changes = read_changes(report_dir / "baseline-compare.json") if baseline else None
@@ -1615,19 +1550,15 @@ def _summarize(env: Mapping[str, str]) -> int:
             f"⚠ {len(crash_details)} crashed/timed-out units — not gating because {crash_reason}"
         )
     elif crash_reason and any(caught):
-        crash_banner = f"⚠ {sum(caught)} crashes or timeouts — not gating because {crash_reason}"
+        crash_banner = f"⚠ Crashes or timeouts: {sum(caught)} — not gating because {crash_reason}"
     regressions = {"1": "true", "0": "false"}.get(baseline_exit, "") if baseline else ""
     requested = env.get("P11CA_FETCH_DATA", "").replace(",", " ").split()
     vectors = env.get("P11CA_VECTORS") or "none"
-    try:
-        baseline_text = (report_dir / "baseline-compare.txt").read_text(
-            encoding="utf-8", errors="replace"
-        )
-    except OSError:
-        baseline_text = ""
     profile_exit = env.get("P11CA_PROFILE_EXIT", "").strip()
-    if profile_exit and not (report_dir / "profile.txt").exists():
-        _annotate("warning", "pkcs11-check profile", _profile_missing(profile_exit))
+    profile_note = ""
+    if profile_exit and not (report_dir / "profile" / "report.jsonl").exists():
+        profile_note = _profile_missing(profile_exit)
+        _annotate("warning", "pkcs11-check profile", profile_note)
     failed = failed_phase(env)
     failed_tail = log_tail(_logs_dir(env) / _PHASE_LOGS[failed]) if failed else ""
     starter_file, unlistable = _write_starter_file(report_dir, found, known)
@@ -1642,12 +1573,10 @@ def _summarize(env: Mapping[str, str]) -> int:
         match=env.get("P11CA_MATCH", ""),
         tool_version=tool_version_of(results) or env.get("P11CA_TOOL_VERSION", ""),
         failing=groups,
-        skip_rows=skip_rows,
         doctor_failed=env.get("P11CA_DOCTOR_OUTCOME") == "failure",
         doctor_text=doctor_tail(report_dir / "doctor.txt"),
         baseline_path=baseline,
         baseline_exit=baseline_exit,
-        baseline_text=baseline_text,
         baseline_version=tool_version_of(resolve_results_path(Path(baseline)))
         if baseline
         else None,
@@ -1674,11 +1603,7 @@ def _summarize(env: Mapping[str, str]) -> int:
         known=known,
         starter_file=starter_file,
         unlistable=unlistable,
-        profile_text=_read_text(report_dir / "profile.txt"),
-        profile_differences=""
-        if mismatch
-        else _read_text(report_dir / "profile-differences.txt"),
-        profile_exit=profile_exit,
+        profile_note=profile_note,
         page=_read_text(report_dir / "page.md"),
         since=env.get("P11CA_SINCE", ""),
         since_note=env.get("P11CA_SINCE_NOTE", ""),

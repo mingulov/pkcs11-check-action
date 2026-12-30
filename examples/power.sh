@@ -3,7 +3,7 @@
 # bash examples/power.sh ./power-report
 set -euo pipefail
 
-version=0.5.0
+version=0.5.1
 match='test_interop.py and (test_rsa_pss_sign_p11_verify_crypto or test_ecdsa_sign_p11_verify_crypto or test_aes_gcm_encrypt_p11_decrypt_crypto or test_hmac_sha256_interop)'
 if [ "${1-}" = --selection ]; then
   printf 'version=%s\nmatch=%s\n' "$version" "$match"

@@ -14,7 +14,6 @@ on:
     paths:
       - .github/workflows/behavior-profile.yml
       - scripts/page.py
-      - scripts/profile.sh
       - scripts/report.py
 
 concurrency:
@@ -87,6 +86,7 @@ jobs:
           profile: full
           cache: false # code of another project ran here: save nothing that other jobs use
           baseline: ${{ steps.release.outputs.report-dir }}
+          since-name: ${{ env.RELEASE }}
           fail-on-findings: false
           artifact-name: softhsm2-main
 
@@ -94,13 +94,9 @@ jobs:
         env:
           REPORT: ${{ steps.main.outputs.report-dir }}
         run: |
-          if [ -f "$REPORT/page.md" ]; then
-            grep '^### Since ' "$REPORT/page.md"
-            grep '^### Mechanisms' "$REPORT/page.md"
-          else # pkcs11-check 0.5.0 makes no page
-            grep '^Pairs of a mechanism' "$REPORT/profile.txt"
-            grep '^Behavior differences' "$REPORT/profile-differences.txt"
-          fi
+          grep -F "### Since $RELEASE" "$REPORT/page.md"
+          grep '^### Mechanisms' "$REPORT/page.md"
+          test -s "$REPORT/profile/report.jsonl"
 
   scheduled-failure:
     # On a scheduled failure, open or update the one tracking issue with the run URL.

@@ -10,9 +10,10 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 import reference
-from reference import GitHubApi, Matcher, parse_spec, target_branch
+from reference import GitHubApi, Matcher, parse_spec
 
 REPO = "o/r"
+TAGS = f"/repos/{REPO}/git/matching-refs/tags/"
 IDENT = "build-linux-x64-0123abcd"
 PREFIX = f"pkcs11-check-{IDENT}--"
 
@@ -21,7 +22,7 @@ class FakeFetch:
     """Serves canned GitHub API responses by URL path; records every request."""
 
     def __init__(self, routes: dict[str, tuple]):
-        self.routes = {f"/repos/{REPO}/tags": (200, []), **routes}
+        self.routes = {TAGS: (200, []), **routes}
         self.calls: list[tuple[str, dict[str, str], dict[str, list[str]]]] = []
 
     def __call__(self, url: str, headers: dict[str, str]):
@@ -82,11 +83,24 @@ def test_parse_spec(value, expected):
     assert parse_spec(value) == expected
 
 
-def test_target_branch():
-    assert target_branch("pull_request", "main", "", "trunk") == "main"
-    assert target_branch("pull_request_target", "dev", "", "trunk") == "dev"
-    assert target_branch("push", "", "", "trunk") == "trunk"
-    assert target_branch("pull_request", "main", "release/2.x", "trunk") == "release/2.x"
+@pytest.mark.parametrize(
+    ("event", "base", "kind", "name", "branch"),
+    [
+        ("pull_request", "main", "branch", "4/merge", "main"),
+        ("pull_request_target", "3.5.x", "branch", "main", "3.5.x"),
+        ("push", "", "branch", "3.5.x", "3.5.x"),
+        ("push", "", "branch", "topic/a", "topic/a"),
+        ("push", "", "tag", "3.5.4", ""),
+        ("release", "", "tag", "v1.0.0", ""),
+        ("merge_group", "", "branch", "gh-readonly-queue/main/pr-7-" + "a1" * 20, "main"),
+        ("merge_group", "", "branch", "gh-readonly-queue/r/3.5/pr-7-" + "a1" * 20, "r/3.5"),
+        ("schedule", "", "branch", "main", "main"),
+    ],
+)
+def test_the_branch_that_the_code_is_for(event, base, kind, name, branch):
+    env = {"GITHUB_EVENT_NAME": event, "GITHUB_BASE_REF": base, "GITHUB_REF_TYPE": kind,
+           "GITHUB_REF_NAME": name}
+    assert reference.branch_of(env) == branch
 
 
 def test_matcher():
@@ -316,50 +330,122 @@ def release(tag: str, published: str, *, draft=False, prerelease=False, assets=(
     }
 
 
-def test_a_release_is_the_highest_version_not_the_newest_date():
-    releases = [
-        release("engines-8", "2026-11-30T00:00:00Z"),
-        release("v0.9.4", "2026-11-29T00:00:00Z"),  # a later repair of an old version
-        release("v0.33.0", "2026-11-20T00:00:00Z"),
-        release("v0.34.0-rc1", "2026-11-25T00:00:00Z", prerelease=True),
-        release("v0.35.0", "2026-11-28T00:00:00Z", draft=True),
-        release("v0.32.0", "2026-10-01T00:00:00Z"),
-    ]
-    assert reference.pick_release(releases, [], "v*", "")["tag_name"] == "v0.33.0"
-    assert reference.pick_release(releases, [], "", "v0.33.0")["tag_name"] == "v0.32.0"
-    assert reference.pick_release(releases, [], "engines-*", "")["tag_name"] == "engines-8"
-    assert reference.pick_release(releases, [], "x*", "") is None
-
-
-def test_a_tag_without_a_release_counts_too():
-    tags = ["v0.9.1", "v0.10.0", "v0.10.0-rc1", "engines-9", "v0.2.0"]
-    assert reference.pick_release([], tags, "v*", "") == {"tag_name": "v0.10.0"}
-    assert reference.pick_release([], tags, "v*", "v0.10.0") == {"tag_name": "v0.10.0-rc1"}
-    older = [release("v0.9.1", "2026-11-20T00:00:00Z")]
-    assert reference.pick_release(older, tags, "", "")["tag_name"] == "v0.10.0"
-    assert reference.pick_release(older, ["v0.9.1"], "", "") is older[0]
-    # The tag of a prerelease or of a draft is no release.
-    early = [release("v0.10.0", "2026-11-20T00:00:00Z", prerelease=True)]
-    assert reference.pick_release(early, tags, "", "")["tag_name"] == "v0.9.1"
+LINES = ["3.4.9", "3.5.0", "3.5.3", "3.5.10", "3.6.0", "3.6.1"]
 
 
 @pytest.mark.parametrize(
-    ("tags", "chosen"),
+    ("name", "kind", "asked"),
+    [("3.5.x", "branch", "3.5.x"), ("topic", "branch", "main"), ("3.5.4", "tag", "main"),
+     ("fix-3.5-crash", "branch", "main")],
+)
+def test_a_push_to_the_branch_of_a_version_looks_at_its_own_runs(tmp_path, name, kind, asked):
+    env = resolve_env(
+        tmp_path, P11CA_BASELINE_SPEC="branch", GITHUB_EVENT_NAME="push", GITHUB_BASE_REF="",
+        GITHUB_REF_TYPE=kind, GITHUB_REF_NAME=name,
+    )
+    urls = []
+
+    def fetch(url, headers):
+        urls.append(url)
+        body = {"default_branch": "main"} if url.endswith(REPO) else {"workflow_runs": []}
+        return 200, {}, json.dumps(body).encode()
+
+    assert reference.main(["resolve"], env=env, fetch=fetch) == 0
+    assert any(f"branch={asked}&" in url for url in urls), urls
+
+
+@pytest.mark.parametrize(
+    ("values", "chosen"),
     [
-        (["2.6.1", "2.7.0"], "2.7.0"),
-        (["v2.6.1", "2.7.0", "V2.10"], "V2.10"),
-        (["v1", "v1.2.0", "20251230", "v2.0-rc1", "NSS_3_135_RTM", "lib-9.0"], "v1.2.0"),
-        (["v1", "main-build"], None),
+        ({"GITHUB_EVENT_NAME": "push", "GITHUB_REF_NAME": "3.5.x"}, "3.5.10"),
+        (
+            {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_REF_NAME": "7/merge",
+             "GITHUB_BASE_REF": "3.5.x"},
+            "3.5.10",
+        ),
+        ({"GITHUB_EVENT_NAME": "schedule", "GITHUB_REF_NAME": "main"}, "3.6.1"),
     ],
 )
-def test_release_alone_means_a_tag_that_is_a_version(tags, chosen):
-    found = reference.pick_release([], tags, "", "")
-    assert (found or {}).get("tag_name") == chosen
+def test_resolve_takes_the_release_of_the_branch(tmp_path, capsys, values, chosen):
+    env = resolve_env(
+        tmp_path, P11CA_BASELINE_SPEC="release", GITHUB_REF_TYPE="branch", **values
+    )
+    asset = [ASSET]
+    _, fake = api_for(
+        {
+            RELEASES: (200, [release(t, "2026-11-01T00:00:00Z", assets=asset) for t in LINES]),
+            TAGS: (200, []),
+        }
+    )
+    assert reference.main(["resolve"], env=env, fetch=fake) == 0
+    assert f"release {chosen}" in capsys.readouterr().out
 
 
-def test_version_key_orders_naturally():
-    tags = ["v0.10.0", "v0.9.1", "v1.0.0", "v0.9.10"]
-    assert sorted(tags, key=reference.version_key) == ["v0.9.1", "v0.9.10", "v0.10.0", "v1.0.0"]
+def test_a_merge_queue_looks_at_the_runs_of_its_target(tmp_path):
+    env = resolve_env(
+        tmp_path, GITHUB_EVENT_NAME="merge_group", GITHUB_BASE_REF="",
+        GITHUB_REF_NAME="gh-readonly-queue/develop/pr-7-" + "a1" * 20,
+    )
+    _, fake = api_for({RUNS: (200, {"workflow_runs": []})})
+    assert reference.main(["resolve"], env=env, fetch=fake) == 0
+    assert fake.calls[0][2]["branch"] == ["develop"]
+
+
+def many(tag="0.0.{}", count=100, **extra):
+    return [{**release(tag.format(i), "2026-01-01T00:00:00Z"), **extra} for i in range(count)]
+
+
+def refs(*names):
+    return (200, [{"ref": f"refs/tags/{one}"} for one in names])
+
+
+def test_a_release_behind_the_first_hundred_is_found_with_its_report():
+    old = release("3.5.10", "2024-01-01T00:00:00Z", assets=[ASSET])
+    api, fake = api_for({
+        RELEASES: (200, many("9.0.{}")), TAGS: refs("3.5.9", "3.5.10", "9.0.1"),
+        f"{RELEASES}/tags/3.5.10": (200, old),
+    })
+    ref = reference.find_release_reference(
+        api, REPO, "ci.yml", "", "", Matcher(prefix=PREFIX), ASSET, "3.5.x"
+    )
+    assert (ref.source, ref.tag) == ("asset", "3.5.10")
+    assert api.calls == 3
+
+
+def test_an_early_release_behind_the_first_hundred_is_not_taken():
+    early = release("3.5.10", "2024-01-01T00:00:00Z", prerelease=True)
+    api, _ = api_for({
+        RELEASES: (200, many("9.0.{}")), TAGS: refs("3.5.9", "3.5.10"),
+        f"{RELEASES}/tags/3.5.10": (200, early),  # 3.5.9 is a tag without a release: 404
+    })
+    chosen, _ = reference.choose_release(api, REPO, "", "", "3.5.x")
+    assert chosen == {"tag_name": "3.5.9"} and api.calls == 4
+
+
+def test_many_early_releases_do_not_use_up_the_calls():
+    names = [f"3.5.{i}" for i in range(20)]
+    routes = {f"{RELEASES}/tags/{n}": (200, release(n, "x", prerelease=True)) for n in names}
+    api, _ = api_for({RELEASES: (200, many("9.0.{}")), TAGS: refs(*names), **routes})
+    reference.choose_release(api, REPO, "", "", "3.5.x")
+    assert api.calls <= 4
+
+
+@pytest.mark.parametrize(
+    ("tags", "spec", "says"),
+    [
+        (["openssl-3.5.4", "rsaref"], "release", "look like 'openssl-3.5.4', write their form"),
+        (["1.0.0"], "release", "1.0.0 is the release to compare with, and it has no report"),
+        (["1.0.0"], "release:v9*", "no older release or tag fits 'v9*'"),
+        ([], "release", "no older release or tag with a version"),
+    ],
+)
+def test_the_warning_says_what_to_do(tmp_path, capsys, tags, spec, says):
+    env = resolve_env(tmp_path, P11CA_BASELINE_SPEC=spec)
+    _, fake = api_for({RELEASES: (200, []), TAGS: refs(*tags), RUNS: (200, {"workflow_runs": []})})
+    assert reference.main(["resolve"], env=env, fetch=fake) == 0
+    assert says in capsys.readouterr().out
+    assert len(fake.calls) <= 3  # the reason costs no call
+    assert outputs_of(env)["status"] == "none-first-run"
 
 
 RELEASES = f"/repos/{REPO}/releases"
@@ -401,7 +487,7 @@ def test_release_reference_tag_run_fallback():
 
 
 def test_release_reference_none_without_releases_or_tags():
-    api, _ = api_for({RELEASES: (200, []), f"/repos/{REPO}/tags": (200, [])})
+    api, _ = api_for({RELEASES: (200, []), TAGS: (200, [])})
     assert (
         reference.find_release_reference(
             api, REPO, "ci.yml", "v*", "", Matcher(prefix=PREFIX), ASSET
@@ -462,7 +548,7 @@ def test_resolve_release_downloads_asset_without_forwarding_token(tmp_path, monk
         if url.startswith("https://objects.example/"):
             assert "Authorization" not in headers
             return 200, {}, blob
-        if path == f"/repos/{REPO}/tags":
+        if path == TAGS:
             return 200, {}, b"[]"
         return 404, {}, b"{}"
 
@@ -491,7 +577,7 @@ def test_resolve_release_excludes_the_tag_being_built(tmp_path, capsys):
     _, fake = api_for(
         {
             RELEASES: (200, [release("v1.1.0", "2026-11-01T00:00:00Z", assets=[ASSET])]),
-            f"/repos/{REPO}/tags": (200, [{"name": "v1.1.0"}]),
+            TAGS: (200, [{"ref": "refs/tags/v1.1.0"}]),
         }
     )
     assert reference.main(["resolve"], env=env, fetch=fake) == 0
@@ -546,7 +632,7 @@ def test_resolve_corrupt_release_asset_warns_and_exits_0(tmp_path, capsys, monke
             return 200, {}, json.dumps(releases).encode()
         if path.endswith("/releases/assets/1"):
             return 200, {}, bytes(blob)
-        if path == f"/repos/{REPO}/tags":
+        if path == TAGS:
             return 200, {}, b"[]"
         return 404, {}, b"{}"
 
@@ -704,7 +790,7 @@ def test_status_first_run_with_exact_artifact_name(tmp_path):
 
 def test_status_first_run_release(tmp_path):
     env = resolve_env(tmp_path, P11CA_BASELINE_SPEC="release")
-    _, fake = api_for({RELEASES: (200, []), f"/repos/{REPO}/tags": (200, [])})
+    _, fake = api_for({RELEASES: (200, []), TAGS: (200, [])})
     assert reference.main(["resolve"], env=env, fetch=fake) == 0
     assert outputs_of(env)["status"] == "none-first-run"
 
@@ -993,8 +1079,8 @@ class PagedLookupFetch:
         parts = urlsplit(url)
         if parts.path == RELEASES:
             return 200, {}, json.dumps(self.releases).encode()
-        if parts.path == f"/repos/{REPO}/tags":
-            return 200, {}, json.dumps([{"name": t} for t in self.tags]).encode()
+        if parts.path == TAGS:
+            return 200, {}, json.dumps([{"ref": f"refs/tags/{t}"} for t in self.tags]).encode()
         if parts.path == RUNS:
             return 200, {}, json.dumps({"workflow_runs": self.runs}).encode()
         run_id = int(parts.path.split("/runs/")[1].split("/")[0])
@@ -1119,7 +1205,7 @@ def test_release_exact_found_third_tag_run_le_6():
     api, _ = api_for(
         {
             RELEASES: (200, []),
-            f"/repos/{REPO}/tags": (200, [{"name": "v1.1.0"}]),
+            TAGS: (200, [{"ref": "refs/tags/v1.1.0"}]),
             RUNS: (200, {"workflow_runs": tag_runs}),
             arts_path(8): (200, artifacts("other-report")),
             arts_path(7): (200, artifacts("other-report")),
@@ -1582,7 +1668,7 @@ def _release_asset_fetch(blob: bytes):
             return 200, {}, json.dumps(releases).encode()
         if path.endswith("/releases/assets/1"):
             return 200, {}, blob
-        if path == f"/repos/{REPO}/tags":
+        if path == TAGS:
             return 200, {}, b"[]"
         return 404, {}, b"{}"
 

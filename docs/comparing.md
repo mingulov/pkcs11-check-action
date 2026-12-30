@@ -7,10 +7,29 @@ itself: the report of the **same check** from an earlier, trusted run.
 
 | `baseline` | Reference |
 |---|---|
-| `branch` | Pull requests: the target branch. Other events: the default branch (on the default branch itself, its previous run) |
+| `branch` | Pull requests: the target branch. Other events: the default branch (on the default branch itself, its previous run). See below for the branches of older versions |
 | `branch:<name>` | That branch |
-| `release` | The release or tag with the highest version, with or without `v`, such as `v1.2.3` or `2.7.0`. Never a draft, a prerelease or the tag being built |
+| `release` | The release or tag with the highest version, with or without `v`, such as `v1.2.3` or `2.7.0`. Never a draft, a prerelease or the tag being built. If it has no report, nothing is compared, and the warning names it |
 | `release:<glob>` | The highest version among the tags of this form, e.g. `release:engines-*` |
+
+**Older versions that you still maintain** are compared with their own past, also when 3.6.0 is out:
+
+- On a branch with the version in its name (`3.5.x`, `v3.5`, `release/3.5`, `3.5-stable`), and in pull
+  requests and merge queues for it, `release` is the highest version up to 3.5.
+- After a push to such a branch, `branch` is its own previous run, not the default branch.
+- For a new tag such as `3.5.4`, `release` is the highest version below it.
+- For another branch name, write the versions yourself: `release:3.5.*`.
+
+**Other tag names.** `release` alone knows only `1.2.3` and `v1.2.3`. For others give the form: `release:v*-stable`,
+`release:openssl-*` or `release:NSS_*_RTM`. The rules for older versions then work too, for example on
+the branch `openssl-3.5`.
+
+**One fixed version.** `release:1.0.0` is always that version. Early versions such as `2.0.0-rc1` count only when
+you name them.
+
+The action compares **reports** and never builds the older version. If it has no report yet, make one:
+[compare-with-version.yml](../examples/compare-with-version.yml) builds it once and keeps its report in
+the cache.
 
 The page can show the changes since something else than the baseline. This fails only for what a pull
 request makes worse, and the page shows what is different from the last release:

@@ -44,7 +44,7 @@ bash examples/power.sh ./power-report
 The workflow runs this action on x86-64. In Docker, QEMU runs the
 action's [doctor and test script](../scripts/run.sh) with Debian's POWER
 Python and SoftHSM2. The other packages come from binary
-wheels. Both runs use pkcs11-check 0.5.0 and independent disposable tokens.
+wheels. Both runs use pkcs11-check 0.5.1 and independent disposable tokens.
 
 | Operation | What the test checks |
 |---|---|
