@@ -20,7 +20,7 @@ STEPS = ACTION["runs"]["steps"]
 INPUTS = [
     "module", "pin", "so-pin", "slot", "worker-config", "workers", "shard-plan", "shard-index",
     "shard-attempt-id", "shard-resource-id", "runtime-equivalence-sha256",
-    "marker", "match", "fetch-data", "args", "baseline", "since",
+    "marker", "match", "fetch-data", "args", "baseline", "since", "since-name",
     "fail-on-findings", "known-failures", "profile", "upload-artifacts", "artifact-name",
     "pkcs11-check-version", "python", "cache",
 ]
@@ -28,7 +28,8 @@ DEFAULTS = {
     "worker-config": "", "workers": "", "shard-plan": "", "shard-index": "",
     "shard-attempt-id": "", "shard-resource-id": "", "runtime-equivalence-sha256": "",
     "pin": "1234", "so-pin": "", "slot": "0", "marker": "smoke", "match": "", "fetch-data": "",
-    "args": "", "baseline": "", "since": "", "fail-on-findings": "auto", "upload-artifacts": "true",
+    "args": "", "baseline": "", "since": "", "since-name": "", "fail-on-findings": "auto",
+    "upload-artifacts": "true",
     "known-failures": "", "profile": "false",
     "artifact-name": "", "pkcs11-check-version": "latest", "python": "", "cache": "true",
 }

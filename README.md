@@ -75,6 +75,7 @@ is made every week.
 | PIN-less provider (NSS softoken) | [pinless-nss.yml](examples/pinless-nss.yml) |
 | Compare native x86-64 with IBM POWER under QEMU | [POWER demo](docs/ci.md#softhsm2-on-ibm-power) |
 | Linux, macOS and Windows | [multi-os.yml](examples/multi-os.yml) |
+| Show what changed since one fixed version, such as 1.0, that has no report yet | [compare-with-version.yml](examples/compare-with-version.yml) |
 | Compare two installed provider versions on one test runner | [provider-upgrade.yml](examples/provider-upgrade.yml) |
 | Post-quantum mechanisms (PKCS#11 3.2 PQC) | [pqc.yml](examples/pqc.yml) |
 
@@ -116,6 +117,7 @@ OASIS PKCS #11 profile.
 | `args` | `""` | Extra `pkcs11-check test` arguments, split on whitespace (no globbing, no quotes). `--interface X` / `-i X` is also passed to doctor. |
 | `baseline` | `""` | What to compare with; findings then mean *new* findings. A path to a previous `results.json` (or a directory holding one), or `branch`, `branch:<name>`, `release`, `release:<glob>`: see [comparing reports](docs/comparing.md). |
 | `since` | `""` | What the page shows the changes since, with the values of `baseline`. It never fails the step. `baseline: branch` with `since: release` stops new failures, and shows what is different from the last release. Empty: the same as `baseline`. |
+| `since-name` | `""` | What the page calls the older version when `since` or `baseline` is a path, such as `MyModule 1.0`. |
 | `fail-on-findings` | `auto` | `auto` (default): crashes, timeouts and lost evidence fail; findings fail only as regressions against a baseline. `true`: any finding fails. `false`: findings never fail. Setup and usage errors always fail. |
 | `known-failures` | `""` | Path to a TOML file with reviewed failures. A failed test that it does not name fails the step, one that it names does not: see [known failures](docs/results.md#known-failures). |
 | `profile` | `false` | `full`: also measure what the module does with each mechanism, and show it with the changes since the baseline. `quick`: only a small sample of them. It never fails the step. See [behavior profile](docs/results.md#behavior-profile). |

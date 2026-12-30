@@ -1,0 +1,66 @@
+# Show what changed since one fixed version of your module, here 1.0.0.
+# That version is built and tested only once. The cache then keeps its report, not its library, until
+# you change OLD or the version of pkcs11-check. A report from the cache is never compared with
+# one of another pkcs11-check version.
+# Replace the two build steps and the tokens by yours.
+name: pkcs11-check (compare with one version)
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  OLD: "1.0.0" # a tag of this repository
+  TOOL: "0.5.1"
+
+jobs:
+  check:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: The report of the old version, if it is there
+        id: old
+        uses: actions/cache@v5
+        with:
+          path: old-report
+          key: pkcs11-report-${{ env.OLD }}-${{ runner.os }}-${{ runner.arch }}-${{ env.TOOL }}
+
+      - uses: actions/checkout@v7
+        if: steps.old.outputs.cache-hit != 'true'
+        with:
+          ref: ${{ env.OLD }}
+          path: old-source
+      - name: Build the old version
+        if: steps.old.outputs.cache-hit != 'true'
+        run: make -C old-source
+      - name: Test the old version
+        if: steps.old.outputs.cache-hit != 'true'
+        id: test-old
+        uses: mingulov/pkcs11-check-action@v1
+        with:
+          module: old-source/build/libmymodule.so
+          profile: full
+          fail-on-findings: "false"
+          artifact-name: old-version
+          pkcs11-check-version: "0.5.1"
+      - name: Keep its report
+        if: steps.old.outputs.cache-hit != 'true'
+        env:
+          REPORT: ${{ steps.test-old.outputs.report-dir }}
+        run: mkdir -p old-report && cp -R "$REPORT/." old-report
+
+      - name: Build
+        run: make
+      - uses: mingulov/pkcs11-check-action@v1
+        with:
+          module: build/libmymodule.so
+          profile: full
+          since: old-report
+          since-name: ${{ env.OLD }}
+          fail-on-findings: "false" # show everything, block nobody
+          pkcs11-check-version: "0.5.1"

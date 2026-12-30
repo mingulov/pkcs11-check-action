@@ -570,6 +570,21 @@ def test_validate_checks_readme_markers_select_tests():
     assert "${{" not in run
 
 
+def test_the_fixed_version_is_made_once_and_kept_for_one_tool_version():
+    doc = _load_example("compare-with-version.yml")
+    steps = doc["jobs"]["check"]["steps"]
+    cache = next(s for s in steps if s.get("id") == "old")
+    assert "env.OLD" in cache["with"]["key"] and "env.TOOL" in cache["with"]["key"]
+    versions = {(s.get("with") or {}).get("pkcs11-check-version") for s in steps} - {None}
+    assert versions == {doc["env"]["TOOL"]}
+    first = steps.index(cache) + 1
+    keep = next(i for i, s in enumerate(steps) if s.get("name") == "Keep its report")
+    assert all("cache-hit != 'true'" in s["if"] for s in steps[first : keep + 1])
+    assert not any("if" in s for s in steps[keep + 1 :])
+    last = steps[-1]["with"]
+    assert last["since"] == cache["with"]["path"] and last["since-name"] == "${{ env.OLD }}"
+
+
 def test_examples_have_no_pin_fallback():
     bad = sorted(
         p.name for p in EXAMPLES.glob("*.yml") if "|| '1234'" in p.read_text(encoding="utf-8")

@@ -77,6 +77,10 @@ inputs:
     description: "What the job summary shows the changes since, with the same values as baseline. Never fails the step. Example: baseline `branch` finds new failures of a pull request, and since `release` shows what is different from the last release. Empty (default): the same as baseline."
     required: false
     default: ""
+  since-name:
+    description: "What the page calls the older version when since (or baseline) is a path, for example `MyModule 1.0`. A name that the action finds itself, such as the tag, comes first."
+    required: false
+    default: ""
   fail-on-findings:
     description: "auto, true or false. auto (default): crashes, timeouts and lost evidence fail; findings fail only as regressions against a baseline. true: any finding fails. false: findings never fail. When `branch` or `release` finds no report to compare with, or one of another pkcs11-check version, nothing fails for its findings. Setup and usage errors always fail."
     required: false
@@ -524,7 +528,7 @@ runs:
         P11CA_REPORT_DIR: ${{ steps.prepare.outputs.report-dir }}
         P11CA_BEFORE: ${{ steps.prepare.outputs.since || steps.since.outputs.path || steps.baseline.outputs.baseline }}
         P11CA_BEFORE_SPEC: ${{ steps.prepare.outputs.since == '' && (steps.prepare.outputs.since-spec || steps.prepare.outputs.baseline-spec) || '' }}
-        P11CA_BEFORE_NAME: ${{ steps.prepare.outputs.since == '' && (steps.since.outputs.name || (steps.since.outcome == 'skipped' && steps.ref.outputs.name)) || '' }}
+        P11CA_BEFORE_NAME: ${{ steps.prepare.outputs.since == '' && (steps.since.outputs.name || (steps.since.outcome == 'skipped' && steps.ref.outputs.name)) || inputs.since-name }}
       run: bash "$GITHUB_ACTION_PATH/scripts/pristine.sh" "$P11CA_PY" "$GITHUB_ACTION_PATH/scripts/page.py"
 
     - name: Report (outputs, job summary, annotations)
