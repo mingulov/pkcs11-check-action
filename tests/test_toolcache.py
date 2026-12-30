@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 import toolcache
+from conftest import needs_pip
 
 KEY_RE = re.compile(
     r"^p11ca-tool-[a-z0-9-]+-[a-z0-9-]+-py\d+\.\d+-[0-9a-f]{16}-[0-9a-f]{8}$")
@@ -447,8 +448,19 @@ def test_settings_of_pip_that_uv_does_not_know(env, config, names):
     assert toolcache.pip_settings(env, run=_pip_config(config)) == names
 
 
-def test_a_python_without_pip_has_no_settings():
-    def missing(*_args, **_kwargs):
-        raise FileNotFoundError
+def test_unreadable_settings_leave_it_to_pip():
+    def slow(argv, **_kwargs):
+        raise subprocess.TimeoutExpired(argv, 60)
 
-    assert toolcache.pip_settings({}, run=missing) == []
+    def broken(argv, **_kwargs):
+        return subprocess.CompletedProcess(argv, 1, stdout="", stderr="No module named pip")
+
+    for run in (slow, broken):
+        assert toolcache.pip_settings({}, run=run) == ["they cannot be read"]
+
+
+@needs_pip
+def test_pip_loads_no_module_of_the_checkout(tmp_path, monkeypatch):
+    (tmp_path / "pip.py").write_text("raise SystemExit('from the checkout')", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    assert "they cannot be read" not in toolcache.pip_settings({})

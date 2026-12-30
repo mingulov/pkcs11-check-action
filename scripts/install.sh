@@ -141,7 +141,7 @@ main() {
   if [ -z "$uv" ]; then
     export PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_INPUT=1
     "$python" -I -m venv "$venv"
-    "$venv_python" -m pip install --progress-bar off "$spec"
+    "$venv_python" -P -m pip install --progress-bar off "$spec"
   fi
   tool_version=$("$venv_python" -c \
     'from importlib.metadata import version; print(version("pkcs11-check"))')

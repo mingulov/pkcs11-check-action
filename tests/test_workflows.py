@@ -22,12 +22,22 @@ def _load(name: str) -> dict:
     return doc
 
 
-@pytest.mark.parametrize("name", ["ci.yml", "provider-matrix.yml"])
+@pytest.mark.parametrize("name", ["ci.yml", "provider-matrix.yml", "behavior-profile.yml"])
 def test_workflows_cancel_superseded_runs(name):
     concurrency = _load(name)["concurrency"]
     assert "github.workflow" in concurrency["group"]
     assert "github.ref" in concurrency["group"]
     assert concurrency["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
+
+
+def test_a_job_that_builds_a_moving_branch_leaves_nothing_for_other_jobs():
+    doc = _load("behavior-profile.yml")
+    assert doc["permissions"] == {"contents": "read"}
+    steps = doc["jobs"]["softhsm2"]["steps"]
+    assert steps[0]["with"]["persist-credentials"] is False
+    calls = [step["with"] for step in steps if step.get("uses") == "./"]
+    assert [call["cache"] for call in calls] == [False, False]
+    assert re.fullmatch("[0-9a-f]{40}", doc["env"]["RELEASE_COMMIT"])
 
 
 def test_ci_runs_weekly():
@@ -428,7 +438,7 @@ def test_scheduled_failure_reports_to_issue():
     assert "gh issue create" in runs and "gh issue comment" in runs
     assert "RUN_URL" in runs  # the body carries the run URL...
     assert "gh run view" not in runs and "--log" not in runs  # ...and no logs
-    for name in ("ci.yml", "provider-matrix.yml", "tool-canary.yml"):
+    for name in ("ci.yml", "provider-matrix.yml", "tool-canary.yml", "behavior-profile.yml"):
         caller = _load(name)
         reporters = [
             (job_id, job)

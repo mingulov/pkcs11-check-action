@@ -51,6 +51,15 @@ For a real HSM, use a test token and put the PIN into a secret: `pin: ${{ secret
 [hardware and shared HSMs](docs/hsm.md). A pull request from a fork
 gets no secrets, so its run has no PIN. It is then not compared.
 
+## What you see
+
+The job summary starts with the verdict. Then follows a page about your module: the problems by cause,
+its token with flags and limits, each mechanism with its results, post-quantum first, and what changed
+since the baseline or the last release. [What is on the page](docs/results.md).
+
+[SoftHSM2 `main` compared with its last release](https://github.com/mingulov/pkcs11-check-action/actions/workflows/behavior-profile.yml)
+is made every week.
+
 ## Examples
 
 | Scenario | Example |

@@ -23,6 +23,14 @@ matrix artifact names, setup failure, vectors (fetch, present, restored, custom 
 baseline gating, the Quick start with a profile, known failures, the compare sub-action, reference lookup by identity, `baseline: branch`,
 `attach` against a missing release, and a NetHSM network HSM in a service container.
 
+## Behavior profile
+
+[behavior-profile.yml](../.github/workflows/behavior-profile.yml) builds the last release and `main` of
+SoftHSM2 and shows the profile of `main` with the changes since the release. It runs weekly, on demand,
+and for pull requests that change the profile or the page. When SoftHSM2 has a new release, change
+`RELEASE`, `RELEASE_COMMIT` and the name of the job. It writes no cache, because it runs code that is
+not pinned.
+
 ## SoftHSM2 on IBM POWER
 
 Run [SoftHSM2 on IBM POWER](../.github/workflows/power.yml) from the Actions

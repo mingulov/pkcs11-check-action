@@ -209,7 +209,7 @@ def resolved_hash(
             # that already has packages installed (or is externally managed)
             # omits them from the report, or pip refuses to run at all.
             proc = run(
-                [python, "-m", "pip", "install", "--dry-run", "--report",
+                [python, "-P", "-m", "pip", "install", "--dry-run", "--report",
                  report_path, "--ignore-installed", "--break-system-packages",
                  spec],
                 capture_output=True, text=True, timeout=120)
@@ -242,12 +242,17 @@ def resolved_hash(
     return hashlib.sha256(report).hexdigest(), version or pinned
 
 
-#: Settings of pip that do not change what it installs or from where.
+#: Settings of pip that do not change what it installs or from where. What a config file says is
+#: listed beside its name.
 _HARMLESS = frozenset({
-    "break-system-packages", "cache-dir", "disable-pip-version-check", "no-cache-dir",
-    "no-color", "no-input", "progress-bar", "quiet", "require-virtualenv", "retries",
+    "break-system-packages", "cache-dir", "config-file", "disable-pip-version-check",
+    "no-cache-dir", "no-color", "no-input", "progress-bar", "quiet", "require-virtualenv", "retries",
     "root-user-action", "timeout", "user", "verbose",
 })
+
+
+# Then nobody knows whether a mirror is set, so the packages must not come from anywhere else.
+_UNREADABLE = "they cannot be read"
 
 
 def pip_settings(
@@ -259,12 +264,14 @@ def pip_settings(
         for key, value in env.items() if key.upper().startswith("PIP_") and value
     ]
     try:
-        # `global.index-url='https://...'`, one for each line.
-        proc = run([sys.executable, "-m", "pip", "config", "list"],
+        # `global.index-url='https://...'`, one for each line. -P: no module of the checkout.
+        proc = run([sys.executable, "-P", "-m", "pip", "config", "list"],
                    capture_output=True, text=True, timeout=60)
-        names += re.findall(r"^[\w:-]+\.([\w-]+)=", proc.stdout or "", re.MULTILINE)
     except (OSError, subprocess.SubprocessError):
-        pass
+        return [_UNREADABLE]
+    if proc.returncode != 0:
+        return [_UNREADABLE]
+    names += re.findall(r"^[\w:-]+\.([\w-]+)=", proc.stdout or "", re.MULTILINE)
     return sorted({name.replace("_", "-").lower() for name in names} - _HARMLESS)
 
 

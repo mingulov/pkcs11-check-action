@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 import vectors
-from conftest import FIXTURES, SCRIPTS, shell_under_test
+from conftest import FIXTURES, SCRIPTS, needs_pip, shell_under_test
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="bash helpers tested on POSIX")
 
@@ -430,7 +430,7 @@ if [ "$1 ${2-} ${3-}" = "-I -m venv" ]; then
   shift
   mkdir -p "$3/bin"; cp "$0" "$3/bin/python"; cp "$0" "$3/bin/pkcs11-check"; exit 0
 fi
-if [ "${1-}" = -m ] && [ "${2-}" = pip ]; then
+if [ "${1-} ${2-} ${3-}" = "-P -m pip" ]; then
   echo "pip-env: PIP_FIND_LINKS=${PIP_FIND_LINKS-} PIP_INDEX_URL=${PIP_INDEX_URL-}" >> "$LOG"
   exit 0
 fi
@@ -548,18 +548,20 @@ def plan(tmp_path: Path, **env: str):
     return proc, dict(line.split("=", 1) for line in lines)
 
 
+@needs_pip
 def test_the_plan_with_uv_asks_pip_nothing(tmp_path):
-    proc, outputs = plan(tmp_path, PIP_CONFIG_FILE="")
+    proc, outputs = plan(tmp_path)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert outputs["uv"] == f"{tmp_path}/rt/p11ca-uv/fake-uv-dist/uv"
     assert outputs["expected-version"] == "0.5.0"
     assert outputs["cache-key"].startswith("p11ca-tool-linux-x64-py3.")
     # A second call in the job takes the same uv, without its archive.
     (tmp_path / "rt" / "p11ca-uv" / "uv-x86_64-unknown-linux-gnu.tar.gz").unlink()
-    again, second = plan(tmp_path, PIP_CONFIG_FILE="", P11CA_UV_URL="file:///none")
+    again, second = plan(tmp_path, P11CA_UV_URL="file:///none")
     assert again.returncode == 0 and second == outputs
 
 
+@needs_pip
 @pytest.mark.parametrize(
     ("env", "why"),
     [
@@ -571,7 +573,7 @@ def test_the_plan_with_uv_asks_pip_nothing(tmp_path):
 )
 def test_the_plan_without_uv_leaves_it_to_pip(tmp_path, env, why):
     # The version is one that pip cannot find, so its dry run ends at once.
-    given = {"PIP_CONFIG_FILE": "", "P11CA_VERSION": "0.5.0.dev0", "PIP_RETRIES": "0"}
+    given = {"P11CA_VERSION": "0.5.0.dev0", "PIP_RETRIES": "0"}
     proc, outputs = plan(tmp_path, **given | env)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert why in proc.stdout
@@ -1402,6 +1404,7 @@ def test_no_ldd_means_not_musl(tmp_path):
     assert outputs == {"python": managed, "source": "uv"}
 
 
+@needs_pip
 def test_glibc_with_the_musl_package_is_not_musl(tmp_path):
     (tmp_path / "ld-musl-x86_64.so.1").touch()
     ldd = tmp_path / "bin" / "ldd"
@@ -1409,7 +1412,7 @@ def test_glibc_with_the_musl_package_is_not_musl(tmp_path):
     ldd.write_text('#!/bin/sh\necho "ldd (Ubuntu GLIBC 2.42) 2.42"\n', encoding="utf-8")
     ldd.chmod(0o755)
     proc, outputs = plan(
-        tmp_path, PATH=f"{ldd.parent}:{os.environ['PATH']}", PIP_CONFIG_FILE="",
+        tmp_path, PATH=f"{ldd.parent}:{os.environ['PATH']}",
         P11CA_MUSL_GLOB=str(tmp_path / "ld-musl-*.so.1"),
     )
     assert proc.returncode == 0 and outputs["uv"], proc.stdout
