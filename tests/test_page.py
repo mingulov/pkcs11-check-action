@@ -113,7 +113,9 @@ def test_a_report_of_another_check_or_without_results_is_not_compared(tmp_path, 
     before = _run_folder(tmp_path / "before")
     (folder / "identity.txt").write_text("identity=a\nconfig=1\npin=yes\n", encoding="utf-8")
     (before / "identity.txt").write_text("identity=a\nconfig=2\npin=yes\n", encoding="utf-8")
-    assert "--before" not in _make(tmp_path, tool(""), P11CA_BEFORE=str(before))
+    given = {"P11CA_BEFORE": str(before)}
+    assert "--before" not in _make(tmp_path, tool(""), **given, P11CA_BEFORE_SPEC="release")
+    assert "--before" in _make(tmp_path, tool(""), **given)  # a path is what the user wants
     assert "--before" not in _make(tmp_path, tool(""), P11CA_BEFORE=str(tmp_path / "none"))
 
 

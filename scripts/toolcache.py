@@ -246,8 +246,8 @@ def resolved_hash(
 #: listed beside its name.
 _HARMLESS = frozenset({
     "break-system-packages", "cache-dir", "config-file", "disable-pip-version-check",
-    "no-cache-dir", "no-color", "no-input", "progress-bar", "quiet", "require-virtualenv", "retries",
-    "root-user-action", "timeout", "user", "verbose",
+    "no-cache-dir", "no-color", "no-input", "progress-bar", "quiet", "require-virtualenv",
+    "retries", "root-user-action", "timeout", "user", "verbose",
 })
 
 

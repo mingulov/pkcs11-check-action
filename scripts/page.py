@@ -5,7 +5,8 @@ The job summary shows this page, so a newer pkcs11-check brings a better page wi
 here. pkcs11-check 0.5.0 has no such command. Then there is no page, and the summary is the one
 of report.py. The same is true when the command fails: a page never changes the result of a job.
 Env: P11CA_BIN (pkcs11-check), P11CA_REPORT_DIR, P11CA_NAME (the title), P11CA_BEFORE (an earlier
-report as a results.json or its folder, or empty), P11CA_BEFORE_NAME. Stdlib only.
+report as a results.json or its folder, or empty), P11CA_BEFORE_NAME, P11CA_BEFORE_SPEC (the
+keyword that found it, such as `release`; empty for a path). Stdlib only.
 """
 
 from __future__ import annotations
@@ -29,14 +30,17 @@ def reporter(tool: str) -> str:
     return str(path.with_name("pkcs11-check-report" + (".exe" if path.suffix == ".exe" else "")))
 
 
-def before_folder(value: str, report_dir: Path) -> Path | None:
-    """The folder of the earlier report, if it is one of the same check."""
+def before_folder(value: str, report_dir: Path, found: bool = False) -> Path | None:
+    """The folder of the earlier report. One that a lookup found must be of the same check. One
+    that the user named can be of another module or another version."""
     if not value:
         return None
     folder = Path(value)
     if folder.is_file():
         folder = folder.parent
-    if not (folder / "results.json").is_file() or reference_mismatch(folder, report_dir):
+    if not (folder / "results.json").is_file():
+        return None
+    if found and reference_mismatch(folder, report_dir):
         return None
     return folder
 
@@ -49,7 +53,9 @@ def make(env: Mapping[str, str]) -> bool:
     command = [reporter(env["P11CA_BIN"]), "page", str(report_dir), "--output", str(page)]
     if name := env.get("P11CA_NAME", ""):
         command.append(f"--name={name}")
-    before = before_folder(env.get("P11CA_BEFORE", ""), report_dir)
+    before = before_folder(
+        env.get("P11CA_BEFORE", ""), report_dir, bool(env.get("P11CA_BEFORE_SPEC"))
+    )
     if before is not None:
         command += ["--before", str(before)]
         if since := env.get("P11CA_BEFORE_NAME", ""):

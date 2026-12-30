@@ -535,6 +535,7 @@ runs:
         P11CA_BIN: ${{ steps.install.outputs.bin }}
         P11CA_REPORT_DIR: ${{ steps.prepare.outputs.report-dir }}
         P11CA_BEFORE: ${{ steps.prepare.outputs.since || steps.since.outputs.path || steps.baseline.outputs.baseline }}
+        P11CA_BEFORE_SPEC: ${{ steps.prepare.outputs.since == '' && (steps.prepare.outputs.since-spec || steps.prepare.outputs.baseline-spec) || '' }}
         P11CA_BEFORE_NAME: ${{ steps.prepare.outputs.since == '' && (steps.since.outputs.name || (steps.since.outcome == 'skipped' && steps.ref.outputs.name)) || '' }}
       run: bash "$GITHUB_ACTION_PATH/scripts/pristine.sh" "$P11CA_PY" "$GITHUB_ACTION_PATH/scripts/page.py"
 
