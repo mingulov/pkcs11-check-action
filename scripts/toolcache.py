@@ -242,6 +242,40 @@ def resolved_hash(
     return hashlib.sha256(report).hexdigest(), version or pinned
 
 
+#: Settings of pip that do not change what it installs or from where.
+_HARMLESS = frozenset({
+    "break-system-packages", "cache-dir", "disable-pip-version-check", "no-cache-dir",
+    "no-color", "no-input", "progress-bar", "quiet", "require-virtualenv", "retries",
+    "root-user-action", "timeout", "user", "verbose",
+})
+
+
+def pip_settings(
+    env: Mapping[str, str], run: Callable[..., subprocess.CompletedProcess] = subprocess.run
+) -> list[str]:
+    """Names of the settings of pip that uv does not know, such as `index-url` of a mirror."""
+    names = [
+        key[len("PIP_"):].lower().replace("_", "-")
+        for key, value in env.items() if key.upper().startswith("PIP_") and value
+    ]
+    try:
+        # `global.index-url='https://...'`, one for each line.
+        proc = run([sys.executable, "-m", "pip", "config", "list"],
+                   capture_output=True, text=True, timeout=60)
+        names += re.findall(r"^[\w:-]+\.([\w-]+)=", proc.stdout or "", re.MULTILINE)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return sorted({name.replace("_", "-").lower() for name in names} - _HARMLESS)
+
+
+def _pip_settings() -> int:
+    """Exit 1 and the reason when pip must stay the installer."""
+    if names := pip_settings(os.environ):
+        print("the job has settings for pip: " + ", ".join(names))
+        return 1
+    return 0
+
+
 def python_version(
     python: str, run: Callable[..., subprocess.CompletedProcess] = subprocess.run
 ) -> str:
@@ -298,7 +332,11 @@ def _plan(env: Mapping[str, str]) -> int:
     except RuntimeError as exc:
         print(f"::error::{exc}", flush=True)
         return 2
-    digest, expected = resolved_hash(python, spec)
+    if env.get("P11CA_UV"):
+        # Nothing is cached across jobs then, so the key only has to be the same in one job.
+        digest, expected = f"{spec}-uv", spec.partition("==")[2]
+    else:
+        digest, expected = resolved_hash(python, spec)
     # plan runs ON the picked interpreter ("$P11CA_PY" ... toolcache.py plan),
     # so in-process sys.base_prefix is that interpreter's base; realpath
     # resolves symlinked installs (e.g. setup-python shims) to one spelling.
@@ -335,7 +373,10 @@ def main(argv: list[str] | None = None) -> int:
         return _plan(os.environ)
     if command == "check":
         return _check(args)
-    print("usage: toolcache.py plan | check VENV EXPECTED [MIN_VERSION]", file=sys.stderr)
+    if command == "pip-settings":
+        return _pip_settings()
+    print("usage: toolcache.py plan | pip-settings | check VENV EXPECTED [MIN_VERSION]",
+          file=sys.stderr)
     return 2
 
 

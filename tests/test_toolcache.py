@@ -426,3 +426,29 @@ def test_plan_cli_needs_python_and_output(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "out.txt"))
     assert toolcache.main(["plan"]) == 2
     assert "P11CA_PY" in capsys.readouterr().out
+
+
+def _pip_config(text: str):
+    return lambda argv, **_kwargs: subprocess.CompletedProcess(argv, 0, stdout=text)
+
+
+@pytest.mark.parametrize(
+    ("env", "config", "names"),
+    [
+        ({}, "", []),
+        ({"PIP_NO_INPUT": "1", "PIPX_HOME": "/x"}, "global.break-system-packages='true'\n", []),
+        ({"PIP_INDEX_URL": "https://mirror"}, "", ["index-url"]),
+        ({"PIP_FIND_LINKS": ""}, "", []),
+        ({}, "global.index-url='https://mirror'\nglobal.timeout='60'\n", ["index-url"]),
+        ({}, "install.no-binary=':all:'\n:env:.cert='/ca.pem'\n", ["cert", "no-binary"]),
+    ],
+)
+def test_settings_of_pip_that_uv_does_not_know(env, config, names):
+    assert toolcache.pip_settings(env, run=_pip_config(config)) == names
+
+
+def test_a_python_without_pip_has_no_settings():
+    def missing(*_args, **_kwargs):
+        raise FileNotFoundError
+
+    assert toolcache.pip_settings({}, run=missing) == []

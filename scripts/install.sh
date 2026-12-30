@@ -29,6 +29,14 @@ version_lt() {
   return 1
 }
 
+# with_uv UV PYTHON VENV VENV_PYTHON SPEC: build the venv in about a second. Everything uv writes
+# stays under RUNNER_TEMP, and no uv.toml or pyproject.toml of the job counts.
+with_uv() {
+  export UV_CACHE_DIR="${RUNNER_TEMP//\\//}/p11ca-uv/cache" UV_NO_CONFIG=1 UV_NO_PROGRESS=1
+  export UV_PYTHON_DOWNLOADS=never
+  "$1" venv --quiet --python "$2" "$3" && "$1" pip install --python "$4" "$5"
+}
+
 too_old() {
   echo "::error::pkcs11-check $1 is older than the minimum supported $MIN_TOOL_VERSION." \
     "Set pkcs11-check-version to $MIN_TOOL_VERSION or later," \
@@ -124,9 +132,17 @@ main() {
   esac
   rm -rf "$venv"
   mkdir -p "$root"
-  export PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_INPUT=1
-  "$python" -I -m venv "$venv"
-  "$venv_python" -m pip install --progress-bar off "$spec"
+  uv=${P11CA_UV-}
+  if [ -n "$uv" ] && ! with_uv "$uv" "$python" "$venv" "$venv_python" "$spec"; then
+    echo "install: uv could not install it, so pip tries"
+    uv=""
+    rm -rf "$venv"
+  fi
+  if [ -z "$uv" ]; then
+    export PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_INPUT=1
+    "$python" -I -m venv "$venv"
+    "$venv_python" -m pip install --progress-bar off "$spec"
+  fi
   tool_version=$("$venv_python" -c \
     'from importlib.metadata import version; print(version("pkcs11-check"))')
   if version_lt "$tool_version" "$MIN_TOOL_VERSION"; then

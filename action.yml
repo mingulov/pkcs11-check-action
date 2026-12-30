@@ -106,7 +106,7 @@ inputs:
     required: false
     default: ""
   cache:
-    description: "true (default) caches the tool venv across jobs with actions/cache. false still reuses it between calls in the same job."
+    description: "true (default) caches the tool venv across jobs with actions/cache when pip installs it. uv, the usual way, needs no cache. false still reuses it between calls in the same job."
     required: false
     default: "true"
 
@@ -239,11 +239,11 @@ runs:
         P11CA_VERSION: ${{ inputs.pkcs11-check-version }}
       run: |
         bash "$GITHUB_ACTION_PATH/scripts/pristine.sh" \
-          "$P11CA_PY" "$GITHUB_ACTION_PATH/scripts/toolcache.py" plan
+          bash "$GITHUB_ACTION_PATH/scripts/plan.sh"
 
     - name: Restore tool venv from cache
       id: trestore
-      if: inputs.cache == 'true'
+      if: inputs.cache == 'true' && steps.install-plan.outputs.uv == ''
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.install-plan.outputs.venv-root }}/p11ca-venv
@@ -258,6 +258,7 @@ runs:
         P11CA_VERSION: ${{ inputs.pkcs11-check-version }}
         P11CA_CACHE_KEY: ${{ steps.install-plan.outputs.cache-key }}
         P11CA_EXPECTED_VERSION: ${{ steps.install-plan.outputs.expected-version }}
+        P11CA_UV: ${{ steps.install-plan.outputs.uv }}
         P11CA_LOG: ${{ steps.prepare.outputs.work-dir }}/logs/install.log
       run: |
         bash "$GITHUB_ACTION_PATH/scripts/pristine.sh" \
@@ -265,7 +266,7 @@ runs:
 
     - name: Save tool venv to cache
       id: tsave
-      if: always() && inputs.cache == 'true' && steps.install.outputs.reused == 'false'
+      if: always() && inputs.cache == 'true' && steps.install-plan.outputs.uv == '' && steps.install.outputs.reused == 'false'
       # Concurrent matrix legs race to save the same key; only one wins, which is fine.
       continue-on-error: true
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

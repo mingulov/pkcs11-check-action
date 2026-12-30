@@ -257,9 +257,11 @@ def test_action_cache_steps_use_venv_root_output():
         assert step["with"]["key"] == (
             "${{ steps.install-plan.outputs.cache-key }}"
         ), step_id
-    assert by_id["trestore"]["if"] == "inputs.cache == 'true'"
+    # uv installs faster than a cache is restored.
+    pip = "steps.install-plan.outputs.uv == ''"
+    assert by_id["trestore"]["if"] == f"inputs.cache == 'true' && {pip}"
     assert by_id["tsave"]["if"] == (
-        "always() && inputs.cache == 'true'"
+        f"always() && inputs.cache == 'true' && {pip}"
         " && steps.install.outputs.reused == 'false'"
     )
 
@@ -437,7 +439,7 @@ def test_compare_contract():
     assert plan["shell"] == "bash"
     assert plan["env"]["P11CA_PY"] == "${{ steps.py.outputs.python-path }}"
     assert plan["env"]["P11CA_VERSION"] == "${{ inputs.pkcs11-check-version }}"
-    assert "../scripts/toolcache.py" in plan["run"] and "plan" in plan["run"]
+    assert "../scripts/plan.sh" in plan["run"]
     assert "pristine.sh" in plan["run"]
     install = by_id["install"]
     assert install["env"]["P11CA_CACHE_KEY"] == (
@@ -609,7 +611,8 @@ def test_action_cache_steps_present_and_gated_by_input():
         "${{ steps.pick-python.outputs.python || steps.py.outputs.python-path }}"
     )
     assert plan["env"]["P11CA_VERSION"] == "${{ inputs.pkcs11-check-version }}"
-    assert "scripts/toolcache.py" in plan["run"] and "plan" in plan["run"]
+    assert "scripts/plan.sh" in plan["run"]
+    assert by_id["install"]["env"]["P11CA_UV"] == "${{ steps.install-plan.outputs.uv }}"
     assert "pristine.sh" in plan["run"]  # the dry-run is network work
     assert "if" not in plan
     restore, save = by_id["trestore"], by_id["tsave"]
@@ -620,7 +623,10 @@ def test_action_cache_steps_present_and_gated_by_input():
             "${{ steps.install-plan.outputs.venv-root }}/p11ca-venv")
         assert step["with"]["key"] == "${{ steps.install-plan.outputs.cache-key }}"
     _assert_same_condition(
-        restore["if"], ("==", [("ref", "inputs.cache"), ("lit", "true")]))
+        restore["if"], ("and", [
+            ("==", [("ref", "inputs.cache"), ("lit", "true")]),
+            ("==", [("ref", "steps.install-plan.outputs.uv"), ("lit", "")]),
+        ]))
     # The save always runs (a failed test phase must not lose the venv), but
     # only when caching is on and the install did not reuse.
     assert save["if"].startswith("always()")

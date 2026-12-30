@@ -15,9 +15,9 @@
 # then falls through to setup-python's own path.
 set -euo pipefail
 
-UV_VERSION=0.13.13
 UV_PYTHON=3.13
-UV_BASE_URL=https://github.com/astral-sh/uv/releases/download
+# shellcheck source=scripts/uv.sh
+. "${BASH_SOURCE[0]%/*}/uv.sh"
 
 fail() {
   local msg=${1//%/%25}
@@ -65,69 +65,6 @@ in_container() {
   return 1
 }
 
-# is_musl: true on musl libc (Alpine). musl's ldd prints its banner to
-# stderr and exits nonzero, so the output is captured first and matched with
-# case: the exit status can then never mask a match, with or without
-# pipefail. A missing ldd means "not musl" only when the loader glob also
-# finds nothing: ldd-less minimal images still ship /lib/ld-musl-*.so.1.
-# P11CA_MUSL_GLOB overrides the probed pattern (tests).
-is_musl() {
-  local out pattern candidate
-  if command -v ldd >/dev/null 2>&1; then
-    out=$(ldd --version 2>&1 || true)
-    case "$out" in
-      *[Mm]usl*) return 0 ;;
-    esac
-  fi
-  pattern=${P11CA_MUSL_GLOB-/lib/ld-musl-*.so.1}
-  # The pattern must glob-expand here, so it stays unquoted on purpose.
-  # shellcheck disable=SC2086
-  for candidate in $pattern; do
-    if [ -e "$candidate" ]; then return 0; fi
-  done
-  return 1
-}
-
-# uv_asset: print "<asset>|<sha256>" for this runner's uv release archive.
-# SHAs are the release's own .sha256 sidecars, re-verified by download.
-# Returns 1 on an unknown runner WITHOUT printing: the caller runs this
-# inside $(...), where any ::error:: text would be captured into the
-# variable instead of reaching the log, so the caller reports via || fail.
-uv_asset() {
-  case "${RUNNER_OS-}-${RUNNER_ARCH-}" in
-    Linux-X64) echo "uv-x86_64-unknown-linux-gnu.tar.gz|f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9" ;;
-    Linux-ARM64) echo "uv-aarch64-unknown-linux-gnu.tar.gz|0fde2c32458c8679c6abfd391a99a3c313527d777859ac2331aa9882bff0aa9e" ;;
-    macOS-X64) echo "uv-x86_64-apple-darwin.tar.gz|3d03adbdd9f943190a6cc21042396d084f5389a2f2fdeea947616ed8f39d90f5" ;;
-    macOS-ARM64) echo "uv-aarch64-apple-darwin.tar.gz|9e859ab62a9ad9a37ad8f33bb6982fd1529f1d6cd166355b77eb30fec703a5e5" ;;
-    Windows-X64) echo "uv-x86_64-pc-windows-msvc.zip|b656d0fee47bfac6d2656743c74131b248aaadcfa7359fa0b0c05b07d8ed576a" ;;
-    Windows-ARM64) echo "uv-aarch64-pc-windows-msvc.zip|c01879cbb34ff21add63abe9a3ff44ce164eebf630b559b9a0fc3776604a86b9" ;;
-    *) return 1 ;;
-  esac
-}
-
-# sha256_file: print the SHA-256 of a file. Returns 1 when no hash tool
-# exists WITHOUT printing, for the same $(...)-capture reason as uv_asset;
-# the caller reports via || fail.
-sha256_file() {
-  if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "$1" | cut -d' ' -f1
-  elif command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 "$1" | cut -d' ' -f1
-  else
-    return 1
-  fi
-}
-
-download() {
-  if command -v curl >/dev/null 2>&1; then
-    curl -fsSL --max-time 300 -o "$2" "$1"
-  elif command -v wget >/dev/null 2>&1; then
-    wget -q -O "$2" "$1"
-  else
-    fail "need curl or wget to download uv"
-  fi
-}
-
 out=${GITHUB_OUTPUT:?GITHUB_OUTPUT is not set}
 
 # 1. The explicit input wins outright, but it must be a usable 3.12+.
@@ -173,46 +110,10 @@ if is_musl; then
   fail "Alpine needs its own Python 3.12+: run apk add python3 first"
 fi
 
-# 5. Last resort: a pinned uv installs 3.13 under RUNNER_TEMP. The archive's
-# SHA-256 is verified before anything in it runs. P11CA_UV_URL/P11CA_UV_SHA
-# override the source and digest (tests).
+# 5. Last resort: a pinned uv installs 3.13 under RUNNER_TEMP.
 [ -n "${RUNNER_TEMP-}" ] || fail "RUNNER_TEMP is not set (needed for the uv fallback)"
-uvdir=$RUNNER_TEMP/p11ca-uv
-if [ "${RUNNER_OS-}" = Windows ]; then uvdir=${uvdir//\\//}; fi
-mkdir -p "$uvdir" || fail "cannot create $uvdir"
-entry=$(uv_asset) || fail "unsupported runner for the uv fallback: '${RUNNER_OS-?}/${RUNNER_ARCH-?}'"
-asset=${entry%%|*}
-want=${entry#*|}
-if [ -n "${P11CA_UV_SHA-}" ]; then want=$P11CA_UV_SHA; fi
-url=${P11CA_UV_URL-$UV_BASE_URL/$UV_VERSION/$asset}
-archive=$uvdir/$asset
-download "$url" "$archive" || fail "cannot download uv from $url"
-got=$(sha256_file "$archive") || fail "need sha256sum or shasum to verify the uv download"
-if [ "$got" != "$want" ]; then
-  rm -f "$archive"
-  fail "uv download SHA-256 mismatch for $asset (wanted $want, got $got)"
-fi
-exe=""
-if [ "${RUNNER_OS-}" = Windows ]; then exe=.exe; fi
-case "$archive" in
-  *.zip)
-    if command -v unzip >/dev/null 2>&1; then
-      (cd "$uvdir" && unzip -q -o "$archive") || fail "cannot unpack $asset"
-    else
-      tar -xf "$archive" -C "$uvdir" || fail "cannot unpack $asset"
-    fi
-    ;;
-  *)
-    tar -xzf "$archive" -C "$uvdir" || fail "cannot unpack $asset"
-    ;;
-esac
-# Release archives wrap the binaries in one top-level directory.
-uvbin=""
-for candidate in "$uvdir/uv$exe" "$uvdir/"*/uv"$exe"; do
-  if [ -f "$candidate" ]; then uvbin=$candidate; break; fi
-done
-[ -n "$uvbin" ] || fail "uv binary missing from $asset"
-chmod +x "$uvbin" || fail "cannot make $uvbin executable"
+uv_get 300 || fail "$UV_WHY"
+uvdir=$UV_DIR uvbin=$UV_BIN
 # Keep everything uv writes under RUNNER_TEMP: its defaults (the install dir
 # under ~/.local/share, the cache under ~/.cache, a linked python in the bin
 # dir) would persist across jobs on self-hosted runners. Managed-only, so
