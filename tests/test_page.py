@@ -146,7 +146,7 @@ def test_a_regression_that_the_page_does_not_show_is_named(
 
 
 def test_the_summary_is_the_verdict_and_then_the_page(monkeypatch, tmp_path):
-    text = _summary(monkeypatch, tmp_path)
+    text = _summary(monkeypatch, tmp_path, P11CA_SUMMARY="full")
     assert text.startswith("## pkcs11-check PASS: m.so")
     assert text.endswith(PAGE.partition("\n\n")[2])
     assert text.count("m.so") == 2  # the title, and the line with the settings

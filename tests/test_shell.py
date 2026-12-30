@@ -1546,6 +1546,23 @@ def test_worker_defaults_and_identity(tmp_path):
     assert len(set(identities)) == 4
 
 
+def test_the_profile_uses_the_first_worker(tmp_path):
+    assert prep(tmp_path, **WORKERS, P11CA_PROFILE="full")[1]["profile"] == "full"
+    assert prep(tmp_path, **SHARD, P11CA_PROFILE="full")[0].returncode == 2
+    argv = dry("profile", tmp_path, **WORKERS, P11CA_VPY="/venv/python")
+    at = argv.index("profile")
+    assert argv[0] == "/venv/python" and argv[1].endswith("/first_worker.py")
+    assert argv[2] == "worker list.toml" and at == 4
+    assert "--slot" not in argv and "--worker-config" not in argv
+
+
+@pytest.mark.parametrize(("value", "code"), [
+    ("folded", 0), ("full", 0), ("false", 0), ("", 0), ("no", 2),
+])
+def test_the_values_of_summary(tmp_path, value, code):
+    assert prep(tmp_path, P11CA_SUMMARY=value)[0].returncode == code
+
+
 @pytest.mark.parametrize("env", [
     {"P11CA_WORKERS": "2"}, WORKERS | {"P11CA_WORKERS": "0"},
     WORKERS | {"P11CA_SLOT": "1"}, {"P11CA_SHARD_INDEX": "1"},

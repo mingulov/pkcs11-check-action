@@ -121,6 +121,7 @@ OASIS PKCS #11 profile.
 | `fail-on-findings` | `auto` | `auto` (default): crashes, timeouts and lost evidence fail; findings fail only as regressions against a baseline. `true`: any finding fails. `false`: findings never fail. Setup and usage errors always fail. |
 | `known-failures` | `""` | Path to a TOML file with reviewed failures. A failed test that it does not name fails the step, one that it names does not: see [known failures](docs/results.md#known-failures). |
 | `profile` | `false` | `full`: also measure what the module does with each mechanism, and show it with the changes since the baseline. `quick`: only a small sample of them. It never fails the step. See [behavior profile](docs/results.md#behavior-profile). |
+| `summary` | `folded` | What the job summary shows. `folded`: the counts and the titles, each part opens with a click. `full`: all parts open. `false`: nothing unless something is wrong, for an older version that is only there to compare with. |
 | `upload-artifacts` | `true` | `true` or `false`. |
 | `artifact-name` | `""` | Empty: a name unique per job, matrix leg and invocation. |
 | `pkcs11-check-version` | `latest` | A PyPI version such as `0.5.1`, or `latest` for the newest `0.x` below `1.0`. Pin it for reproducible runs and when gating on a baseline. |

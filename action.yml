@@ -93,6 +93,10 @@ inputs:
     description: "false (default), full or quick. full also measures what the module does with each mechanism, and shows the result and the changes since the baseline. It takes one to three minutes with a software module. quick measures only a small sample. It never fails the step."
     required: false
     default: "false"
+  summary:
+    description: "What the job summary shows: folded (default) has the counts and the titles, and each part opens with a click. full has all parts open. false shows nothing unless something is wrong, for example for an older version that is only there to compare with."
+    required: false
+    default: "folded"
   upload-artifacts:
     description: "true or false. Upload the report directory as a workflow artifact."
     required: false
@@ -217,6 +221,7 @@ runs:
         P11CA_RUNTIME_EQUIVALENCE_SHA256: ${{ inputs.runtime-equivalence-sha256 }}
         P11CA_KNOWN_FAILURES: ${{ inputs.known-failures }}
         P11CA_PROFILE: ${{ inputs.profile }}
+        P11CA_SUMMARY: ${{ inputs.summary }}
       run: bash "$GITHUB_ACTION_PATH/scripts/prepare.sh"
 
     - name: Pick a Python interpreter
@@ -439,6 +444,8 @@ runs:
       shell: bash
       env:
         P11CA_PROFILE: ${{ steps.prepare.outputs.profile }}
+        P11CA_WORKER_CONFIG: ${{ inputs.worker-config }}
+        P11CA_VPY: ${{ steps.install.outputs.python }}
         P11CA_BIN: ${{ steps.install.outputs.bin }}
         P11CA_MODULE: ${{ inputs.module }}
         P11CA_SLOT: ${{ inputs.slot }}
@@ -570,6 +577,7 @@ runs:
         P11CA_ARGS: ${{ inputs.args }}
         P11CA_KNOWN_FAILURES: ${{ steps.prepare.outputs.known-failures }}
         P11CA_PROFILE_EXIT: ${{ steps.profile.outputs.profile-exit-code }}
+        P11CA_SUMMARY: ${{ inputs.summary }}
       run: |
         if [ -n "$P11CA_WORK_DIR" ] && [ -f "$P11CA_WORK_DIR/identity.txt" ]; then
           mv "$P11CA_WORK_DIR/identity.txt" "$P11CA_REPORT_DIR/"
@@ -607,6 +615,7 @@ runs:
         P11CA_REPORT_DIR: ${{ steps.prepare.outputs.report-dir }}
         P11CA_ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
         P11CA_ARGS: ${{ inputs.args }}
+        P11CA_SUMMARY: ${{ inputs.summary }}
         P11CA_KNOWN_FAILURES: ${{ steps.prepare.outputs.known-failures }}
       run: |
         py=${P11CA_PY:-$(command -v python3 || command -v python)}

@@ -30,7 +30,12 @@ if [ -n "${P11CA_ARGS-}" ]; then
 fi
 
 common=(--module "${P11CA_MODULE:?P11CA_MODULE is not set}")
-if [ -n "${P11CA_WORKER_CONFIG-}" ]; then
+runner=("$bin")
+if [ -n "${P11CA_WORKER_CONFIG-}" ] && [ "$mode" = profile ]; then
+  # One token: the first of the list.
+  runner=("${P11CA_VPY:?P11CA_VPY is not set}" "${BASH_SOURCE[0]%/*}/first_worker.py"
+    "$P11CA_WORKER_CONFIG" "$bin")
+elif [ -n "${P11CA_WORKER_CONFIG-}" ]; then
   common+=(--worker-config "$P11CA_WORKER_CONFIG" --workers "${P11CA_WORKERS:-1}")
 else
   common+=(--slot "${P11CA_SLOT:-0}")
@@ -95,7 +100,7 @@ case "$mode" in
 esac
 
 if [ "${P11CA_DRY_RUN-}" = 1 ]; then
-  printf '%s\n' "$bin" "${argv[@]}"
+  printf '%s\n' "${runner[@]}" "${argv[@]}"
   if [ "${P11CA_DRY_RUN_ENV-}" = 1 ]; then
     for name in P11TEST_PIN P11TEST_SO_PIN PKCS11_CHECK_DATA_DIR; do
       if [ -n "${!name+x}" ]; then
@@ -128,7 +133,7 @@ if [ "$mode" = doctor ]; then
 fi
 if [ "$mode" = profile ]; then
   ensure_log_dir
-  "$bin" "${argv[@]}" 2>&1 | tee "${P11CA_LOG:?P11CA_LOG is not set}"
+  "${runner[@]}" "${argv[@]}" 2>&1 | tee "${P11CA_LOG:?P11CA_LOG is not set}"
   code=${PIPESTATUS[0]}
   set -e
   echo "profile-exit-code=$code" >>"${GITHUB_OUTPUT:?GITHUB_OUTPUT is not set}"

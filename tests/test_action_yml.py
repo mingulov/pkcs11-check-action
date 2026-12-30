@@ -21,7 +21,7 @@ INPUTS = [
     "module", "pin", "so-pin", "slot", "worker-config", "workers", "shard-plan", "shard-index",
     "shard-attempt-id", "shard-resource-id", "runtime-equivalence-sha256",
     "marker", "match", "fetch-data", "args", "baseline", "since", "since-name",
-    "fail-on-findings", "known-failures", "profile", "upload-artifacts", "artifact-name",
+    "fail-on-findings", "known-failures", "profile", "summary", "upload-artifacts", "artifact-name",
     "pkcs11-check-version", "python", "cache",
 ]
 DEFAULTS = {
@@ -29,6 +29,7 @@ DEFAULTS = {
     "shard-attempt-id": "", "shard-resource-id": "", "runtime-equivalence-sha256": "",
     "pin": "1234", "so-pin": "", "slot": "0", "marker": "smoke", "match": "", "fetch-data": "",
     "args": "", "baseline": "", "since": "", "since-name": "", "fail-on-findings": "auto",
+    "summary": "folded",
     "upload-artifacts": "true",
     "known-failures": "", "profile": "false",
     "artifact-name": "", "pkcs11-check-version": "latest", "python": "", "cache": "true",

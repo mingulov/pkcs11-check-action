@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **A short job summary:** only the counts and the titles are open, each part opens with a click.
+  `summary: full` shows all as before, and `summary: false` hides the result of an older version that is only
+  there to compare with.
+- **`profile` works with `worker-config`:** it measures the token of the first worker.
+
 ## v1.3.0 (2026-12-30)
 
 **Before you update:** this version needs pkcs11-check 0.5.1 or later. With `@v1` you get it

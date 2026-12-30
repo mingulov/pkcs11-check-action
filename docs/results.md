@@ -89,6 +89,10 @@ The job summary starts with the verdict. Then comes a page that pkcs11-check mak
 
 When setup fails, the summary shows the last lines of `doctor`.
 
+Only the counts and the titles are open, and each part opens with a click. `summary: full` opens
+all parts. `summary: false` shows nothing unless something is wrong. Use it for an older version that you
+test only to compare with: its report is still uploaded.
+
 ## When the step fails
 
 **To start, let it never fail.** Then everybody sees the results, and nobody is blocked:
@@ -194,7 +198,7 @@ keys and sizes, and which are refused. It is useful to see what a change or a ne
 The page shows the result for each mechanism, and what changed since the earlier report, if it has a
 profile too. `full` measures every mechanism that it knows, which takes 1 to 3 minutes with a software module.
 `quick` takes seconds, but it measures only a few common mechanisms. A profile never fails the step,
-and it works with one token, so not with `worker-config` or shards.
+and it measures one token: with `worker-config` the one of the first worker. It does not work with shards.
 
 It runs after the tests, on the same token. It logs in with the user PIN and creates temporary keys
 (session objects). It writes nothing to the token and never uses the SO PIN.

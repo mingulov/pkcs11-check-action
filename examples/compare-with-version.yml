@@ -46,6 +46,7 @@ jobs:
           module: old-source/build/libmymodule.so
           profile: full
           fail-on-findings: "false"
+          summary: "false" # only the changes are of interest
           artifact-name: old-version
           pkcs11-check-version: "0.5.1"
       - name: Keep its report

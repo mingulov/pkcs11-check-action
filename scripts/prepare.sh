@@ -75,8 +75,13 @@ fi
 profile=${P11CA_PROFILE-}
 case "$profile" in
   "" | false) profile="" ;;
-  quick | full) [ -z "$parallel" ] || fail "profile measures one token: use it without workers and shards" ;;
+  quick | full) [ -z "${P11CA_SHARD_PLAN-}" ] || fail "profile works with a whole run, not with one shard" ;;
   *) fail "profile must be false, quick or full, got '$profile'" ;;
+esac
+
+case "${P11CA_SUMMARY-}" in
+  "" | folded | full | false) ;;
+  *) fail "summary must be folded, full or false, got '$P11CA_SUMMARY'" ;;
 esac
 
 # A list of reviewed failures: a path in the workspace, or an absolute one.

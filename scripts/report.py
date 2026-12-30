@@ -17,6 +17,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import findings
+from fold import fold
 
 COUNT_KEYS = (
     "passed",
@@ -1017,6 +1018,8 @@ class SummaryContext:
     page: str = ""
     since: str = ""
     since_note: str = ""
+    #: folded, full or false (nothing, except when something is wrong).
+    summary: str = "full"
 
 
 def _caught_lines(caught: tuple[int, int]) -> list[str]:
@@ -1226,7 +1229,14 @@ def _page_lines(ctx: SummaryContext) -> list[str]:
     lines = ctx.page.splitlines()
     if lines and lines[0].startswith("## "):  # The title of the summary has the name already.
         lines = lines[1:]
+    if ctx.summary == "folded":
+        lines = fold(lines)
     return [*out, "", *lines]
+
+
+def worth_showing(ctx: SummaryContext) -> bool:
+    """`summary: false` hides a result, never a run that did not work or a failed step."""
+    return ctx.summary != "false" or ctx.verdict[0] != 0 or ctx.result == "error"
 
 
 def build_summary(ctx: SummaryContext) -> str:
@@ -1607,6 +1617,7 @@ def _summarize(env: Mapping[str, str]) -> int:
         page=_read_text(report_dir / "page.md"),
         since=env.get("P11CA_SINCE", ""),
         since_note=env.get("P11CA_SINCE_NOTE", ""),
+        summary=env.get("P11CA_SUMMARY") or "folded",
     )
 
     # The rollup sub-action reads this (R3.7): the policy verdict plus the
@@ -1692,15 +1703,16 @@ def _summarize(env: Mapping[str, str]) -> int:
             "pkcs11-check vectors",
             "requested but not visible to the run: " + ", ".join(ctx.missing_vectors),
         )
-    _append(env.get("GITHUB_STEP_SUMMARY"), build_summary(ctx))
+    if worth_showing(ctx):
+        _append(env.get("GITHUB_STEP_SUMMARY"), build_summary(ctx))
     return 0
 
 
 def _policy(env: Mapping[str, str]) -> int:
     url = env.get("P11CA_ARTIFACT_URL", "")
-    if url:
-        _append(env.get("GITHUB_STEP_SUMMARY"), f"\nReport artifact: {url}\n")
     code, message = _decide_from_env(env)
+    if url and (env.get("P11CA_SUMMARY") != "false" or code):
+        _append(env.get("GITHUB_STEP_SUMMARY"), f"\nReport artifact: {url}\n")
     if code:
         print(f"::error::{escape_annotation(message)}", flush=True)
     else:

@@ -35,6 +35,8 @@ the action omits its default slot and skips the separate doctor invocation.
     args: --isolation file
 ```
 
+With `profile`, the action measures the token of the first worker, which needs a `slot` and not a `uri`.
+
 ## Several jobs
 
 To distribute the same selection across jobs, run `plan-shards` once.
