@@ -2,13 +2,18 @@
 
 ## Unreleased
 
-- **A page about your module:** pkcs11-check makes it, and the action shows it. The problems by cause,
-  the token with its flags and limits, each mechanism with its results, and what changed. It needs a
-  pkcs11-check after 0.5.0.
+## v1.3.0 (2026-12-30)
+
+- **A page about your module:** pkcs11-check makes it, and the action shows it: the problems by cause,
+  the token with its flags and limits, each mechanism with its results, and what changed. It needs
+  pkcs11-check 0.5.1 or later.
 - **`since`:** show the changes since the last release while `baseline` compares with the branch.
 - **`baseline: release`** takes the highest version, also from tags without `v` such as `2.7.0`, and no
   longer the newest date.
 - **Faster start:** a pinned `uv` installs pkcs11-check. Jobs with their own settings for pip keep pip.
+
+With `pkcs11-check-version: latest` you get 0.5.1 now. Some of its verdicts changed, so look at your list
+of known failures. pkcs11-check 0.5.0 still works, with the shorter summary.
 
 ## v1.2.0 (2026-12-29)
 

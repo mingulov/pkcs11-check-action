@@ -87,7 +87,7 @@ The job summary starts with the verdict. Then comes a page that pkcs11-check mak
 - each mechanism with its sizes and results, post-quantum first
 - what was not tested, and why
 
-pkcs11-check 0.5.0 cannot make this page yet. With it, the summary is a shorter one of the action.
+The page needs pkcs11-check 0.5.1 or later. With 0.5.0 the summary is a shorter one of the action.
 When setup fails, the summary shows the last lines of `doctor`.
 
 ## When the step fails

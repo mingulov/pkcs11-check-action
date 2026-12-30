@@ -84,6 +84,7 @@ jobs:
         with:
           module: /usr/lib/softhsm/libsofthsm2.so
           pkcs11-check-version: ${{ steps.build.outputs.version }}
+          profile: quick
           upload-artifacts: false
       - name: Same run against the first one as baseline
         id: second
@@ -92,6 +93,7 @@ jobs:
           module: /usr/lib/softhsm/libsofthsm2.so
           pkcs11-check-version: ${{ steps.build.outputs.version }}
           baseline: ${{ steps.first.outputs.report-dir }}
+          profile: quick
           upload-artifacts: false
       - name: Assert
         env:
@@ -109,6 +111,7 @@ jobs:
           test "$REGRESSIONS" = false
           grep '^### Since ' "$REPORT/page.md"
           grep '^### Mechanisms' "$REPORT/page.md"
+          grep '^Pairs of a mechanism' "$REPORT/profile.txt"
 
       - name: Prepare two independent SoftHSM stores
         run: |

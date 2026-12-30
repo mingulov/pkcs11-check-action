@@ -551,7 +551,7 @@ def test_readme_profiles_table_lists_smoke_and_pqc():
     names = [row.split("|")[1].strip() for row in rows[2:]]
     assert {"`smoke`", "`pqc`", "`v32`", "`acvp`", "`destructive`"} <= set(names)
     smoke = next(row for row in rows[2:] if row.split("|")[1].strip() == "`smoke`")
-    assert "133" in smoke
+    assert "135" in smoke
 
 
 def test_validate_checks_readme_markers_select_tests():

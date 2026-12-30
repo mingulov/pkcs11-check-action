@@ -41,4 +41,4 @@ jobs:
           # The weekly run: the release with the highest version (release:<glob> for other tag names).
           baseline: ${{ github.event_name == 'schedule' && 'release' || 'branch' }}
           # Both sides should use the same pkcs11-check: across versions nothing gates.
-          pkcs11-check-version: "0.5.0"
+          pkcs11-check-version: "0.5.1"

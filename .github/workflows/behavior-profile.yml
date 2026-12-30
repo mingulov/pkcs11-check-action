@@ -93,11 +93,12 @@ jobs:
       - name: Assert that the page has the profile and the changes
         env:
           REPORT: ${{ steps.main.outputs.report-dir }}
+          TOOL_VERSION: ${{ steps.main.outputs.tool-version }}
         run: |
-          if [ -f "$REPORT/page.md" ]; then
+          if [ "$TOOL_VERSION" != 0.5.0 ]; then
             grep '^### Since ' "$REPORT/page.md"
             grep '^### Mechanisms' "$REPORT/page.md"
-          else # pkcs11-check 0.5.0 makes no page
+          else # it makes no page
             grep '^Pairs of a mechanism' "$REPORT/profile.txt"
             grep '^Behavior differences' "$REPORT/profile-differences.txt"
           fi

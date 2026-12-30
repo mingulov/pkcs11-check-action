@@ -39,7 +39,7 @@ jobs:
           marker: not (stress or fuzz or slow)      # the default, smoke, checks only the basics
           baseline: branch                          # fail only on regressions
           profile: full                             # also show what each mechanism does
-          pkcs11-check-version: "0.5.0"             # pinned: comparisons gate on one version
+          pkcs11-check-version: "0.5.1"             # pinned: comparisons gate on one version
 ```
 
 The run on `main` makes the report that pull requests are compared with (`baseline: branch`). For
@@ -80,18 +80,18 @@ is made every week.
 
 ## Profiles
 
-`marker` selects the tests. The counts are for pkcs11-check 0.5.0 without `fetch-data`. Tests that
+`marker` selects the tests. The counts are for pkcs11-check 0.5.1 without `fetch-data`. Tests that
 depend on the mechanisms of the module, and those from the vectors, come on top.
 
 | Profile | Tests |
 |---|---|
-| `smoke` | 133: interface, slots and mechanism basics |
-| `pqc` | 253: ML-DSA, SLH-DSA, ML-KEM and stateful signatures |
+| `smoke` | 135: interface, slots, mechanism basics and unloading |
+| `pqc` | 766: ML-DSA, SLH-DSA, ML-KEM, stateful signatures, and the draft of PKCS#11 3.3 |
 | `v32` | 108: new functions and rules of PKCS#11 v3.2 |
 | `acvp` | 4 of ECDH. The NIST answers need `fetch-data: acvp` |
 | `destructive` | 76: change PINs or erase the token. They need `--destructive` in `args` and a throwaway token |
 
-`marker: ""` runs everything, 4,476 tests and those from the vectors of `fetch-data`. `match` narrows
+`marker: ""` runs everything, 5,375 tests and those from the vectors of `fetch-data`. `match` narrows
 any selection by test name. A profile selects tests for a job. It does not show that a module meets an
 OASIS PKCS #11 profile.
 
@@ -121,7 +121,7 @@ OASIS PKCS #11 profile.
 | `profile` | `false` | `full`: also measure what the module does with each mechanism, and show it with the changes since the baseline. `quick`: only a small sample of them. It never fails the step. See [behavior profile](docs/results.md#behavior-profile). |
 | `upload-artifacts` | `true` | `true` or `false`. |
 | `artifact-name` | `""` | Empty: a name unique per job, matrix leg and invocation. |
-| `pkcs11-check-version` | `latest` | A PyPI version such as `0.5.0`, or `latest` for the newest `0.x` below `1.0`. Pin it for reproducible runs and when gating on a baseline. |
+| `pkcs11-check-version` | `latest` | A PyPI version such as `0.5.1`, or `latest` for the newest `0.x` below `1.0`. Pin it for reproducible runs and when gating on a baseline. |
 | `python` | `""` | Path to a Python 3.12+ interpreter for the tool venv. Empty picks one automatically. |
 | `cache` | `true` | Cache the tool venv across jobs when pip installs it. `uv`, the usual way, needs no cache. |
 
