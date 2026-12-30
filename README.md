@@ -227,9 +227,9 @@ The public interface is the inputs, the outputs, the artifact names and the
 identity format. Removing or renaming any of them needs a major version;
 deprecations warn for at least one minor release. `v1` moves to each `v1.x.y`.
 
-- **Minimum pkcs11-check: 0.5.0.** An older version fails the install step with a clear error.
-  For 0.3.5, use `mingulov/pkcs11-check-action@v1.1.0`.
-- **`latest` means the newest 0.x below 1.0, never 1.0.** It installs `pkcs11-check>=0.5.0,<1.0`:
+- **Minimum pkcs11-check: 0.5.1.** An older version fails the install step with a clear error.
+  For 0.5.0, use `mingulov/pkcs11-check-action@v1.2.0`, and `@v1.1.0` for 0.3.5.
+- **`latest` means the newest 0.x below 1.0, never 1.0.** It installs `pkcs11-check>=0.5.1,<1.0`:
   a new tool major can need an action change first, so it stays an explicit opt-in (pin
   `pkcs11-check-version: "1.0.0"`) instead of a surprise. An explicit pin above the cap is
   always allowed.

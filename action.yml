@@ -486,18 +486,6 @@ runs:
         P11CA_OUT: ${{ steps.prepare.outputs.report-dir }}/baseline-compare.txt
       run: bash "$GITHUB_ACTION_PATH/scripts/baseline.sh"
 
-    - name: Report the behavior (profile)
-      id: profile-report
-      if: always() && steps.profile.outcome == 'success'
-      continue-on-error: true
-      shell: bash
-      env:
-        P11CA_BIN: ${{ steps.install.outputs.bin }}
-        P11CA_REPORT_DIR: ${{ steps.prepare.outputs.report-dir }}
-        P11CA_LOG: ${{ steps.prepare.outputs.work-dir }}/logs/profile.log
-        P11CA_BASELINE: ${{ steps.baseline.outputs.baseline }}
-      run: bash "$GITHUB_ACTION_PATH/scripts/profile.sh"
-
     - name: Find the older report for the page
       id: since
       if: steps.prepare.outputs.since-spec != '' && (steps.test.outputs.exit-code == '0' || steps.test.outputs.exit-code == '1')

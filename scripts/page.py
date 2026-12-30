@@ -2,8 +2,8 @@
 """Let pkcs11-check make its own page about the run: REPORT_DIR/page.md.
 
 The job summary shows this page, so a newer pkcs11-check brings a better page without a change
-here. pkcs11-check 0.5.0 has no such command. Then there is no page, and the summary is the one
-of report.py. The same is true when the command fails: a page never changes the result of a job.
+here. When the command fails, report.py writes a short summary instead: a page never changes the
+result of a job.
 Env: P11CA_BIN (pkcs11-check), P11CA_REPORT_DIR, P11CA_NAME (the title), P11CA_BEFORE (an earlier
 report as a results.json or its folder, or empty), P11CA_BEFORE_NAME, P11CA_BEFORE_SPEC (the
 keyword that found it, such as `release`; empty for a path). Stdlib only.
@@ -20,8 +20,6 @@ from pathlib import Path
 from report import _annotate, reference_mismatch
 
 _SECONDS = 300
-#: argparse of 0.5.0, which takes the word `page` for an argument of its older report.
-_NO_COMMAND = "the following arguments are required: --report-log"
 
 
 def reporter(tool: str) -> str:
@@ -73,10 +71,7 @@ def make(env: Mapping[str, str]) -> bool:
             print(said)
         return True
     page.unlink(missing_ok=True)  # Half a page is no page.
-    if _NO_COMMAND in said:
-        print("This pkcs11-check makes no page. The summary is the one of the action.")
-    else:
-        _annotate("warning", "pkcs11-check page", f"no page (exit {code}): {said[-500:]}")
+    _annotate("warning", "pkcs11-check page", f"no page (exit {code}): {said[-500:]}")
     return False
 
 

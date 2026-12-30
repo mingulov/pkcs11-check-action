@@ -111,7 +111,7 @@ jobs:
           test "$REGRESSIONS" = false
           grep '^### Since ' "$REPORT/page.md"
           grep '^### Mechanisms' "$REPORT/page.md"
-          grep '^Pairs of a mechanism' "$REPORT/profile.txt"
+          test -s "$REPORT/profile/report.jsonl"
 
       - name: Prepare two independent SoftHSM stores
         run: |

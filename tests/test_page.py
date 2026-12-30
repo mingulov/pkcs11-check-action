@@ -13,11 +13,6 @@ import pytest
 import report
 from conftest import _write_run, make_test_report
 
-OLD_USAGE = (
-    "usage: pkcs11-check-report [-h] --report-log REPORT_LOG --out OUT\n"
-    "pkcs11-check-report: error: the following arguments are required: --report-log, --out\n"
-)
-
 
 @pytest.fixture
 def tool(tmp_path):
@@ -59,13 +54,6 @@ def test_the_page_is_the_one_of_the_tool(tmp_path, tool, capsys):
     assert argv == ["page", str(folder), "--output", str(folder / "page.md"), "--name=-my module"]
     assert (folder / "page.md").read_text(encoding="utf-8") == "## m.so\n"
     assert capsys.readouterr().out == ""
-
-
-def test_an_old_tool_has_no_page_and_that_is_no_warning(tmp_path, tool, capsys):
-    folder = _run_folder(tmp_path / "report")
-    _make(tmp_path, tool(f"sys.exit({OLD_USAGE!r} and (sys.stderr.write({OLD_USAGE!r}) and 2))"))
-    assert not (folder / "page.md").exists()
-    assert "::warning" not in capsys.readouterr().out
 
 
 def test_a_page_that_fails_is_a_warning_and_leaves_nothing(tmp_path, tool, capsys):
@@ -138,6 +126,23 @@ def _summary(monkeypatch, tmp_path: Path, **values: str) -> str:
         monkeypatch.setenv(key, value)
     assert report.main(["summarize"]) == 0
     return out.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(("exit_code", "is_named"), [("1", True), ("0", False)])
+def test_a_regression_that_the_page_does_not_show_is_named(
+    monkeypatch, tmp_path, exit_code, is_named
+):
+    """The gate counts a passed test that is skipped now. For the page it is only not run."""
+    before = _run_folder(tmp_path / "before")
+    lost = [{"target": "t.py::test_y", "number": 1, "baseline": "passed", "current": "skipped"}]
+    doc = {"verdict": "regressions" if is_named else "no-regressions",
+           "no_longer_passing": lost if is_named else []}
+    _run_folder(tmp_path / "report")
+    (tmp_path / "report" / "baseline-compare.json").write_text(json.dumps(doc), encoding="utf-8")
+    text = _summary(
+        monkeypatch, tmp_path, P11CA_BASELINE=str(before), P11CA_BASELINE_EXIT=exit_code
+    )
+    assert ("`t.py::test_y`: skipped" in text) is is_named
 
 
 def test_the_summary_is_the_verdict_and_then_the_page(monkeypatch, tmp_path):

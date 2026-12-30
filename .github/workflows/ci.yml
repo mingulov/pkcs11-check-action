@@ -289,7 +289,7 @@ jobs:
           baseline: branch
           fail-on-findings: false # SoftHSM2 crashes in this version
           profile: full
-          pkcs11-check-version: "0.5.0"
+          pkcs11-check-version: "0.5.1"
       - name: Known failures of one area
         id: some
         uses: ./
@@ -316,7 +316,7 @@ jobs:
           FAILED: ${{ steps.listed.outputs.failed }}
           UNKNOWN: ${{ steps.listed.outputs.unknown-failures }}
         run: |
-          grep '^Pairs of a mechanism' "$ALL/profile.txt"
+          grep '^### Mechanisms' "$ALL/page.md"
           echo "reference: $REFERENCE"
           case "$REFERENCE" in
             compared | none-first-run | none-identity-changed) ;;
@@ -1034,14 +1034,14 @@ jobs:
         uses: ./
         with:
           module: /usr/lib/softhsm/libsofthsm2.so
-          pkcs11-check-version: "0.5.0"
+          pkcs11-check-version: "0.5.1"
           upload-artifacts: false
       - name: Assert tool-version equals the floor
         if: always()
         env:
           TOOL_VERSION: ${{ steps.run.outputs.tool-version }}
         run: |
-          test "$TOOL_VERSION" = "0.5.0" || { echo "::error::tool-version='$TOOL_VERSION', want 0.5.0"; exit 1; }
+          test "$TOOL_VERSION" = "0.5.1" || { echo "::error::tool-version='$TOOL_VERSION', want 0.5.1"; exit 1; }
 
   scheduled-failure:
     # On a scheduled failure, open or update the one tracking issue with the

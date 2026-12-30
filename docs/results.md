@@ -36,7 +36,7 @@ The report directory holds `results.json` (summary, per-unit status, provenance)
 `report.jsonl` (one record per test phase), `quality.json` (skip reasons, data-quality
 warnings), `doctor.txt`, `verdict.json` (the policy verdict, for `rollup`),
 `baseline-compare.txt` and `.json` when a baseline is set, `page.md` (the page of the job summary), `known-failures.toml` (a file to start
-from, see below), `profile/` and `profile.txt` with `profile`, and `junit.xml` (see below).
+from, see below), `profile/` with `profile`, and `junit.xml` (see below).
 
 ```yaml
 - uses: mingulov/pkcs11-check-action@v1
@@ -87,7 +87,6 @@ The job summary starts with the verdict. Then comes a page that pkcs11-check mak
 - each mechanism with its sizes and results, post-quantum first
 - what was not tested, and why
 
-The page needs pkcs11-check 0.5.1 or later. With 0.5.0 the summary is a shorter one of the action.
 When setup fails, the summary shows the last lines of `doctor`.
 
 ## When the step fails

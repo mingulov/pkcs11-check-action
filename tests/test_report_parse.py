@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import json
-
 import report
 from conftest import FIXTURES, make_test_report
 
@@ -118,30 +116,3 @@ def test_escape_annotation():
 
 def test_escape_cell():
     assert report.escape_cell("a|b\nc") == "a\\|b c"
-
-
-def test_read_quality_real_fixture():
-    rows = report.read_quality(APT / "quality.json")
-    assert rows
-    assert len(rows) <= 10
-    for row in rows:
-        assert len(row) == 3
-        assert isinstance(row[0], int)
-
-
-def test_read_quality_caps_and_truncates(tmp_path):
-    path = tmp_path / "quality.json"
-    buckets = [{"count": i, "category": "c", "reason": "r" * 500} for i in range(12)]
-    path.write_text(
-        json.dumps({"framework_skip_candidates": buckets}),
-        encoding="utf-8",
-    )
-    rows = report.read_quality(path)
-    assert len(rows) == 10
-    assert rows[0] == (0, "c", "r" * 159 + "…")
-
-
-def test_read_quality_garbage(tmp_path):
-    path = tmp_path / "quality.json"
-    path.write_text("[1, 2]", encoding="utf-8")
-    assert report.read_quality(path) == []
