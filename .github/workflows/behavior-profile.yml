@@ -86,6 +86,7 @@ jobs:
           profile: full
           cache: false # code of another project ran here: save nothing that other jobs use
           baseline: ${{ steps.release.outputs.report-dir }}
+          since-name: ${{ env.RELEASE }}
           fail-on-findings: false
           artifact-name: softhsm2-main
 
@@ -93,7 +94,7 @@ jobs:
         env:
           REPORT: ${{ steps.main.outputs.report-dir }}
         run: |
-          grep '^### Since ' "$REPORT/page.md"
+          grep -F "### Since $RELEASE" "$REPORT/page.md"
           grep '^### Mechanisms' "$REPORT/page.md"
           test -s "$REPORT/profile/report.jsonl"
 
