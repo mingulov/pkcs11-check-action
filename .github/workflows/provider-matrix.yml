@@ -20,6 +20,9 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  PIP_FIND_LINKS: https://raw.githubusercontent.com/mingulov/pkcs11-check-action/trial/051-before-release/trial/pkcs11_check-0.5.1-py3-none-any.whl
+
 jobs:
   provider:
     name: ${{ matrix.provider }}
