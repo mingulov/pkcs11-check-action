@@ -357,6 +357,100 @@ def test_release_alone_means_a_tag_that_is_a_version(tags, chosen):
     assert (found or {}).get("tag_name") == chosen
 
 
+LINES = ["3.4.9", "3.5.0", "3.5.3", "3.5.10", "3.6.0", "3.6.1"]
+
+
+@pytest.mark.parametrize(
+    ("branch", "chosen"),
+    [
+        ("3.5.x", "3.5.10"),
+        ("3.5", "3.5.10"),
+        ("v3.5-stable", "3.5.10"),
+        ("release/3.5", "3.5.10"),
+        ("release-3.6.x", "3.6.1"),
+        ("maint_3_5", "3.5.10"),
+        ("3.x", "3.6.1"),
+        ("3.7.x", "3.6.1"),  # no release of its own yet
+        ("3.3.x", None),  # each release is newer
+        ("main", "3.6.1"),
+        ("fix-3.5-crash", "3.6.1"),  # not the branch of a version
+        ("release-notes", "3.6.1"),
+        ("release/3", "3.6.1"),
+    ],
+)
+def test_the_branch_of_a_version_is_compared_with_its_own_releases(branch, chosen):
+    found = reference.pick_release([], LINES, "", "", branch)
+    assert (found or {}).get("tag_name") == chosen
+
+
+@pytest.mark.parametrize(
+    ("tag", "pattern", "chosen"),
+    [
+        ("3.5.11", "", "3.5.10"),
+        ("v3.5.11", "", "3.5.10"),
+        ("3.6.0", "", "3.5.10"),
+        ("3.6.2", "", "3.6.1"),
+        ("3.5.11", "3.*", "3.5.10"),
+        ("3.5.11", "3.6.*", "3.6.1"),  # another line, as the user says
+        ("v3", "", "3.6.1"),  # a tag that moves
+        ("nightly", "", "3.6.1"),
+    ],
+)
+def test_a_new_tag_is_compared_with_the_release_below_it(tag, pattern, chosen):
+    assert reference.pick_release([], LINES, pattern, tag)["tag_name"] == chosen
+
+
+@pytest.mark.parametrize(
+    ("name", "kind", "asked"),
+    [("3.5.x", "branch", "3.5.x"), ("topic", "branch", "main"), ("3.5.4", "tag", "main")],
+)
+def test_a_push_to_the_branch_of_a_version_looks_at_its_own_runs(tmp_path, name, kind, asked):
+    env = resolve_env(
+        tmp_path, P11CA_BASELINE_SPEC="branch", GITHUB_EVENT_NAME="push", GITHUB_BASE_REF="",
+        GITHUB_REF_TYPE=kind, GITHUB_REF_NAME=name,
+    )
+    urls = []
+
+    def fetch(url, headers):
+        urls.append(url)
+        body = {"default_branch": "main"} if url.endswith(REPO) else {"workflow_runs": []}
+        return 200, {}, json.dumps(body).encode()
+
+    assert reference.main(["resolve"], env=env, fetch=fetch) == 0
+    assert any(f"branch={asked}&" in url for url in urls), urls
+
+
+def test_a_pattern_is_stronger_than_the_name_of_the_branch():
+    assert reference.pick_release([], LINES, "3.6.*", "", "3.5.x")["tag_name"] == "3.6.1"
+
+
+@pytest.mark.parametrize(
+    ("values", "chosen"),
+    [
+        ({"GITHUB_EVENT_NAME": "push", "GITHUB_REF_NAME": "3.5.x"}, "3.5.10"),
+        (
+            {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_REF_NAME": "7/merge",
+             "GITHUB_BASE_REF": "3.5.x"},
+            "3.5.10",
+        ),
+        ({"GITHUB_EVENT_NAME": "schedule", "GITHUB_REF_NAME": "main"}, "3.6.1"),
+    ],
+)
+def test_resolve_takes_the_release_of_the_branch(tmp_path, capsys, values, chosen):
+    env = resolve_env(
+        tmp_path, P11CA_BASELINE_SPEC="release", GITHUB_REF_TYPE="branch", **values
+    )
+    asset = [ASSET]
+    _, fake = api_for(
+        {
+            RELEASES: (200, [release(t, "2026-11-01T00:00:00Z", assets=asset) for t in LINES]),
+            f"/repos/{REPO}/tags": (200, []),
+        }
+    )
+    assert reference.main(["resolve"], env=env, fetch=fake) == 0
+    assert f"release {chosen}" in capsys.readouterr().out
+
+
 def test_version_key_orders_naturally():
     tags = ["v0.10.0", "v0.9.1", "v1.0.0", "v0.9.10"]
     assert sorted(tags, key=reference.version_key) == ["v0.9.1", "v0.9.10", "v0.10.0", "v1.0.0"]

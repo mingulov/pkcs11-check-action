@@ -12,7 +12,7 @@ the pin to `0.5.1`, or stay with `mingulov/pkcs11-check-action@v1.2.0`.
   the token with its flags and limits, each mechanism with its results, and what changed.
 - **`since`:** show the changes since the last release while `baseline` compares with the branch.
 - **`baseline: release`** takes the highest version, also from tags without `v` such as `2.7.0`, and no
-  longer the newest date.
+  longer the newest date. A branch such as `3.5.x` is compared with the last 3.5, not with 3.6.
 - **Faster start:** a pinned `uv` installs pkcs11-check. Jobs with their own settings for pip keep pip.
 
 Some verdicts of pkcs11-check 0.5.1 changed, so look at your list of known failures. The files

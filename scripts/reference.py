@@ -396,16 +396,40 @@ def version_key(tag: str) -> tuple:
 _VERSION_TAG = re.compile(r"[vV]?\d+(?:\.\d+)+")
 
 
+# The branch of a version: `3.5.x`, `v3.5`, `release/3.5`, `maint-3.5.x`, `3.5-stable`. A number
+# alone counts only with `.x`, because `release/3` can be anything.
+_WORD = r"(?:releases?|rel|maint|maintenance|stable|support|branch|hotfix|lts)"
+_VERSION_BRANCH = re.compile(
+    rf"(?:{_WORD}[/_-])?[vV]?(\d+(?:[._]\d+)+(?=$|[._]x|[/_-])|\d+(?=[._]x))(?:[._]x)?(?:[/_-]{_WORD})?"
+)
+
+
+def branch_version(branch: str) -> tuple[int, ...]:
+    """(3, 5) for the branch `3.5.x`, and nothing for `main`."""
+    found = _VERSION_BRANCH.fullmatch(branch)
+    return tuple(int(one) for one in re.split(r"[._]", found[1])) if found else ()
+
+
 def pick_release(
-    releases: list[dict], tags: list[str], pattern: str, current_tag: str
+    releases: list[dict], tags: list[str], pattern: str, current_tag: str, branch: str = ""
 ) -> dict | None:
     """The release or tag with the highest version, because the newest one can be a repair of an
     old version. Without a pattern only tags that are a plain version count. Drafts,
-    prereleases and the tag being built are never the reference."""
+    prereleases and the tag being built are never the reference. An old line is compared with its
+    own past: not the branch `3.5.x` with 3.6.0, and not the new tag 3.5.4."""
+
+    def matches(tag: str) -> bool:
+        return bool(fnmatchcase(tag, pattern) if pattern else _VERSION_TAG.fullmatch(tag))
+
+    own = version_key(current_tag)
+    has_own = len(own[0]) > 1 and matches(current_tag)
+    line = () if pattern or current_tag else branch_version(branch)
 
     def wanted(tag: str) -> bool:
-        matches = fnmatchcase(tag, pattern) if pattern else _VERSION_TAG.fullmatch(tag)
-        return bool(matches) and tag != current_tag
+        key = version_key(tag)
+        if has_own and key >= own or line and key[0][: len(line)] > line:
+            return False
+        return matches(tag) and tag != current_tag
 
     found: dict[str, dict] = {tag: {"tag_name": tag} for tag in tags}
     for release in releases:
@@ -426,11 +450,12 @@ def find_release_reference(
     current_tag: str,
     match: Matcher,
     asset: str,
+    branch: str = "",
 ) -> Reference | None:
     releases = api.get_json(f"/repos/{repo}/releases", {"per_page": "100"}) or []
     listing = api.get_json(f"/repos/{repo}/tags", {"per_page": "100"}) or []
     tags = [str(one.get("name", "")) for one in listing]
-    chosen = pick_release(releases, tags, pattern, current_tag)
+    chosen = pick_release(releases, tags, pattern, current_tag, branch)
     if chosen is None:
         return None
     tag = str(chosen["tag_name"])
@@ -696,7 +721,11 @@ def resolve(env: Mapping[str, str], fetch: Fetch) -> int:
                 env.get("GITHUB_EVENT_NAME", "").startswith("pull_request")
                 and env.get("GITHUB_BASE_REF")
             ):
-                default = str(api.get_json(f"/repos/{repo}").get("default_branch", ""))
+                here = env.get("GITHUB_REF_NAME", "")
+                if env.get("GITHUB_REF_TYPE") == "branch" and branch_version(here):
+                    default = here  # An old version is compared with itself, not with `main`.
+                else:
+                    default = str(api.get_json(f"/repos/{repo}").get("default_branch", ""))
             branch = target_branch(
                 env.get("GITHUB_EVENT_NAME", ""), env.get("GITHUB_BASE_REF", ""), argument, default
             )
@@ -734,6 +763,10 @@ def resolve(env: Mapping[str, str], fetch: Fetch) -> int:
                 current_tag,
                 _matcher(env),
                 asset_name(env["P11CA_IDENTITY"]),
+                target_branch(
+                    env.get("GITHUB_EVENT_NAME", ""), env.get("GITHUB_BASE_REF", ""), "",
+                    env.get("GITHUB_REF_NAME", ""),
+                ),
             )
             named = f"matching {argument!r}" if argument else "with a version"
             reason = f"the highest release or tag {named} has no report of this check"
