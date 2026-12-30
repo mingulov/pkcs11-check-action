@@ -40,6 +40,19 @@ def test_a_job_that_builds_a_moving_branch_leaves_nothing_for_other_jobs():
     assert re.fullmatch("[0-9a-f]{40}", doc["env"]["RELEASE_COMMIT"])
 
 
+def test_jobs_with_a_cache_have_no_secrets_and_no_write_rights():
+    """behavior-profile.yml runs code that is not pinned, and that code can write a cache."""
+    for path in sorted(WORKFLOWS.glob("*.yml")):
+        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+        assert "secrets." not in path.read_text(encoding="utf-8"), path.name
+        for name, job in doc["jobs"].items():
+            rights = job.get("permissions", doc.get("permissions"))
+            assert isinstance(rights, dict), f"{path.name}: {name}"
+            if "write" in rights.values():
+                uses = [str(step.get("uses", "")) for step in job.get("steps", [])]
+                assert not [one for one in uses if one.startswith("./") or "cache" in one], name
+
+
 def test_ci_runs_weekly():
     assert _load("ci.yml")["on"]["schedule"]
 

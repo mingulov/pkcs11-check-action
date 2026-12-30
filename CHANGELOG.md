@@ -8,6 +8,7 @@
 - **`since`:** show the changes since the last release while `baseline` compares with the branch.
 - **`baseline: release`** takes the highest version, also from tags without `v` such as `2.7.0`, and no
   longer the newest date.
+- **Faster start:** a pinned `uv` installs pkcs11-check. Jobs with their own settings for pip keep pip.
 
 ## v1.2.0 (2026-12-29)
 

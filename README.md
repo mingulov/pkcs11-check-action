@@ -123,7 +123,7 @@ OASIS PKCS #11 profile.
 | `artifact-name` | `""` | Empty: a name unique per job, matrix leg and invocation. |
 | `pkcs11-check-version` | `latest` | A PyPI version such as `0.5.0`, or `latest` for the newest `0.x` below `1.0`. Pin it for reproducible runs and when gating on a baseline. |
 | `python` | `""` | Path to a Python 3.12+ interpreter for the tool venv. Empty picks one automatically. |
-| `cache` | `true` | Cache the tool venv across jobs. `false` still reuses it between calls in the same job. |
+| `cache` | `true` | Cache the tool venv across jobs when pip installs it. `uv`, the usual way, needs no cache. |
 
 What the action guarantees about your job:
 
@@ -214,6 +214,9 @@ always use `actions/setup-python`: run them in a job on a GitHub-hosted runner.
 On a `container:` job without a new-enough system Python, either install
 `python3` from the distro or let the uv fallback handle it.
 
+A pinned `uv` installs pkcs11-check, in about three seconds. `pip` does it on Alpine, when your job has
+its own settings for pip, and when `uv` cannot be downloaded.
+
 ## Versions
 
 Pin `mingulov/pkcs11-check-action@v1` (moving major tag) or an exact `v1.x.y`. The action tag
@@ -232,9 +235,9 @@ deprecations warn for at least one minor release. `v1` moves to each `v1.x.y`.
   always allowed.
 - **Early warning.** A weekly [canary](.github/workflows/tool-canary.yml) runs this action
   against pkcs11-check `main`. Changes to the action and its scripts also trigger it on pull requests.
-- **Private package index.** pip honours `PIP_INDEX_URL`, `PIP_EXTRA_INDEX_URL`,
-  `PIP_FIND_LINKS` and the usual proxy and CA variables from your job's environment, so the
-  tool can come from a mirror or a local wheel (`pkcs11-check-version` then names that build).
+- **Private package index.** With `PIP_INDEX_URL`, `PIP_EXTRA_INDEX_URL`, `PIP_FIND_LINKS` or a
+  `pip.conf`, pip installs the tool and follows them, so it can come from a mirror or a local wheel
+  (`pkcs11-check-version` then names that build).
 
 ## Development
 

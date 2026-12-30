@@ -2,6 +2,8 @@ name: Behavior profile
 
 # A run page to look at: what the newest SoftHSM2 does with each mechanism, and what changed
 # since its last release. Both are built from source. The findings never fail this workflow.
+# `main` is not pinned, because its newest state is what the page is about. Its code could write a
+# cache of this repository, so no job that restores one has secrets or a right to write.
 
 on:
   schedule:
