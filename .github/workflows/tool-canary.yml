@@ -100,12 +100,15 @@ jobs:
           FIRST: ${{ steps.first.outputs.result }}
           SECOND: ${{ steps.second.outputs.result }}
           REGRESSIONS: ${{ steps.second.outputs.regressions }}
+          REPORT: ${{ steps.second.outputs.report-dir }}
         run: |
           echo "version want=$WANT got=$GOT; results $FIRST/$SECOND; regressions=$REGRESSIONS"
           test "$GOT" = "$WANT"
           case "$FIRST" in pass | findings) ;; *) exit 1 ;; esac
           case "$SECOND" in pass | findings) ;; *) exit 1 ;; esac
           test "$REGRESSIONS" = false
+          grep '^### Since ' "$REPORT/page.md"
+          grep '^### Mechanisms' "$REPORT/page.md"
 
       - name: Prepare two independent SoftHSM stores
         run: |

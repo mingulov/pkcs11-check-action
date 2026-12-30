@@ -35,7 +35,7 @@
 The report directory holds `results.json` (summary, per-unit status, provenance),
 `report.jsonl` (one record per test phase), `quality.json` (skip reasons, data-quality
 warnings), `doctor.txt`, `verdict.json` (the policy verdict, for `rollup`),
-`baseline-compare.txt` and `.json` when a baseline is set, `known-failures.toml` (a file to start
+`baseline-compare.txt` and `.json` when a baseline is set, `page.md` (the page of the job summary), `known-failures.toml` (a file to start
 from, see below), `profile/` and `profile.txt` with `profile`, and `junit.xml` (see below).
 
 ```yaml
@@ -77,9 +77,18 @@ match the action's categories exactly. The action already passes `--output-file`
 `--state-file`, `--policy-file` and `--junit-file` itself; do not repeat them in
 `args`.
 
-The job summary starts with the verdict and the counts. Then it shows what got worse since the
-baseline, crashes, and each failed test with its severity and the rule of the standard. The whole
-comparison and the skip reasons are folded. When setup fails, it shows the last lines of `doctor`.
+The job summary starts with the verdict. Then comes a page that pkcs11-check makes itself
+(`page.md` in the report), so a newer version brings a better page. It shows:
+
+- the counts, and whether the run is complete
+- what is worse, better, new or gone since the baseline, or since the report that `since` names
+- the problems by cause, each with a command to run it again
+- the module and its token: versions, flags and limits
+- each mechanism with its sizes and results, post-quantum first
+- what was not tested, and why
+
+pkcs11-check 0.5.0 cannot make this page yet. With it, the summary is a shorter one of the action.
+When setup fails, the summary shows the last lines of `doctor`.
 
 ## When the step fails
 
@@ -171,8 +180,8 @@ keys and sizes, and which are refused. It is useful to see what a change or a ne
     profile: full
 ```
 
-The summary shows how many operations gave a right result, the wrong ones, and what changed since the
-baseline, if its report has a profile too. `full` measures every mechanism that it knows, which takes 1 to 3 minutes with a software module.
+The page shows the result for each mechanism, and what changed since the earlier report, if it has a
+profile too. `full` measures every mechanism that it knows, which takes 1 to 3 minutes with a software module.
 `quick` takes seconds, but it measures only a few common mechanisms. A profile never fails the step,
 and it works with one token, so not with `worker-config` or shards.
 

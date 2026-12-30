@@ -1,0 +1,115 @@
+name: Behavior profile
+
+# A run page to look at: what the newest SoftHSM2 does with each mechanism, and what changed
+# since its last release. Both are built from source. The findings never fail this workflow.
+# `main` is not pinned, because its newest state is what the page is about. Its code could write a
+# cache of this repository, so no job that restores one has secrets or a right to write.
+
+on:
+  schedule:
+    - cron: "17 5 * * 2" # weekly Tuesday - shared window with CI, the matrix and the canary
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/behavior-profile.yml
+      - scripts/page.py
+      - scripts/profile.sh
+      - scripts/report.py
+
+concurrency:
+  # One run per workflow and ref; a newer push to a pull request cancels the older run.
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  RELEASE: "2.7.0"
+  RELEASE_COMMIT: 13e6e86b83748fef74046dbf0c91f664b7acc1c3
+
+jobs:
+  softhsm2:
+    name: SoftHSM2 main compared with 2.7.0
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # the build below runs code of another project
+      - name: Build both versions, each with a token
+        run: |
+          for attempt in 1 2 3; do
+            if sudo apt-get update -qq && sudo apt-get install -y build-essential autoconf \
+              automake libtool pkg-config libssl-dev; then break; fi
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep 30
+          done
+          for version in "$RELEASE" main; do
+            src="$RUNNER_TEMP/src-$version" dir="$RUNNER_TEMP/softhsm2-$version"
+            git clone -q --depth 1 --branch "$version" https://github.com/softhsm/SoftHSMv2.git "$src"
+            if [ "$version" = "$RELEASE" ]; then
+              test "$(git -C "$src" rev-parse HEAD)" = "$RELEASE_COMMIT"
+            fi
+            git -C "$src" log -1 --format="$version is %h of %cs: %s"
+            (
+              cd "$src"
+              sh autogen.sh
+              ./configure --with-crypto-backend=openssl --disable-p11-kit --prefix="$dir"
+              make -j"$(nproc)" install
+            ) > "$src.log" 2>&1 || { tail -40 "$src.log"; exit 1; }
+            mkdir -p "$dir/tokens"
+            printf 'directories.tokendir = %s\nobjectstore.backend = file\n' "$dir/tokens" > "$dir/softhsm2.conf"
+            SOFTHSM2_CONF="$dir/softhsm2.conf" "$dir/bin/softhsm2-util" --init-token --slot 0 \
+              --label ci --so-pin 87654321 --pin 1234
+          done
+
+      - name: The last release
+        id: release
+        uses: ./
+        env:
+          SOFTHSM2_CONF: ${{ runner.temp }}/softhsm2-${{ env.RELEASE }}/softhsm2.conf
+        with:
+          module: ${{ runner.temp }}/softhsm2-${{ env.RELEASE }}/lib/softhsm/libsofthsm2.so
+          profile: full
+          cache: false # code of another project ran here: save nothing that other jobs use
+          fail-on-findings: false
+          artifact-name: softhsm2-release
+
+      - name: main, compared with the last release
+        id: main
+        uses: ./
+        env:
+          SOFTHSM2_CONF: ${{ runner.temp }}/softhsm2-main/softhsm2.conf
+        with:
+          module: ${{ runner.temp }}/softhsm2-main/lib/softhsm/libsofthsm2.so
+          profile: full
+          cache: false # code of another project ran here: save nothing that other jobs use
+          baseline: ${{ steps.release.outputs.report-dir }}
+          fail-on-findings: false
+          artifact-name: softhsm2-main
+
+      - name: Assert that the page has the profile and the changes
+        env:
+          REPORT: ${{ steps.main.outputs.report-dir }}
+        run: |
+          if [ -f "$REPORT/page.md" ]; then
+            grep '^### Since ' "$REPORT/page.md"
+            grep '^### Mechanisms' "$REPORT/page.md"
+          else # pkcs11-check 0.5.0 makes no page
+            grep '^Pairs of a mechanism' "$REPORT/profile.txt"
+            grep '^Behavior differences' "$REPORT/profile-differences.txt"
+          fi
+
+  scheduled-failure:
+    # On a scheduled failure, open or update the one tracking issue with the run URL.
+    name: Report scheduled failure
+    permissions:
+      issues: write # for the nested report job, which cannot have more than its caller
+    if: github.event_name == 'schedule' && failure()
+    needs: [softhsm2]
+    uses: ./.github/workflows/scheduled-failure.yml
+    with:
+      run-url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      workflow-name: ${{ github.workflow }}

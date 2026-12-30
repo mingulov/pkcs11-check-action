@@ -9,6 +9,7 @@ every test that can reach the release-asset path sets PATH itself.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import sys
@@ -21,6 +22,12 @@ SCRIPTS = ROOT / "scripts"
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 sys.path.insert(0, str(SCRIPTS))
+
+
+#: The installer is chosen by the settings of pip. An environment made by uv has no pip.
+needs_pip = pytest.mark.skipif(
+    importlib.util.find_spec("pip") is None, reason="this Python has no pip"
+)
 
 
 def shell_under_test() -> str:

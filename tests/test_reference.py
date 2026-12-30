@@ -21,7 +21,7 @@ class FakeFetch:
     """Serves canned GitHub API responses by URL path; records every request."""
 
     def __init__(self, routes: dict[str, tuple]):
-        self.routes = routes
+        self.routes = {f"/repos/{REPO}/tags": (200, []), **routes}
         self.calls: list[tuple[str, dict[str, str], dict[str, list[str]]]] = []
 
     def __call__(self, url: str, headers: dict[str, str]):
@@ -70,9 +70,9 @@ def arts_path(run_id: int) -> str:
     [
         ("branch", ("branch", "")),
         ("branch:release/2.x", ("branch", "release/2.x")),
-        ("release", ("release", "v*")),
+        ("release", ("release", "")),
         ("release:engines-*", ("release", "engines-*")),
-        ("release:", ("release", "v*")),
+        ("release:", ("release", "")),
         ("base/results.json", ("path", "base/results.json")),
         ("branchy.json", ("path", "branchy.json")),
         ("C:\\x\\results.json", ("path", "C:\\x\\results.json")),
@@ -316,24 +316,45 @@ def release(tag: str, published: str, *, draft=False, prerelease=False, assets=(
     }
 
 
-def test_pick_release_newest_matching_published():
+def test_a_release_is_the_highest_version_not_the_newest_date():
     releases = [
         release("engines-8", "2026-11-30T00:00:00Z"),
+        release("v0.9.4", "2026-11-29T00:00:00Z"),  # a later repair of an old version
         release("v0.33.0", "2026-11-20T00:00:00Z"),
         release("v0.34.0-rc1", "2026-11-25T00:00:00Z", prerelease=True),
         release("v0.35.0", "2026-11-28T00:00:00Z", draft=True),
         release("v0.32.0", "2026-10-01T00:00:00Z"),
     ]
     assert reference.pick_release(releases, [], "v*", "")["tag_name"] == "v0.33.0"
-    assert reference.pick_release(releases, [], "v*", "v0.33.0")["tag_name"] == "v0.32.0"
+    assert reference.pick_release(releases, [], "", "v0.33.0")["tag_name"] == "v0.32.0"
     assert reference.pick_release(releases, [], "engines-*", "")["tag_name"] == "engines-8"
     assert reference.pick_release(releases, [], "x*", "") is None
 
 
-def test_pick_release_falls_back_to_tags_by_version():
+def test_a_tag_without_a_release_counts_too():
     tags = ["v0.9.1", "v0.10.0", "v0.10.0-rc1", "engines-9", "v0.2.0"]
     assert reference.pick_release([], tags, "v*", "") == {"tag_name": "v0.10.0"}
     assert reference.pick_release([], tags, "v*", "v0.10.0") == {"tag_name": "v0.10.0-rc1"}
+    older = [release("v0.9.1", "2026-11-20T00:00:00Z")]
+    assert reference.pick_release(older, tags, "", "")["tag_name"] == "v0.10.0"
+    assert reference.pick_release(older, ["v0.9.1"], "", "") is older[0]
+    # The tag of a prerelease or of a draft is no release.
+    early = [release("v0.10.0", "2026-11-20T00:00:00Z", prerelease=True)]
+    assert reference.pick_release(early, tags, "", "")["tag_name"] == "v0.9.1"
+
+
+@pytest.mark.parametrize(
+    ("tags", "chosen"),
+    [
+        (["2.6.1", "2.7.0"], "2.7.0"),
+        (["v2.6.1", "2.7.0", "V2.10"], "V2.10"),
+        (["v1", "v1.2.0", "20251230", "v2.0-rc1", "NSS_3_135_RTM", "lib-9.0"], "v1.2.0"),
+        (["v1", "main-build"], None),
+    ],
+)
+def test_release_alone_means_a_tag_that_is_a_version(tags, chosen):
+    found = reference.pick_release([], tags, "", "")
+    assert (found or {}).get("tag_name") == chosen
 
 
 def test_version_key_orders_naturally():
@@ -441,6 +462,8 @@ def test_resolve_release_downloads_asset_without_forwarding_token(tmp_path, monk
         if url.startswith("https://objects.example/"):
             assert "Authorization" not in headers
             return 200, {}, blob
+        if path == f"/repos/{REPO}/tags":
+            return 200, {}, b"[]"
         return 404, {}, b"{}"
 
     env = resolve_env(
@@ -523,6 +546,8 @@ def test_resolve_corrupt_release_asset_warns_and_exits_0(tmp_path, capsys, monke
             return 200, {}, json.dumps(releases).encode()
         if path.endswith("/releases/assets/1"):
             return 200, {}, bytes(blob)
+        if path == f"/repos/{REPO}/tags":
+            return 200, {}, b"[]"
         return 404, {}, b"{}"
 
     env = resolve_env(tmp_path, P11CA_BASELINE_SPEC="release")
@@ -1139,9 +1164,9 @@ def test_resolve_implicit_branch_exact_found_third_run_le_7(tmp_path):
     assert len(fake.calls) == 7
 
 
-def test_release_no_asset_exact_found_third_run_le_5():
+def test_release_no_asset_exact_found_third_run_le_6():
     # Release without the asset + exact name found in the 3rd tag run:
-    # releases + runs-list + 3 first-pages = 5, found.
+    # releases + tags + runs-list + 3 first-pages = 6, found.
     api, _ = api_for(
         {
             RELEASES: (200, [release("v1.1.0", "2026-11-01T00:00:00Z")]),
@@ -1155,7 +1180,7 @@ def test_release_no_asset_exact_found_third_run_le_5():
         api, REPO, "ci.yml", "v*", "", Matcher(exact="My-Results"), "My-Results"
     )
     assert ref is not None and (ref.run_id, ref.tag) == (6, "v1.1.0")
-    assert api.calls == 5
+    assert api.calls == 6
 
 
 def test_status_rate_limited_mid_lookup_403(tmp_path):
@@ -1557,6 +1582,8 @@ def _release_asset_fetch(blob: bytes):
             return 200, {}, json.dumps(releases).encode()
         if path.endswith("/releases/assets/1"):
             return 200, {}, blob
+        if path == f"/repos/{REPO}/tags":
+            return 200, {}, b"[]"
         return 404, {}, b"{}"
 
     return fetch

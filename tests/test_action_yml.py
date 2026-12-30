@@ -20,7 +20,7 @@ STEPS = ACTION["runs"]["steps"]
 INPUTS = [
     "module", "pin", "so-pin", "slot", "worker-config", "workers", "shard-plan", "shard-index",
     "shard-attempt-id", "shard-resource-id", "runtime-equivalence-sha256",
-    "marker", "match", "fetch-data", "args", "baseline",
+    "marker", "match", "fetch-data", "args", "baseline", "since",
     "fail-on-findings", "known-failures", "profile", "upload-artifacts", "artifact-name",
     "pkcs11-check-version", "python", "cache",
 ]
@@ -28,7 +28,7 @@ DEFAULTS = {
     "worker-config": "", "workers": "", "shard-plan": "", "shard-index": "",
     "shard-attempt-id": "", "shard-resource-id": "", "runtime-equivalence-sha256": "",
     "pin": "1234", "so-pin": "", "slot": "0", "marker": "smoke", "match": "", "fetch-data": "",
-    "args": "", "baseline": "", "fail-on-findings": "auto", "upload-artifacts": "true",
+    "args": "", "baseline": "", "since": "", "fail-on-findings": "auto", "upload-artifacts": "true",
     "known-failures": "", "profile": "false",
     "artifact-name": "", "pkcs11-check-version": "latest", "python": "", "cache": "true",
 }
@@ -170,7 +170,7 @@ def test_step_ids_in_order():
              "vfetch",
              "vsave-wycheproof", "vsave-cctv", "vsave-acvp", "vsave-x509-limbo",
              "doctor", "test", "profile", "ref", "refdl",
-             "baseline", "profile-report", "report", "upload", "policy"]
+             "baseline", "profile-report", "since", "sincedl", "page", "report", "upload", "policy"]
     assert ids == [i for i in order if i in ids]
     assert {"prepare", "py", "install", "doctor", "test", "report", "upload", "policy"} <= set(ids)
 
@@ -257,9 +257,11 @@ def test_action_cache_steps_use_venv_root_output():
         assert step["with"]["key"] == (
             "${{ steps.install-plan.outputs.cache-key }}"
         ), step_id
-    assert by_id["trestore"]["if"] == "inputs.cache == 'true'"
+    # uv installs faster than a cache is restored.
+    pip = "steps.install-plan.outputs.uv == ''"
+    assert by_id["trestore"]["if"] == f"inputs.cache == 'true' && {pip}"
     assert by_id["tsave"]["if"] == (
-        "always() && inputs.cache == 'true'"
+        f"always() && inputs.cache == 'true' && {pip}"
         " && steps.install.outputs.reused == 'false'"
     )
 
@@ -358,10 +360,31 @@ def test_reference_steps():
         "repository": "${{ github.repository }}",
         "path": "${{ steps.ref.outputs.path }}",
     }
-    # The token reaches only the reference lookup and its download.
+    # The report for the page is found in the same way, in a folder of its own.
+    since, sincedl = by_id["since"], by_id["sincedl"]
+    assert since["run"] == ref["run"]
+    assert since["env"] == ref["env"] | {
+        "P11CA_BASELINE_SPEC": "${{ steps.prepare.outputs.since-spec }}",
+        "P11CA_REFERENCE_NAME": "since",
+    }
+    assert since["if"] == ref["if"].replace("baseline-spec", "since-spec")
+    assert sincedl["if"] == dl["if"].replace(".ref.", ".since.")
+    assert sincedl["uses"] == dl["uses"] and sincedl["continue-on-error"] is True
+    assert sincedl["with"] == {
+        key: value.replace(".ref.", ".since.") for key, value in dl["with"].items()
+    }
+    # The token reaches only the reference lookups and their downloads.
     for step in STEPS:
-        if step.get("id") not in ("ref", "refdl"):
+        if step.get("id") not in ("ref", "refdl", "since", "sincedl"):
             assert "github.token" not in str(step), step.get("id")
+
+
+def test_the_page_never_fails_the_step():
+    page = next(s for s in STEPS if s.get("id") == "page")
+    assert page["continue-on-error"] is True
+    # A result to show exists only after exit 0 or 1.
+    assert "exit-code == '0'" in page["if"] and "exit-code == '1'" in page["if"]
+    assert "P11CA_PIN" not in page["env"]
 
 
 def test_identity_output():
@@ -416,7 +439,7 @@ def test_compare_contract():
     assert plan["shell"] == "bash"
     assert plan["env"]["P11CA_PY"] == "${{ steps.py.outputs.python-path }}"
     assert plan["env"]["P11CA_VERSION"] == "${{ inputs.pkcs11-check-version }}"
-    assert "../scripts/toolcache.py" in plan["run"] and "plan" in plan["run"]
+    assert "../scripts/plan.sh" in plan["run"]
     assert "pristine.sh" in plan["run"]
     install = by_id["install"]
     assert install["env"]["P11CA_CACHE_KEY"] == (
@@ -588,7 +611,8 @@ def test_action_cache_steps_present_and_gated_by_input():
         "${{ steps.pick-python.outputs.python || steps.py.outputs.python-path }}"
     )
     assert plan["env"]["P11CA_VERSION"] == "${{ inputs.pkcs11-check-version }}"
-    assert "scripts/toolcache.py" in plan["run"] and "plan" in plan["run"]
+    assert "scripts/plan.sh" in plan["run"]
+    assert by_id["install"]["env"]["P11CA_UV"] == "${{ steps.install-plan.outputs.uv }}"
     assert "pristine.sh" in plan["run"]  # the dry-run is network work
     assert "if" not in plan
     restore, save = by_id["trestore"], by_id["tsave"]
@@ -599,7 +623,10 @@ def test_action_cache_steps_present_and_gated_by_input():
             "${{ steps.install-plan.outputs.venv-root }}/p11ca-venv")
         assert step["with"]["key"] == "${{ steps.install-plan.outputs.cache-key }}"
     _assert_same_condition(
-        restore["if"], ("==", [("ref", "inputs.cache"), ("lit", "true")]))
+        restore["if"], ("and", [
+            ("==", [("ref", "inputs.cache"), ("lit", "true")]),
+            ("==", [("ref", "steps.install-plan.outputs.uv"), ("lit", "")]),
+        ]))
     # The save always runs (a failed test phase must not lose the venv), but
     # only when caching is on and the install did not reuse.
     assert save["if"].startswith("always()")

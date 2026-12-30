@@ -1,5 +1,5 @@
 # Compare every pull request with the same check on its target branch, and the weekly run with
-# the newest release. Nothing is committed: the reference is the report artifact that a trusted
+# the last release. Nothing is committed: the reference is the report artifact that a trusted
 # run (push, schedule or workflow_dispatch; never a pull request) uploaded earlier, found by the
 # check's identity (job id, OS, architecture, inputs, matrix leg, call number).
 # Pull requests then fail only on regressions, not on findings the target branch already has.
@@ -38,7 +38,7 @@ jobs:
         with:
           module: /usr/lib/softhsm/libsofthsm2.so
           # Pull requests: the target branch. Pushes to main: the previous main run.
-          # The weekly run: the newest v* release (release:<glob> for other tag schemes).
+          # The weekly run: the release with the highest version (release:<glob> for other tag names).
           baseline: ${{ github.event_name == 'schedule' && 'release' || 'branch' }}
           # Both sides should use the same pkcs11-check: across versions nothing gates.
           pkcs11-check-version: "0.5.0"

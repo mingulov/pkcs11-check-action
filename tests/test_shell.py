@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 import vectors
-from conftest import FIXTURES, SCRIPTS, shell_under_test
+from conftest import FIXTURES, SCRIPTS, needs_pip, shell_under_test
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="bash helpers tested on POSIX")
 
@@ -359,6 +359,31 @@ def test_prepare_baseline_keyword(tmp_path, value):
     assert outputs["baseline"] == ""
 
 
+@pytest.mark.parametrize(
+    ("baseline", "since", "path", "spec"),
+    [
+        ("branch", "release", "", "release"),
+        ("", "release:lib-*", "", "release:lib-*"),
+        ("release", "release", "", ""),  # one lookup is enough
+        ("branch", "b/r.json", "/ws/b/r.json", ""),
+        ("branch", "", "", ""),
+    ],
+)
+def test_prepare_since(tmp_path, baseline, since, path, spec):
+    (tmp_path / "ws" / "b").mkdir(parents=True)
+    (tmp_path / "ws" / "b" / "r.json").write_text("{}", encoding="utf-8")
+    proc, outputs = prep(tmp_path, P11CA_BASELINE=baseline, P11CA_SINCE=since)
+    assert proc.returncode == 0, proc.stdout
+    assert outputs["since"] == (f"{tmp_path}{path}" if path else "")
+    assert (outputs["since-spec"], outputs["baseline-spec"]) == (spec, baseline)
+
+
+def test_prepare_since_missing(tmp_path):
+    proc, _ = prep(tmp_path, P11CA_SINCE="nope.json")
+    assert proc.returncode == 2
+    assert "::error::since not found:" in proc.stdout
+
+
 def test_prepare_baseline_path_has_no_spec(tmp_path):
     (tmp_path / "ws").mkdir()
     (tmp_path / "ws" / "branchy.json").write_text("{}", encoding="utf-8")
@@ -405,7 +430,7 @@ if [ "$1 ${2-} ${3-}" = "-I -m venv" ]; then
   shift
   mkdir -p "$3/bin"; cp "$0" "$3/bin/python"; cp "$0" "$3/bin/pkcs11-check"; exit 0
 fi
-if [ "${1-}" = -m ] && [ "${2-}" = pip ]; then
+if [ "${1-} ${2-} ${3-}" = "-P -m pip" ]; then
   echo "pip-env: PIP_FIND_LINKS=${PIP_FIND_LINKS-} PIP_INDEX_URL=${PIP_INDEX_URL-}" >> "$LOG"
   exit 0
 fi
@@ -460,6 +485,99 @@ def test_install_passes_pip_env_through(tmp_path):
     _, _, log = fake_install(tmp_path, "0.5.0", PIP_FIND_LINKS="/w/dist",
                              PIP_INDEX_URL="https://mirror/simple")
     assert "pip-env: PIP_FIND_LINKS=/w/dist PIP_INDEX_URL=https://mirror/simple" in log
+
+
+FAKE_UV_INSTALLER = """#!/bin/sh
+# uv as install.sh calls it: `venv --quiet --python PY DIR`, `pip install --python PY SPEC`.
+echo "uv: $* // CACHE=$UV_CACHE_DIR CONFIG=$UV_NO_CONFIG" >> "$LOG"
+if [ "$1" = venv ]; then
+  mkdir -p "$5/bin"; cp "$4" "$5/bin/python"; cp "$4" "$5/bin/pkcs11-check"; exit 0
+fi
+exit "${FAKE_UV_EXIT-0}"
+"""
+
+
+def fake_uv(tmp_path: Path) -> str:
+    path = tmp_path / "uv"
+    path.write_text(FAKE_UV_INSTALLER, encoding="utf-8")
+    path.chmod(0o755)
+    return str(path)
+
+
+def test_uv_installs_without_pip(tmp_path):
+    proc, outputs, log = fake_install(
+        tmp_path, "0.5.0", spec="0.5.0", P11CA_UV=fake_uv(tmp_path))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    venv = tmp_path / "rt" / "p11ca-venv" / "testkey123"
+    made, installed = [line for line in log.splitlines() if line.startswith("uv: ")]
+    assert made.startswith(f"uv: venv --quiet --python {tmp_path / 'fakepy'} {venv} ")
+    assert f"pip install --python {venv}/bin/python pkcs11-check==0.5.0 " in installed
+    assert f"CACHE={tmp_path / 'rt'}/p11ca-uv/cache CONFIG=1" in installed
+    assert "pip-env:" not in log and "-m venv" not in log
+    assert "reused=false" in outputs
+    proc, outputs, _ = fake_install(
+        tmp_path, "0.5.0", spec="0.5.0", P11CA_UV=fake_uv(tmp_path))
+    assert "reused=true" in outputs
+
+
+def test_pip_installs_when_uv_cannot(tmp_path):
+    proc, outputs, log = fake_install(
+        tmp_path, "0.5.0", spec="0.5.0", P11CA_UV=fake_uv(tmp_path), FAKE_UV_EXIT="1")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "uv could not install it, so pip tries" in proc.stdout
+    assert log.count("pip-env:") == 1
+    assert "tool-version=0.5.0" in outputs
+
+
+def plan(tmp_path: Path, **env: str):
+    """plan.sh with a uv archive on disk, and a pip without settings of its own."""
+    out = tmp_path / "plan-out.txt"
+    out.write_text("", encoding="utf-8")
+    bindir = tmp_path / "uvsrc"
+    bindir.mkdir(exist_ok=True)
+    digest = fake_uv_tarball(tmp_path / "uv.tar.gz", bindir)
+    values = {
+        "GITHUB_OUTPUT": str(out), "RUNNER_TEMP": str(tmp_path / "rt"),
+        "RUNNER_OS": "Linux", "RUNNER_ARCH": "X64", "P11CA_PY": sys.executable,
+        "P11CA_VERSION": "0.5.0", "P11CA_UV_URL": f"file://{tmp_path / 'uv.tar.gz'}",
+        "P11CA_UV_SHA": digest, "P11CA_MUSL_GLOB": str(tmp_path / "no-loader-*"),
+        "PIP_CONFIG_FILE": os.devnull,
+    }
+    proc = sh("plan.sh", env=values | env)
+    lines = out.read_text(encoding="utf-8").splitlines()
+    return proc, dict(line.split("=", 1) for line in lines)
+
+
+@needs_pip
+def test_the_plan_with_uv_asks_pip_nothing(tmp_path):
+    proc, outputs = plan(tmp_path)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert outputs["uv"] == f"{tmp_path}/rt/p11ca-uv/fake-uv-dist/uv"
+    assert outputs["expected-version"] == "0.5.0"
+    assert outputs["cache-key"].startswith("p11ca-tool-linux-x64-py3.")
+    # A second call in the job takes the same uv, without its archive.
+    (tmp_path / "rt" / "p11ca-uv" / "uv-x86_64-unknown-linux-gnu.tar.gz").unlink()
+    again, second = plan(tmp_path, P11CA_UV_URL="file:///none")
+    assert again.returncode == 0 and second == outputs
+
+
+@needs_pip
+@pytest.mark.parametrize(
+    ("env", "why"),
+    [
+        ({"PIP_FIND_LINKS": "/wheels"}, "settings for pip: find-links"),
+        ({"P11CA_UV_URL": "file:///none"}, "cannot download uv"),
+        ({"P11CA_UV_SHA": "0" * 64}, "SHA-256 mismatch"),
+        ({"RUNNER_ARCH": "RISCV64"}, "unsupported runner"),
+    ],
+)
+def test_the_plan_without_uv_leaves_it_to_pip(tmp_path, env, why):
+    # The version is one that pip cannot find, so its dry run ends at once.
+    given = {"P11CA_VERSION": "0.5.0.dev0", "PIP_RETRIES": "0"}
+    proc, outputs = plan(tmp_path, **given | env)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert why in proc.stdout
+    assert outputs["uv"] == "" and outputs["cache-key"]
 
 
 def test_install_reuses_valid_venv(tmp_path):
@@ -1286,6 +1404,20 @@ def test_no_ldd_means_not_musl(tmp_path):
     assert outputs == {"python": managed, "source": "uv"}
 
 
+@needs_pip
+def test_glibc_with_the_musl_package_is_not_musl(tmp_path):
+    (tmp_path / "ld-musl-x86_64.so.1").touch()
+    ldd = tmp_path / "bin" / "ldd"
+    ldd.parent.mkdir()
+    ldd.write_text('#!/bin/sh\necho "ldd (Ubuntu GLIBC 2.42) 2.42"\n', encoding="utf-8")
+    ldd.chmod(0o755)
+    proc, outputs = plan(
+        tmp_path, PATH=f"{ldd.parent}:{os.environ['PATH']}",
+        P11CA_MUSL_GLOB=str(tmp_path / "ld-musl-*.so.1"),
+    )
+    assert proc.returncode == 0 and outputs["uv"], proc.stdout
+
+
 def test_musl_unsupported(tmp_path):
     bindir = old_system_bin(tmp_path)
     ldd = bindir / "ldd"
@@ -1307,13 +1439,13 @@ def test_musl_unsupported(tmp_path):
 def test_musl_loader_glob_without_ldd(tmp_path):
     # ldd-less minimal images still ship /lib/ld-musl-*.so.1: the loader glob
     # is the fallback probe. P11CA_MUSL_GLOB stands in for /lib (untouchable
-    # in a test); the real ldd on PATH reports glibc here, so a refusal can
-    # only come from the glob.
+    # in a test), and PATH has no ldd.
     bindir = old_system_bin(tmp_path)
+    (bindir / "bash").symlink_to(shutil.which("bash"))
     (tmp_path / "ld-musl-x86_64.so.1").write_text("", encoding="utf-8")
     proc, _ = pick(
         tmp_path, RUNNER_ENVIRONMENT="self-hosted",
-        PATH=f"{bindir}:{os.environ['PATH']}",
+        PATH=str(bindir),
         P11CA_MUSL_GLOB=str(tmp_path / "ld-musl-*.so.1"),
         **clean_host(tmp_path),
     )

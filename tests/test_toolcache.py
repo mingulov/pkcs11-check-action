@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 import toolcache
+from conftest import needs_pip
 
 KEY_RE = re.compile(
     r"^p11ca-tool-[a-z0-9-]+-[a-z0-9-]+-py\d+\.\d+-[0-9a-f]{16}-[0-9a-f]{8}$")
@@ -426,3 +427,40 @@ def test_plan_cli_needs_python_and_output(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "out.txt"))
     assert toolcache.main(["plan"]) == 2
     assert "P11CA_PY" in capsys.readouterr().out
+
+
+def _pip_config(text: str):
+    return lambda argv, **_kwargs: subprocess.CompletedProcess(argv, 0, stdout=text)
+
+
+@pytest.mark.parametrize(
+    ("env", "config", "names"),
+    [
+        ({}, "", []),
+        ({"PIP_NO_INPUT": "1", "PIPX_HOME": "/x"}, "global.break-system-packages='true'\n", []),
+        ({"PIP_INDEX_URL": "https://mirror"}, "", ["index-url"]),
+        ({"PIP_FIND_LINKS": ""}, "", []),
+        ({}, "global.index-url='https://mirror'\nglobal.timeout='60'\n", ["index-url"]),
+        ({}, "install.no-binary=':all:'\n:env:.cert='/ca.pem'\n", ["cert", "no-binary"]),
+    ],
+)
+def test_settings_of_pip_that_uv_does_not_know(env, config, names):
+    assert toolcache.pip_settings(env, run=_pip_config(config)) == names
+
+
+def test_unreadable_settings_leave_it_to_pip():
+    def slow(argv, **_kwargs):
+        raise subprocess.TimeoutExpired(argv, 60)
+
+    def broken(argv, **_kwargs):
+        return subprocess.CompletedProcess(argv, 1, stdout="", stderr="No module named pip")
+
+    for run in (slow, broken):
+        assert toolcache.pip_settings({}, run=run) == ["they cannot be read"]
+
+
+@needs_pip
+def test_pip_loads_no_module_of_the_checkout(tmp_path, monkeypatch):
+    (tmp_path / "pip.py").write_text("raise SystemExit('from the checkout')", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    assert "they cannot be read" not in toolcache.pip_settings({})

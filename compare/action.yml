@@ -61,7 +61,7 @@ runs:
         P11CA_VERSION: ${{ inputs.pkcs11-check-version }}
       run: |
         bash "$GITHUB_ACTION_PATH/../scripts/pristine.sh" \
-          "$P11CA_PY" "$GITHUB_ACTION_PATH/../scripts/toolcache.py" plan
+          bash "$GITHUB_ACTION_PATH/../scripts/plan.sh"
 
     - name: Install pkcs11-check (private venv)
       id: install
@@ -71,6 +71,7 @@ runs:
         P11CA_VERSION: ${{ inputs.pkcs11-check-version }}
         P11CA_CACHE_KEY: ${{ steps.install-plan.outputs.cache-key }}
         P11CA_EXPECTED_VERSION: ${{ steps.install-plan.outputs.expected-version }}
+        P11CA_UV: ${{ steps.install-plan.outputs.uv }}
       run: |
         bash "$GITHUB_ACTION_PATH/../scripts/pristine.sh" \
           bash "$GITHUB_ACTION_PATH/../scripts/install.sh" "$P11CA_PY" "$P11CA_VERSION"

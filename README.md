@@ -51,6 +51,15 @@ For a real HSM, use a test token and put the PIN into a secret: `pin: ${{ secret
 [hardware and shared HSMs](docs/hsm.md). A pull request from a fork
 gets no secrets, so its run has no PIN. It is then not compared.
 
+## What you see
+
+The job summary starts with the verdict. Then follows a page about your module: the problems by cause,
+its token with flags and limits, each mechanism with its results, post-quantum first, and what changed
+since the baseline or the last release. [What is on the page](docs/results.md).
+
+[SoftHSM2 `main` compared with its last release](https://github.com/mingulov/pkcs11-check-action/actions/workflows/behavior-profile.yml)
+is made every week.
+
 ## Examples
 
 | Scenario | Example |
@@ -106,6 +115,7 @@ OASIS PKCS #11 profile.
 | `fetch-data` | `""` | Vector sources, separated by spaces or commas (`wycheproof cctv`), or `all`. |
 | `args` | `""` | Extra `pkcs11-check test` arguments, split on whitespace (no globbing, no quotes). `--interface X` / `-i X` is also passed to doctor. |
 | `baseline` | `""` | What to compare with; findings then mean *new* findings. A path to a previous `results.json` (or a directory holding one), or `branch`, `branch:<name>`, `release`, `release:<glob>`: see [comparing reports](docs/comparing.md). |
+| `since` | `""` | What the page shows the changes since, with the values of `baseline`. It never fails the step. `baseline: branch` with `since: release` stops new failures, and shows what is different from the last release. Empty: the same as `baseline`. |
 | `fail-on-findings` | `auto` | `auto` (default): crashes, timeouts and lost evidence fail; findings fail only as regressions against a baseline. `true`: any finding fails. `false`: findings never fail. Setup and usage errors always fail. |
 | `known-failures` | `""` | Path to a TOML file with reviewed failures. A failed test that it does not name fails the step, one that it names does not: see [known failures](docs/results.md#known-failures). |
 | `profile` | `false` | `full`: also measure what the module does with each mechanism, and show it with the changes since the baseline. `quick`: only a small sample of them. It never fails the step. See [behavior profile](docs/results.md#behavior-profile). |
@@ -113,7 +123,7 @@ OASIS PKCS #11 profile.
 | `artifact-name` | `""` | Empty: a name unique per job, matrix leg and invocation. |
 | `pkcs11-check-version` | `latest` | A PyPI version such as `0.5.0`, or `latest` for the newest `0.x` below `1.0`. Pin it for reproducible runs and when gating on a baseline. |
 | `python` | `""` | Path to a Python 3.12+ interpreter for the tool venv. Empty picks one automatically. |
-| `cache` | `true` | Cache the tool venv across jobs. `false` still reuses it between calls in the same job. |
+| `cache` | `true` | Cache the tool venv across jobs when pip installs it. `uv`, the usual way, needs no cache. |
 
 What the action guarantees about your job:
 
@@ -204,6 +214,9 @@ always use `actions/setup-python`: run them in a job on a GitHub-hosted runner.
 On a `container:` job without a new-enough system Python, either install
 `python3` from the distro or let the uv fallback handle it.
 
+A pinned `uv` installs pkcs11-check, in about three seconds. `pip` does it on Alpine, when your job has
+its own settings for pip, and when `uv` cannot be downloaded.
+
 ## Versions
 
 Pin `mingulov/pkcs11-check-action@v1` (moving major tag) or an exact `v1.x.y`. The action tag
@@ -222,9 +235,9 @@ deprecations warn for at least one minor release. `v1` moves to each `v1.x.y`.
   always allowed.
 - **Early warning.** A weekly [canary](.github/workflows/tool-canary.yml) runs this action
   against pkcs11-check `main`. Changes to the action and its scripts also trigger it on pull requests.
-- **Private package index.** pip honours `PIP_INDEX_URL`, `PIP_EXTRA_INDEX_URL`,
-  `PIP_FIND_LINKS` and the usual proxy and CA variables from your job's environment, so the
-  tool can come from a mirror or a local wheel (`pkcs11-check-version` then names that build).
+- **Private package index.** With `PIP_INDEX_URL`, `PIP_EXTRA_INDEX_URL`, `PIP_FIND_LINKS` or a
+  `pip.conf`, pip installs the tool and follows them, so it can come from a mirror or a local wheel
+  (`pkcs11-check-version` then names that build).
 
 ## Development
 

@@ -163,15 +163,15 @@ class Reference:
 
 
 def parse_spec(value: str) -> tuple[str, str]:
-    """Split a `baseline` value into (kind, argument); anything not a keyword is a path."""
+    """Split a `baseline` or `since` value into (kind, argument). Not a keyword: a path."""
     if value == "branch":
         return "branch", ""
     if value.startswith("branch:"):
         return "branch", value[len("branch:") :]
     if value == "release":
-        return "release", "v*"
+        return "release", ""
     if value.startswith("release:"):
-        return "release", value[len("release:") :] or "v*"
+        return "release", value[len("release:") :]
     return "path", value
 
 
@@ -392,25 +392,30 @@ def version_key(tag: str) -> tuple:
     return (numbers, 0 if suffix else 1, _natural(suffix))
 
 
+# `v1.2.3`, `1.2.3` or `2.7`. Not `v1`, which often moves, and not `v1.0-rc1`.
+_VERSION_TAG = re.compile(r"[vV]?\d+(?:\.\d+)+")
+
+
 def pick_release(
     releases: list[dict], tags: list[str], pattern: str, current_tag: str
 ) -> dict | None:
-    """Newest published, non-draft, non-prerelease release whose tag matches; else the
-    highest matching tag. The tag being built is never its own reference."""
-    candidates = [
-        r
-        for r in releases
-        if not r.get("draft")
-        and not r.get("prerelease")
-        and fnmatchcase(str(r.get("tag_name", "")), pattern)
-        and r.get("tag_name") != current_tag
-    ]
-    if candidates:
-        return max(candidates, key=lambda r: str(r.get("published_at") or ""))
-    names = [t for t in tags if fnmatchcase(t, pattern) and t != current_tag]
-    if names:
-        return {"tag_name": max(names, key=version_key)}
-    return None
+    """The release or tag with the highest version, because the newest one can be a repair of an
+    old version. Without a pattern only tags that are a plain version count. Drafts,
+    prereleases and the tag being built are never the reference."""
+
+    def wanted(tag: str) -> bool:
+        matches = fnmatchcase(tag, pattern) if pattern else _VERSION_TAG.fullmatch(tag)
+        return bool(matches) and tag != current_tag
+
+    found: dict[str, dict] = {tag: {"tag_name": tag} for tag in tags}
+    for release in releases:
+        tag = str(release.get("tag_name", ""))
+        if release.get("draft") or release.get("prerelease"):
+            found.pop(tag, None)
+        else:
+            found[tag] = release
+    names = [tag for tag in found if wanted(tag)]
+    return found[max(names, key=version_key)] if names else None
 
 
 def find_release_reference(
@@ -423,10 +428,9 @@ def find_release_reference(
     asset: str,
 ) -> Reference | None:
     releases = api.get_json(f"/repos/{repo}/releases", {"per_page": "100"}) or []
-    chosen = pick_release(releases, [], pattern, current_tag)
-    if chosen is None:
-        listing = api.get_json(f"/repos/{repo}/tags", {"per_page": "100"}) or []
-        chosen = pick_release([], [str(t.get("name", "")) for t in listing], pattern, current_tag)
+    listing = api.get_json(f"/repos/{repo}/tags", {"per_page": "100"}) or []
+    tags = [str(one.get("name", "")) for one in listing]
+    chosen = pick_release(releases, tags, pattern, current_tag)
     if chosen is None:
         return None
     tag = str(chosen["tag_name"])
@@ -679,7 +683,7 @@ def resolve(env: Mapping[str, str], fetch: Fetch) -> int:
     api = GitHubApi(
         env.get("GITHUB_API_URL", "https://api.github.com"), env.get("P11CA_TOKEN", ""), fetch
     )
-    path = os.path.join(env["P11CA_WORK_DIR"], "reference")
+    path = os.path.join(env["P11CA_WORK_DIR"], env.get("P11CA_REFERENCE_NAME") or "reference")
     where = ""
     reason = ""
     status = ""
@@ -731,11 +735,12 @@ def resolve(env: Mapping[str, str], fetch: Fetch) -> int:
                 _matcher(env),
                 asset_name(env["P11CA_IDENTITY"]),
             )
-            reason = f"no release or tag matching {argument!r} holds this check's report"
+            named = f"matching {argument!r}" if argument else "with a version"
+            reason = f"the highest release or tag {named} has no report of this check"
             if ref is None:
                 status = "none-first-run"
             elif ref.source == "asset":
-                archive = Path(env["P11CA_WORK_DIR"]) / "reference.zip"
+                archive = Path(f"{path}.zip")
                 try:
                     download_asset(api, ref.asset_url, archive)
                     verified = verify_attestation(archive, repo, env.get("P11CA_TOKEN", ""))
@@ -779,6 +784,7 @@ def resolve(env: Mapping[str, str], fetch: Fetch) -> int:
                 "artifact-name": "",
                 "path": path,
                 "description": f"no reference ({reason})",
+                "name": "",
                 "status": status or "none-error",
             },
         )
@@ -802,6 +808,7 @@ def resolve(env: Mapping[str, str], fetch: Fetch) -> int:
             "artifact-name": ref.artifact_name,
             "path": path,
             "description": ref.description,
+            "name": ref.tag or where,
             # Found: the report step decides the final value (compared/unusable/mismatch),
             # once the reference is downloaded and paired with this run.
             "status": "",
