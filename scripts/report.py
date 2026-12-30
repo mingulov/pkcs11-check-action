@@ -1206,8 +1206,8 @@ def _starter_lines(ctx: SummaryContext) -> list[str]:
     if ctx.unlistable:
         lines += [
             "",
-            f"{_tests(ctx.unlistable)} cannot be in such a file, because the test crashed or "
-            "failed in several ways. Use a `baseline` for them, or leave them out.",
+            f"{_tests(ctx.unlistable)} cannot be in a `known-failures` file, because the test "
+            "crashed or failed in several ways. Use a `baseline`, or leave such a test out.",
         ]
     return lines
 
@@ -1550,7 +1550,7 @@ def _summarize(env: Mapping[str, str]) -> int:
             f"⚠ {len(crash_details)} crashed/timed-out units — not gating because {crash_reason}"
         )
     elif crash_reason and any(caught):
-        crash_banner = f"⚠ {sum(caught)} crashes or timeouts — not gating because {crash_reason}"
+        crash_banner = f"⚠ Crashes or timeouts: {sum(caught)} — not gating because {crash_reason}"
     regressions = {"1": "true", "0": "false"}.get(baseline_exit, "") if baseline else ""
     requested = env.get("P11CA_FETCH_DATA", "").replace(",", " ").split()
     vectors = env.get("P11CA_VECTORS") or "none"

@@ -1449,7 +1449,7 @@ def test_a_caught_crash_that_does_not_gate_is_loud(monkeypatch, tmp_path, write_
     _, summary = _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1", P11CA_FAIL_ON_FINDINGS="false")
     assert report.main(["summarize"]) == 0
     text = summary.read_text(encoding="utf-8")
-    assert "⚠ 3 crashes or timeouts" in text and "fail-on-findings is false" in text
+    assert "⚠ Crashes or timeouts: 3" in text and "fail-on-findings is false" in text
     assert "2 failed tests with a crash" in text and "1 failed test that hung" in text
     assert "::warning title=pkcs11-check crashed units::" in capsys.readouterr().out
 

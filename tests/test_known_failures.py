@@ -314,7 +314,7 @@ def test_unclassified_failure_is_not_listable(monkeypatch, tmp_path, write_run):
     _, summary = _env(monkeypatch, tmp_path, P11CA_EXIT_CODE="1")
     assert report.main(["summarize"]) == 0
     assert not (tmp_path / "known-failures.toml").exists()
-    assert "1 test cannot be in such a file" in summary.read_text(encoding="utf-8")
+    assert "1 test cannot be in a `known-failures` file" in summary.read_text(encoding="utf-8")
 
 
 def _lost_tests(path, write_run, *, version="0.5.0", base_version="0.5.0", before="passed"):
